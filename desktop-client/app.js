@@ -2504,9 +2504,9 @@ function toggleHunting() {
 }
 
 // Hardened Gaussian Human Reaction Delays with Fatigue Drift & Configurable Speed Bounds
-const HARD_ANTI_BAN_STEP_FLOOR_MS = 1700;
+const MIN_STEP_DELAY_FLOOR_MS = 100;
 function getHardenedHumanDelay() {
-  let minMs = HARD_ANTI_BAN_STEP_FLOOR_MS;
+  let minMs = 1700;
   let maxMs = 2800;
   const s = config.safety || {};
   if (s.enableMovementSpeed !== false && typeof s.movementSpeedMinSec === 'number' && typeof s.movementSpeedMaxSec === 'number' && s.movementSpeedMinSec > 0 && s.movementSpeedMaxSec > 0) {
@@ -2515,12 +2515,12 @@ function getHardenedHumanDelay() {
   } else if (config.settings && config.settings.baseDelay) {
     const base = config.settings.baseDelay || 2250;
     const jitter = config.settings.jitter || 1100;
-    const floor = config.settings.minSafetyFloor || HARD_ANTI_BAN_STEP_FLOOR_MS;
+    const floor = config.settings.minSafetyFloor || MIN_STEP_DELAY_FLOOR_MS;
     minMs = Math.max(floor, base - Math.round(jitter / 2));
-    maxMs = Math.max(minMs + 300, base + Math.round(jitter / 2));
+    maxMs = Math.max(minMs, base + Math.round(jitter / 2));
   }
-  minMs = Math.max(HARD_ANTI_BAN_STEP_FLOOR_MS, minMs);
-  maxMs = Math.max(minMs + 300, maxMs);
+  minMs = Math.max(MIN_STEP_DELAY_FLOOR_MS, minMs);
+  maxMs = Math.max(minMs, maxMs);
 
   // True Gaussian distribution centered at midpoint between minMs and maxMs
   const mean = (minMs + maxMs) / 2;
@@ -12587,8 +12587,8 @@ function loadSafetySettingsIntoUI() {
   if (safetyAutoStopMax) safetyAutoStopMax.value = s.autoStopMaxMinutes || 30;
 
   if (safetySpeedToggle) safetySpeedToggle.checked = s.enableMovementSpeed !== false;
-  const displaySpdMin = (typeof s.movementSpeedMinSec === 'number' && s.movementSpeedMinSec > 0) ? Math.max(1.7, s.movementSpeedMinSec) : 1.7;
-  const displaySpdMax = (typeof s.movementSpeedMaxSec === 'number' && s.movementSpeedMaxSec > 0) ? Math.max(parseFloat((displaySpdMin + 0.3).toFixed(2)), s.movementSpeedMaxSec) : 2.8;
+  const displaySpdMin = (typeof s.movementSpeedMinSec === 'number' && s.movementSpeedMinSec > 0) ? Math.max(0.1, s.movementSpeedMinSec) : 1.7;
+  const displaySpdMax = (typeof s.movementSpeedMaxSec === 'number' && s.movementSpeedMaxSec > 0) ? Math.max(displaySpdMin, s.movementSpeedMaxSec) : Math.max(displaySpdMin, 2.8);
   if (safetySpeedMin) safetySpeedMin.value = displaySpdMin;
   if (safetySpeedMax) safetySpeedMax.value = displaySpdMax;
 
@@ -12648,10 +12648,10 @@ function saveSafetySettingsFromUI() {
   if (isNaN(spdMax) || spdMax <= 0) spdMax = 2.8;
   if (spdMin > 50) spdMin = spdMin / 1000;
   if (spdMax > 50) spdMax = spdMax / 1000;
-  spdMin = Math.max(1.7, spdMin);
-  if (spdMax < spdMin + 0.3) spdMax = parseFloat((spdMin + 0.3).toFixed(2));
-  if (safetySpeedMin) safetySpeedMin.value = spdMin.toFixed(1);
-  if (safetySpeedMax) safetySpeedMax.value = spdMax.toFixed(1);
+  spdMin = Math.max(0.1, spdMin);
+  if (spdMax < spdMin) spdMax = spdMin;
+  if (safetySpeedMin) safetySpeedMin.value = parseFloat(spdMin.toFixed(2));
+  if (safetySpeedMax) safetySpeedMax.value = parseFloat(spdMax.toFixed(2));
   config.safety.enableMovementSpeed = safetySpeedToggle ? safetySpeedToggle.checked : true;
   config.safety.movementSpeedMinSec = parseFloat(spdMin.toFixed(2));
   config.safety.movementSpeedMaxSec = parseFloat(spdMax.toFixed(2));

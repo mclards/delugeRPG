@@ -206,8 +206,9 @@ runTest('Preload and host Captcha Emergency Signal audit', () => {
 });
 
 runTest('Anti-Ban Stealth Integrity: Hard Delay Floor, Hardware Input, & Zero localStorage Leakage', () => {
-  assert(appJs.includes('const HARD_ANTI_BAN_STEP_FLOOR_MS = 1700;'), 'app.js must enforce HARD_ANTI_BAN_STEP_FLOOR_MS = 1700');
-  assert(appJs.includes('spdMin = Math.max(1.7, spdMin);'), 'app.js must clamp movementSpeedMinSec >= 1.7s');
+  assert(appJs.includes('const MIN_STEP_DELAY_FLOOR_MS = 100;'), 'app.js must define MIN_STEP_DELAY_FLOOR_MS = 100');
+  assert(appJs.includes('spdMin = Math.max(0.1, spdMin);'), 'app.js must allow custom movementSpeedMinSec >= 0.1s');
+  assert(!appJs.includes('spdMin = Math.max(1.7, spdMin);') && !appJs.includes('if (spdMax < spdMin + 0.3)'), 'app.js must NOT force 1.7s floor or +0.3s spread clamp on Movement Speed');
   assert(appJs.includes('if (isUnlockChallengeActive || isCaptchaAlarmActive || isPendingSessionAutoStop)'), 'app.js must halt AI/battle actions when session stop or challenge is active');
   assert(appJs.includes("delugeView.send('abort-gmax-challenge-flow')"), 'handleCaptchaEmergencyHalt must abort G-Max challenge automation');
   assert(appJs.includes("delugeView.send('abort-scan-trainer-rosters')"), 'handleCaptchaEmergencyHalt must abort trainer roster scanner');

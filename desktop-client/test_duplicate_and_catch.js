@@ -3265,18 +3265,34 @@ console.log('\n--- TEST 3P: Continuous Box Training Rotation, Loop Sync & Post-M
   assert(applyEvtStart !== -1 && applyEvtEnd !== -1, 'team-apply-complete handler must exist in app.js');
 
   const scheduledTimers = [];
+  let timerSeq = 0;
+  const cancelledTimerIds = new Set();
   let buildClicks = 0;
   let applyClicks = 0;
   let battleClicks = 0;
+  let autoStartCancelled = 0;
+  const loadedUrls = [];
   let currentWebviewUrl = 'https://www.delugerpg.com/battle/trainer/753';
   const rotSandbox = {
     Date,
     Math,
-    setTimeout: (fn) => { scheduledTimers.push(fn); return scheduledTimers.length; },
-    clearTimeout: () => {},
+    URL,
+    setTimeout: (fn) => {
+      const id = ++timerSeq;
+      scheduledTimers.push(() => {
+        if (!cancelledTimerIds.has(id)) fn();
+      });
+      return id;
+    },
+    clearTimeout: (id) => {
+      if (id) cancelledTimerIds.add(id);
+    },
     pendingTrainingRotation: null,
     postCaptchaResumeContext: null,
     postCaptchaResumeTimer: null,
+    pendingPostCaptchaMapResume: null,
+    pendingPostCaptchaMapResumeTimer: null,
+    postCaptchaMapSuppressWildUntil: 0,
     teamSwappedAwaitingNewBattle: false,
     lastAppliedTeamSnapshot: null,
     isApplyingTeamOnDeluge: false,
@@ -3352,12 +3368,20 @@ console.log('\n--- TEST 3P: Continuous Box Training Rotation, Loop Sync & Post-M
     delugeView: {
       getURL: () => currentWebviewUrl,
       isLoading: () => false,
+      loadURL: (u) => { loadedUrls.push(u); return Promise.resolve(); },
       send: () => {}
+    },
+    mapsCatalog: {
+      getRandomDelugeMap: () => ({ id: 'overworld7', url: '/map/overworld7' })
     },
     isGMaxChallengeModeActive: () => false,
     isWildHuntingOrCatchContext: () => false,
     isCurrentPageBattle: () => currentWebviewUrl.includes('/battle/'),
+    isMapUrl: (u) => String(u || '').toLowerCase().includes('/map'),
+    isBattlePageUrl: (u) => String(u || '').toLowerCase().includes('/battle/'),
     isUnlockOrCaptchaUrl: (u) => /\/unlock|captcha|\/security|\/verify/i.test(String(u || '')),
+    cancelPendingAutoStart: () => { autoStartCancelled++; },
+    backendLog: () => {},
     updateLoopCheckboxVisual: () => {},
     syncTeamActionButtonsState: () => {},
     refreshCandidateListsCache: () => {},
@@ -3426,6 +3450,61 @@ console.log('\n--- TEST 3P: Continuous Box Training Rotation, Loop Sync & Post-M
   while (scheduledTimers.length > 0) scheduledTimers.shift()();
   assert.strictEqual(rotSandbox.teamBattleLoopCheck.checked, true, '3P-5: Must re-arm Loop [x] once CAPTCHA page genuinely clears');
   assert.strictEqual(battleClicks, battleClicksBeforeUnlockCheck + 1, '3P-5: Must click Battle Now once CAPTCHA page genuinely clears');
+
+  // 3P-6: Post-CAPTCHA /trainers redirect must enter a map first (suppressing wild hunting) before clicking Battle Now
+  rotSandbox.postCaptchaResumeContext = null;
+  rotSandbox.clearPendingPostCaptchaMapStopover();
+  rotSandbox.capturePostCaptchaTrainingContext();
+  currentWebviewUrl = 'https://www.delugerpg.com/trainers';
+  rotSandbox.teamBattleLoopCheck.checked = false;
+  const clicksBeforeTrainers = battleClicks;
+  const loadsBeforeTrainers = loadedUrls.length;
+  const cancelsBeforeTrainers = autoStartCancelled;
+  rotSandbox.schedulePostCaptchaTrainingResume();
+  while (scheduledTimers.length > 0) scheduledTimers.shift()();
+  assert.strictEqual(battleClicks, clicksBeforeTrainers, '3P-6: Must NOT click Battle Now directly on /trainers after CAPTCHA');
+  assert.strictEqual(loadedUrls.length, loadsBeforeTrainers + 1, '3P-6: Must navigate to a map page when CAPTCHA clears to /trainers');
+  assert.strictEqual(loadedUrls[loadedUrls.length - 1], 'https://www.delugerpg.com/map/overworld7', '3P-6: Must load resolved overworld map URL');
+  assert.strictEqual(rotSandbox.isPostCaptchaMapStopoverActive(), true, '3P-6: Must keep stopover active (suppressing wild auto-start) while entering map');
+  assert(autoStartCancelled > cancelsBeforeTrainers, '3P-6: Must cancel pending wild hunting auto-start during map stopover');
+
+  currentWebviewUrl = 'https://www.delugerpg.com/map/overworld7';
+  const stopoverHandled = rotSandbox.handlePostCaptchaMapStopoverLoaded(currentWebviewUrl);
+  assert.strictEqual(stopoverHandled, true, '3P-6: Arrival on map URL must trigger post-CAPTCHA stopover Battle Now resume');
+  assert.strictEqual(rotSandbox.isPostCaptchaMapStopoverActive(), true, '3P-6: Wild hunting suppression must stay active until Battle Now settle timer fires');
+  assert.strictEqual(battleClicks, clicksBeforeTrainers, '3P-6: Must wait for short map settle timer before clicking Battle Now');
+  while (scheduledTimers.length > 0) scheduledTimers.shift()();
+  assert.strictEqual(rotSandbox.teamBattleLoopCheck.checked, true, '3P-6: Must re-arm Loop [x] on map arrival before Battle Now');
+  assert.strictEqual(battleClicks, clicksBeforeTrainers + 1, '3P-6: Must click Battle Now once map finishes loading');
+  rotSandbox.postCaptchaMapSuppressWildUntil = 0;
+
+  // 3P-6b: Manual pause or clearPendingTrainingRotation aborts the map stopover cleanly
+  rotSandbox.postCaptchaResumeContext = { needsBuildTeam: false, needsApplyTeam: false, needsBattleNow: true, wasTrainingRotation: true };
+  currentWebviewUrl = 'https://www.delugerpg.com/trainers';
+  rotSandbox.schedulePostCaptchaTrainingResume();
+  while (scheduledTimers.length > 0) scheduledTimers.shift()();
+  assert.strictEqual(rotSandbox.isPostCaptchaMapStopoverActive(), true, '3P-6b: Stopover should be armed before abort checks');
+  rotSandbox.userManuallyPaused = true;
+  assert.strictEqual(rotSandbox.isPostCaptchaMapStopoverActive(), false, '3P-6b: userManuallyPaused must deactivate map stopover suppression');
+  assert.strictEqual(rotSandbox.handlePostCaptchaMapStopoverLoaded('https://www.delugerpg.com/map/overworld7'), false, '3P-6b: Must refuse stopover resume when userManuallyPaused is true');
+  while (scheduledTimers.length > 0) scheduledTimers.shift()();
+  assert.strictEqual(battleClicks, clicksBeforeTrainers + 1, '3P-6b: Must NEVER click Battle Now after manual pause');
+  rotSandbox.userManuallyPaused = false;
+
+  rotSandbox.postCaptchaResumeContext = { needsBuildTeam: false, needsApplyTeam: false, needsBattleNow: true, wasTrainingRotation: true };
+  currentWebviewUrl = 'https://www.delugerpg.com/trainers';
+  rotSandbox.schedulePostCaptchaTrainingResume();
+  while (scheduledTimers.length > 0) scheduledTimers.shift()();
+  rotSandbox.clearPendingTrainingRotation('Auto mode unchecked');
+  assert.strictEqual(rotSandbox.isPostCaptchaMapStopoverActive(), false, '3P-6b: clearPendingTrainingRotation must clear map stopover');
+  assert.strictEqual(rotSandbox.handlePostCaptchaMapStopoverLoaded('https://www.delugerpg.com/map/overworld7'), false, '3P-6b: Must refuse stopover resume after clearPendingTrainingRotation');
+  while (scheduledTimers.length > 0) scheduledTimers.shift()();
+  assert.strictEqual(battleClicks, clicksBeforeTrainers + 1, '3P-6b: Must NEVER click Battle Now after clearPendingTrainingRotation');
+
+  // 3P-6c: Static wiring assertions in app.js
+  assert(appCode.includes('handlePostCaptchaMapStopoverLoaded(url)'), '3P-6c: did-finish-load must call handlePostCaptchaMapStopoverLoaded(url)');
+  assert((appCode.match(/isPostCaptchaMapStopoverActive\(\)/g) || []).length >= 2, '3P-6c: handleMapNavigation and map-presence must both check isPostCaptchaMapStopoverActive()');
+  assert(appCode.includes('clearPendingPostCaptchaMapStopover()'), '3P-6c: handleCaptchaEmergencyHalt must clear pending post-CAPTCHA map stopover');
 
   // 3P-4: Preload CAPTCHA redirect rejection & zero automated CAPTCHA checkbox clicking
   assert(preloadCode.includes("hitCaptchaRedirect"), '3P-4: executeSlotAssignment must inspect response URL and HTML for CAPTCHA redirects');
@@ -4410,10 +4489,13 @@ console.log('\n--- TEST 3T: Occluded Evolve Link Protection & Zero Mis-Click Ont
   };
   hitElementOverride = releaseLink;
   let occludedCbRan = false;
-  clickSandbox.dispatchHumanClick(occludedEvolveLink, () => { occludedCbRan = true; });
+  let occludedCbRes = null;
+  clickSandbox.dispatchHumanClick(occludedEvolveLink, (res) => { occludedCbRan = true; occludedCbRes = res; });
   assert.strictEqual(occludedEvolveLink.scrollCalled, true, '3T-2a: Must attempt scrollIntoView when obstructed inside viewport');
   assert.strictEqual(trustedClickCalls.length, 0, '3T-2a: Must BLOCK trusted-click-request when target stays occluded by Release link');
   assert.strictEqual(occludedCbRan, true, '3T-2a: Callback must still complete cleanly');
+  assert.strictEqual(occludedCbRes && occludedCbRes.ok, false, '3T-2a: Occluded click must pass ok: false to callback');
+  assert.strictEqual(occludedCbRes && occludedCbRes.occluded, true, '3T-2a: Occluded click must pass occluded: true to callback');
 
   // 3T-2b: Clip-scrolled inside #showbox (top=180 >= 45) -> scrollIntoView moves it clear, then click succeeds
   const scrollFixLink = {
@@ -5198,6 +5280,353 @@ console.log('\n--- TEST 3Y: Z-Move Exclusion, Change Attacks UI & Search Perform
   assert(appCodeY.includes('evoSearchDebounceTimer') && appCodeY.includes('reuseCache: true'), '3Y-3: app.js must debounce #evoSearchInput with reuseCache: true');
 
   console.log(`[PASS] Z-Move Exclusion, Change Attacks UI & Search Performance Audit verified (${elapsedMs}ms for 400 Pokemon).`);
+}
+
+// 3Z. Battle Flow Hardening (Action Lock, Occluded Recovery, Forfeit Sequencing, Watchdog, MapRotation Shield & /trainers Bounce Recovery)
+console.log('\n--- TEST 3Z: Battle Flow Hardening Audit ---');
+{
+  const vm = require('vm');
+  const appCode = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const preloadCode = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+
+  // 3Z-1: Guest preload battle action lock, sensor suppression, forfeit confirm sequencing & occluded submit recovery
+  assert(preloadCode.includes('let activeBattleActionLockUntil = 0;'), '3Z-1: Preload must declare activeBattleActionLockUntil');
+  const actionStart = preloadCode.indexOf("ipcRenderer.on('apply-ai-battle-action'");
+  const actionEnd = preloadCode.indexOf('// --- 7. LIVE PLAYER SCOUT ENGINE ---', actionStart);
+  const sensorStart = preloadCode.indexOf('function runRealtimeBattleSensors()');
+  const sensorEnd = preloadCode.indexOf('\nsetInterval(runRealtimeBattleSensors', sensorStart);
+  assert(actionStart !== -1 && actionEnd !== -1 && sensorStart !== -1 && sensorEnd !== -1, '3Z-1: Preload battle action & sensor blocks must exist');
+
+  const preloadHandlers = {};
+  const statusEvents = [];
+  const preloadTimers = [];
+  let detectCalls = 0;
+  let syncDomClickCount = 0;
+  let nextClickResult = { ok: true, trusted: true };
+  let deferNextClick = false;
+  let deferredClickCb = null;
+  let mockDomButtons = [];
+  let mockRadios = [];
+  const preloadSandbox = {
+    Date,
+    Math,
+    activeBattleActionLockUntil: 0,
+    console: { warn: () => {}, log: () => {} },
+    setTimeout: (fn) => { preloadTimers.push(fn); return preloadTimers.length; },
+    clearTimeout: () => {},
+    window: { location: { pathname: '/battle/trainer/753', href: 'https://www.delugerpg.com/battle/trainer/753' } },
+    document: {
+      body: {},
+      contains: () => true,
+      getElementById: () => null,
+      querySelector: (sel) => mockDomButtons.find(b => b.matchesSelector && b.matchesSelector(sel)) || null,
+      querySelectorAll: (sel) => {
+        if (sel.includes('radio')) return mockRadios;
+        return mockDomButtons;
+      }
+    },
+    ipcRenderer: {
+      on: (ch, fn) => { preloadHandlers[ch] = fn; },
+      sendToHost: (ch, payload) => {
+        if (ch === 'ai-battle-action-status') statusEvents.push(payload);
+      },
+      emit: (ch, evt, data) => {
+        if (preloadHandlers[ch]) preloadHandlers[ch](evt, data);
+      }
+    },
+    isWildCatchContext: () => false,
+    checkHasCaptchaElement: () => false,
+    unlockNoticeSent: false,
+    lastBroadcastBattleSig: null,
+    detectBattleOpponents: () => { detectCalls++; },
+    isElementVisible: (el) => Boolean(el && el.visible !== false),
+    isCatchHoneypotTrap: () => false,
+    collectBenchSwitchRadios: () => mockRadios,
+    getBenchRadioCardMeta: (r) => ({ name: r.pokemonName || '' }),
+    resetPreloadUserTeamHealth: () => {},
+    dispatchHumanClick: (el, cb) => {
+      if (deferNextClick) {
+        deferredClickCb = () => { if (cb) cb(nextClickResult); };
+        return;
+      }
+      if (cb) cb(nextClickResult);
+    }
+  };
+  vm.runInNewContext(
+    preloadCode.slice(actionStart, actionEnd) + '\n' + preloadCode.slice(sensorStart, sensorEnd),
+    preloadSandbox
+  );
+
+  // Overlapping action -> busy: true; sensor suppressed while locked
+  const benchForm = { addEventListener: () => {}, requestSubmit: () => {} };
+  const benchRadio = {
+    type: 'radio',
+    name: 'swi_pk',
+    value: '2',
+    disabled: false,
+    checked: false,
+    pokemonName: 'Goomy',
+    form: benchForm,
+    closest: (s) => (s && s.includes('switch') ? benchForm : null)
+  };
+  const switchBtn = {
+    tagName: 'INPUT',
+    type: 'submit',
+    value: 'Switch Pokemon',
+    visible: true,
+    form: benchForm,
+    closest: () => benchForm,
+    matchesSelector: (s) => s.toLowerCase().includes('switch')
+  };
+  mockRadios = [benchRadio];
+  mockDomButtons = [switchBtn];
+  deferNextClick = true;
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'switch-pokemon', pokemonName: 'Goomy' });
+  assert(preloadSandbox.activeBattleActionLockUntil > Date.now(), '3Z-1a: In-flight switch must arm activeBattleActionLockUntil');
+  preloadSandbox.runRealtimeBattleSensors();
+  assert.strictEqual(detectCalls, 0, '3Z-1a: runRealtimeBattleSensors must skip polling while action lock is active');
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'execute-battle-move', moveName: 'Slash' });
+  assert.strictEqual(statusEvents.length, 1, '3Z-1a: Overlapping action must emit busy status');
+  assert.strictEqual(statusEvents[0].success, false);
+  assert.strictEqual(statusEvents[0].busy, true, '3Z-1a: Overlapping action must set busy: true');
+  deferNextClick = false;
+  if (deferredClickCb) deferredClickCb();
+  while (preloadTimers.length > 0) preloadTimers.shift()();
+  preloadSandbox.activeBattleActionLockUntil = 0;
+
+  // Forfeit button -> NO synchronous .click(), NO premature status before confirmation
+  statusEvents.length = 0;
+  syncDomClickCount = 0;
+  const forfeitBtn = {
+    tagName: 'INPUT',
+    type: 'submit',
+    name: 'forfeit_abc',
+    value: 'Forfeit',
+    visible: true,
+    click: () => { syncDomClickCount++; }
+  };
+  const confirmBtn = {
+    tagName: 'BUTTON',
+    value: '',
+    textContent: 'Yes I am',
+    visible: false,
+    click: () => { syncDomClickCount++; }
+  };
+  mockRadios = [];
+  mockDomButtons = [forfeitBtn, confirmBtn];
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'forfeit-battle' });
+  assert.strictEqual(syncDomClickCount, 0, '3Z-1b: forfeit-battle must NOT double-click forfeitBtn synchronously');
+  assert.strictEqual(statusEvents.length, 0, '3Z-1b: forfeit-battle must NOT emit success before confirmation modal completes');
+  confirmBtn.visible = true;
+  assert(preloadTimers.length > 0, '3Z-1b: forfeit-battle must schedule confirmation check');
+  preloadTimers.shift()();
+  assert.strictEqual(syncDomClickCount, 0, '3Z-1b: forfeit confirm must NOT double-click cBtn synchronously');
+  assert.strictEqual(statusEvents.length, 1, '3Z-1b: forfeit-battle must emit status once confirmation finishes');
+  assert.strictEqual(statusEvents[0].success, true);
+  assert.strictEqual(preloadSandbox.activeBattleActionLockUntil, 0, '3Z-1b: action lock must release after forfeit confirmation');
+
+  // Occluded submit on select-lead-and-start & missing submit button release lock cleanly
+  statusEvents.length = 0;
+  const leadBtn = {
+    tagName: 'INPUT',
+    type: 'submit',
+    value: 'Start Battle',
+    visible: true,
+    form: { addEventListener: () => {}, requestSubmit: () => {} },
+    matchesSelector: (s) => s.toLowerCase().includes('start battle')
+  };
+  mockDomButtons = [leadBtn];
+  nextClickResult = { ok: false, occluded: true };
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'select-lead-and-start', pokemonName: 'Dark Slither Wing' });
+  while (preloadTimers.length > 0) preloadTimers.shift()();
+  assert.strictEqual(statusEvents.length, 1, '3Z-1c: Occluded startBtn must emit failure status');
+  assert.strictEqual(statusEvents[0].success, false);
+  assert.strictEqual(statusEvents[0].occluded, true, '3Z-1c: Occluded startBtn failure must set occluded: true');
+  assert.strictEqual(preloadSandbox.activeBattleActionLockUntil, 0, '3Z-1c: Occluded failure must release action lock');
+
+  statusEvents.length = 0;
+  nextClickResult = { ok: true, trusted: true };
+  mockDomButtons = [];
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'select-lead-and-start', pokemonName: 'Dark Slither Wing' });
+  while (preloadTimers.length > 0) preloadTimers.shift()();
+  assert.strictEqual(statusEvents.length, 1, '3Z-1d: Missing startBtn must still emit status instead of stalling');
+  assert.strictEqual(statusEvents[0].success, false);
+  assert.strictEqual(preloadSandbox.activeBattleActionLockUntil, 0, '3Z-1d: Missing startBtn must release action lock');
+
+  // Static double-click checks on game-preload.js
+  const forfeitSlice = preloadCode.slice(preloadCode.indexOf("data.action === 'forfeit-battle'"), preloadCode.indexOf("data.action === 'click-battle-button'"));
+  assert(!forfeitSlice.includes('forfeitBtn.click()') && !forfeitSlice.includes('cBtn.click()'), '3Z-1e: forfeit-battle must not call synchronous .click() after dispatchHumanClick');
+  const leadSlice = preloadCode.slice(preloadCode.indexOf("data.action === 'select-lead-and-start'"), preloadCode.indexOf("data.action === 'forfeit-battle'"));
+  assert(!leadSlice.includes('startBtn.click()'), '3Z-1e: select-lead-and-start/switch-pokemon must not call unconditional startBtn.click() after dispatchHumanClick');
+
+  // 3Z-2: Host /trainers bounce recovery (via map stopover) & 2-bounce loop cap
+  const rotStart = appCode.indexOf('function clearPendingTrainingRotation(');
+  const rotEnd = appCode.indexOf('\nif (teamBattleAutoCheck)', rotStart);
+  assert(rotStart !== -1 && rotEnd !== -1, '3Z-2: Training rotation helpers must exist in app.js');
+
+  let bTimers = [];
+  let bClicks = 0;
+  const bLoaded = [];
+  let bUrl = 'https://www.delugerpg.com/battle/trainer/753';
+  const bounceSandbox = {
+    Date,
+    Math,
+    URL,
+    setTimeout: (fn) => { bTimers.push(fn); return bTimers.length; },
+    clearTimeout: () => {},
+    pendingTrainingRotation: null,
+    postCaptchaResumeContext: null,
+    postCaptchaResumeTimer: null,
+    pendingPostCaptchaMapResume: null,
+    pendingPostCaptchaMapResumeTimer: null,
+    postCaptchaMapSuppressWildUntil: 0,
+    lastTrainingBattleEntryAttempt: null,
+    consecutiveTrainersBounceCount: 0,
+    teamBattleMode: 'NPC',
+    teamRosterMode: 'TRAINING',
+    teamPoolFilter: 'ANY',
+    teamTrainerSelect: { value: 'VIP_TRAINERS__0' },
+    teamBattleAutoCheck: { checked: true },
+    teamBattleLoopCheck: { checked: true, disabled: false },
+    teamActionStatus: { textContent: '', style: { color: '' } },
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    isPendingSessionAutoStop: false,
+    userManuallyPaused: false,
+    isRunning: false,
+    isAutoCatchCountdownActive: false,
+    isEncounterOnScreen: false,
+    targetEncounterActive: false,
+    battleLoopTimer: null,
+    battleLoopFallbackTimer: null,
+    isBattleLoopRunning: true,
+    isBattleAutoRunning: true,
+    teamSwappedAwaitingNewBattle: false,
+    lastAppliedTeamSnapshot: null,
+    lastKnownUserTeam: [
+      { id: 'c1', name: 'Dark Slither Wing', variant: 'Dark', level: 100, levelKnown: true },
+      { id: 't2', name: 'Kubfu', variant: 'Normal', level: 40, levelKnown: true }
+    ],
+    lastRecommendedTeam: [],
+    currentCollection: [
+      { id: 'c1', name: 'Dark Slither Wing', variant: 'Dark', level: 100 },
+      { id: 't2', name: 'Kubfu', variant: 'Normal', level: 40 }
+    ],
+    candidateListsCache: { trainingCursorsByPool: { ANY: 0 }, lastTrainingBuiltCtx: { poolKey: 'ANY' } },
+    battleOpponentBtn: {
+      disabled: false,
+      click: () => {
+        bClicks++;
+        bounceSandbox.recordTrainingBattleEntryAttempt();
+      }
+    },
+    delugeView: {
+      getURL: () => bUrl,
+      loadURL: (u) => { bLoaded.push(u); return Promise.resolve(); },
+      send: () => {}
+    },
+    mapsCatalog: { getRandomDelugeMap: () => ({ id: 'overworld7', url: '/map/overworld7' }) },
+    isGMaxChallengeModeActive: () => false,
+    isWildHuntingOrCatchContext: () => false,
+    isCurrentPageBattle: () => bUrl.includes('/battle/'),
+    areAllTeamPokemonLevel100: () => false,
+    isMapUrl: (u) => String(u || '').toLowerCase().includes('/map'),
+    isBattlePageUrl: (u) => String(u || '').toLowerCase().includes('/battle/'),
+    isUnlockOrCaptchaUrl: (u) => /\/unlock|captcha|\/security|\/verify/i.test(String(u || '')),
+    updateLoopCheckboxVisual: () => {},
+    cancelPendingAutoStart: () => {},
+    backendLog: () => {}
+  };
+  vm.runInNewContext(appCode.slice(rotStart, rotEnd), bounceSandbox);
+
+  assert.strictEqual(bounceSandbox.recordTrainingBattleEntryAttempt(), true, '3Z-2: Must record Training Battle entry attempt');
+  bUrl = 'https://www.delugerpg.com/trainers';
+  assert.strictEqual(bounceSandbox.maybeRecoverTrainingBounceOnTrainers(bUrl), true, '3Z-2: 1st bounce to /trainers must trigger map stopover recovery');
+  assert.strictEqual(bounceSandbox.consecutiveTrainersBounceCount, 1);
+  assert.strictEqual(bLoaded[bLoaded.length - 1], 'https://www.delugerpg.com/map/overworld7');
+
+  bUrl = 'https://www.delugerpg.com/map/overworld7';
+  assert.strictEqual(bounceSandbox.handlePostCaptchaMapStopoverLoaded(bUrl), true);
+  while (bTimers.length > 0) bTimers.shift()();
+  assert.strictEqual(bClicks, 1, '3Z-2: Must click Battle Now after bounce-recovery map loads');
+
+  bUrl = 'https://www.delugerpg.com/trainers';
+  assert.strictEqual(bounceSandbox.maybeRecoverTrainingBounceOnTrainers(bUrl), true, '3Z-2: 2nd bounce must still recover');
+  assert.strictEqual(bounceSandbox.consecutiveTrainersBounceCount, 2);
+  bUrl = 'https://www.delugerpg.com/map/overworld7';
+  assert.strictEqual(bounceSandbox.handlePostCaptchaMapStopoverLoaded(bUrl), true);
+  while (bTimers.length > 0) bTimers.shift()();
+  assert.strictEqual(bClicks, 2);
+
+  bUrl = 'https://www.delugerpg.com/trainers';
+  assert.strictEqual(bounceSandbox.maybeRecoverTrainingBounceOnTrainers(bUrl), false, '3Z-2: Must stop after 2 consecutive bounces to avoid infinite loop');
+
+  // 3Z-3: MapRotation & dom-ready shield during post-CAPTCHA map stopover & active battles
+  const mapRotStart = appCode.indexOf('function isMapRotationActive()');
+  const mapRotEnd = appCode.indexOf('\nlet sessionStartTime = null;', mapRotStart);
+  assert(mapRotStart !== -1 && mapRotEnd !== -1, '3Z-3: Map rotation engine slice must exist in app.js');
+  let rotLoadCalled = false;
+  let stopoverActiveMock = true;
+  const rotShieldSandbox = {
+    Date,
+    Math,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    config: { safety: { enableMapRotation: true }, settings: { randomMapHopping: true } },
+    isRunning: true,
+    isMapRotatingNow: false,
+    isMapRotationDue: false,
+    mapRotationTimer: null,
+    nextMapRotationTime: null,
+    mapRotationTargetMins: 0,
+    wasHuntingBeforeMapRotation: false,
+    wasHuntingBeforeAutoCatch: false,
+    isEncounterOnScreen: false,
+    targetEncounterActive: false,
+    isAutoCatchCountdownActive: false,
+    isGuestInputFocused: false,
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    activeAiBattleData: null,
+    isStepPending: false,
+    isBattleAutoRunning: false,
+    isBattleLoopRunning: false,
+    pendingTrainingRotation: null,
+    lastTargetFoundTime: 0,
+    walkTimeout: null,
+    wanderStepsLeft: 0,
+    currentDirectionKey: null,
+    isCurrentPageMap: () => true,
+    isCurrentPageBattle: () => false,
+    isPostCaptchaMapStopoverActive: () => stopoverActiveMock,
+    getRandomInRange: (a) => a,
+    updateStatus: () => {},
+    backendLog: () => {},
+    mapsCatalog: { getRandomDelugeMap: () => ({ title: 'Test', url: '/map/overworld9' }) },
+    delugeView: {
+      getURL: () => 'https://www.delugerpg.com/map/overworld7',
+      loadURL: () => { rotLoadCalled = true; return Promise.resolve(); }
+    }
+  };
+  vm.runInNewContext(appCode.slice(mapRotStart, mapRotEnd), rotShieldSandbox);
+  assert.strictEqual(rotShieldSandbox.canExecuteMapTransition(), false, '3Z-3: canExecuteMapTransition must return false during post-CAPTCHA map stopover');
+  rotShieldSandbox.executeMapRotation('post_catch');
+  assert.strictEqual(rotLoadCalled, false, '3Z-3: executeMapRotation(post_catch) must NOT hijack webview during post-CAPTCHA stopover');
+  assert.strictEqual(rotShieldSandbox.isMapRotationDue, true, '3Z-3: Blocked rotation must defer cleanly');
+
+  stopoverActiveMock = false;
+  rotShieldSandbox.isBattleAutoRunning = true;
+  rotShieldSandbox.executeMapRotation('post_catch');
+  assert.strictEqual(rotLoadCalled, false, '3Z-3: executeMapRotation(post_catch) must NOT fire while isBattleAutoRunning is true');
+
+  // 3Z-4: Static wiring checks for watchdog, busy handling, AJAX retry & dom-ready shield
+  assert(appCode.includes('battleTurnWatchdogTimer'), '3Z-4: app.js must implement battleTurnWatchdogTimer');
+  assert(appCode.includes('Battle action status timed out:'), '3Z-4: aiActionTimeoutTimer must self-heal timed-out battle actions');
+  assert(appCode.includes('if (data.busy)'), '3Z-4: ai-battle-action-status must handle data.busy without penalizing stuck counter');
+  assert(appCode.includes("maybeRecoverStuckBattlePage('Battle AJAX failed:"), '3Z-4: action-feedback-event must recover/retry on /ajax/battle/ failure');
+  assert(appCode.includes('suppressWildStopover') && appCode.includes('maybeRecoverTrainingBounceOnTrainers(url)'), '3Z-4: dom-ready stopover shield and did-finish-load bounce recovery must be wired');
+
+  console.log('[PASS] Battle Flow Hardening (Lock, Forfeit Sequencing, Watchdog, MapRotation Shield & Bounce Recovery) verified.');
 }
 
 // 4. Verify 100% 7-bit Clean ASCII across all files

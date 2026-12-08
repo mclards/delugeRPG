@@ -2033,13 +2033,13 @@ function dispatchHumanClick(el, callback, opts) {
         let completed = false;
 
         // Fallback action ONLY invoked if native sendInputEvent is unavailable or times out
-        const finishAction = () => {
+        const finishAction = (result) => {
             if (completed) return;
             completed = true;
             ipcRenderer.removeListener('trusted-click-done', onTrustedDone);
             _internalAuthorizedClickFlag = false;
             __delugeAutoCatchAuthorizedClick = false;
-            if (typeof callback === 'function') callback();
+            if (typeof callback === 'function') callback(result || { ok: true });
         };
 
         // When native sendInputEvent completes, Chromium has ALREADY delivered a genuine, trusted click.
@@ -2051,15 +2051,15 @@ function dispatchHumanClick(el, callback, opts) {
                 ipcRenderer.removeListener('trusted-click-done', onTrustedDone);
                 _internalAuthorizedClickFlag = false;
                 __delugeAutoCatchAuthorizedClick = false;
-                if (typeof callback === 'function') callback();
+                if (typeof callback === 'function') callback({ ok: true, trusted: true });
             }
         };
 
         ipcRenderer.on('trusted-click-done', onTrustedDone);
-        setTimeout(finishAction, 1500);
+        setTimeout(() => finishAction({ ok: false, timedOut: true }), 1500);
 
         if (!coords.valid || (coords.x <= 75 && coords.y <= 75)) {
-            finishAction();
+            finishAction({ ok: false, invalidCoords: true });
             return;
         }
 
@@ -2089,7 +2089,7 @@ function dispatchHumanClick(el, callback, opts) {
             } catch (_) {}
             if (!recoveredCenter) {
                 console.warn('[PokePreload] Blocked occluded hardware click (would hit covering element instead of target).');
-                finishAction();
+                finishAction({ ok: false, occluded: true });
                 return;
             }
         }
@@ -2097,7 +2097,7 @@ function dispatchHumanClick(el, callback, opts) {
         try {
             ipcRenderer.sendToHost('trusted-click-request', { x: coords.x, y: coords.y, reqId });
         } catch (_) {
-            finishAction();
+            finishAction({ ok: false, error: true });
         }
     } catch (_) {
         let isAuthorized = false;
@@ -2110,7 +2110,7 @@ function dispatchHumanClick(el, callback, opts) {
         }
         _internalAuthorizedClickFlag = false;
         __delugeAutoCatchAuthorizedClick = false;
-        if (typeof callback === 'function') callback();
+        if (typeof callback === 'function') callback({ ok: false, error: true });
     }
 }
 
@@ -8162,11 +8162,17 @@ ipcRenderer.on('check-battle-opponents', () => {
     }
 });
 
+let activeBattleActionLockUntil = 0;
+
 ipcRenderer.on('apply-ai-battle-action', (event, data) => {
     if (!data || !data.action) return;
+    const sendBattleActionStatus = (payload) => {
+        activeBattleActionLockUntil = 0;
+        ipcRenderer.sendToHost('ai-battle-action-status', payload);
+    };
     const curPath = (window.location.pathname || '').toLowerCase();
     if (curPath.indexOf('/map') !== -1 || isWildCatchContext()) {
-        ipcRenderer.sendToHost('ai-battle-action-status', {
+        sendBattleActionStatus({
             success: false,
             blockedByCatch: true,
             action: data.action,
@@ -8180,13 +8186,25 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
             unlockNoticeSent = true;
             ipcRenderer.sendToHost('unlock-detected', { path: window.location.pathname || '', url: window.location.href || '' });
         }
-        ipcRenderer.sendToHost('ai-battle-action-status', {
+        sendBattleActionStatus({
             success: false,
             action: data.action,
             message: 'Action Blocked: Captcha challenge active on screen.'
         });
         return;
     }
+    const isInternalRetry = Boolean(data.__clickRetry || data.__submitRetry || data.__fallbackRetry);
+    if (!isInternalRetry && Date.now() < activeBattleActionLockUntil) {
+        ipcRenderer.sendToHost('ai-battle-action-status', {
+            success: false,
+            busy: true,
+            action: data.action,
+            message: 'Previous battle action still in progress.'
+        });
+        return;
+    }
+    const isTwoStepAction = data.action === 'select-lead-and-start' || data.action === 'switch-pokemon' || data.action === 'forfeit-battle' || data.action === 'use-battle-item';
+    activeBattleActionLockUntil = Date.now() + (isTwoStepAction ? 2600 : 1200);
     try {
         if (data.action === 'select-lead-and-start' || data.action === 'switch-pokemon') {
             const isSwitchAction = Boolean(data.isSwitch || data.action === 'switch-pokemon');
@@ -8264,7 +8282,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                 }
             }
             if (isSwitchAction && !targetRadio) {
-                ipcRenderer.sendToHost('ai-battle-action-status', {
+                sendBattleActionStatus({
                     success: false,
                     action: 'switch-pokemon',
                     pokemon: data.pokemonName,
@@ -8303,23 +8321,47 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                         }
                     }
                     if (startBtn) {
-                        dispatchHumanClick(startBtn, () => {
-                            try {
-                                if (typeof startBtn.click === 'function') {
-                                    startBtn.click();
-                                }
-                            } catch (_) {}
-                            ipcRenderer.sendToHost('ai-battle-action-status', {
+                        const startForm = startBtn.form || (targetRadio ? targetRadio.form : null);
+                        let formSubmitted = false;
+                        if (startForm) {
+                            try { startForm.addEventListener('submit', () => { formSubmitted = true; }, { capture: true, once: true }); } catch (_) {}
+                        }
+                        dispatchHumanClick(startBtn, (clickRes) => {
+                            if (clickRes && (clickRes.occluded || clickRes.invalidCoords)) {
+                                sendBattleActionStatus({
+                                    success: false,
+                                    occluded: Boolean(clickRes.occluded),
+                                    action: isSwitchMode ? 'switch-pokemon' : 'select-lead-and-start',
+                                    pokemon: data.pokemonName,
+                                    message: 'Battle submit button occluded; retrying...'
+                                });
+                                return;
+                            }
+                            if (!formSubmitted && startForm && document.contains(startForm) && typeof startForm.requestSubmit === 'function') {
+                                setTimeout(() => {
+                                    if (!formSubmitted && document.contains(startForm)) {
+                                        try { startForm.requestSubmit(startBtn); } catch (_) {}
+                                    }
+                                }, 400);
+                            }
+                            sendBattleActionStatus({
                                 success: true,
                                 action: isSwitchMode ? 'switch-pokemon' : 'select-lead-and-start',
                                 pokemon: data.pokemonName,
                                 message: (isSwitchMode ? 'Switched to ' : 'Deployed ') + (data.pokemonName || 'Lead') + ' and started battle.'
                             });
                         });
+                    } else {
+                        sendBattleActionStatus({
+                            success: false,
+                            action: isSwitchMode ? 'switch-pokemon' : 'select-lead-and-start',
+                            pokemon: data.pokemonName,
+                            message: 'Start/Switch submit button not found.'
+                        });
                     }
                 }, submitDelay);
                 } else {
-                    ipcRenderer.sendToHost('ai-battle-action-status', {
+                    sendBattleActionStatus({
                         success: true,
                         action: 'select-lead',
                         pokemon: data.pokemonName,
@@ -8329,7 +8371,17 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
             };
 
             if (targetRadio && !isAlreadyChecked) {
-                dispatchHumanClick(targetRadio, () => {
+                dispatchHumanClick(targetRadio, (radioRes) => {
+                    if (radioRes && (radioRes.occluded || radioRes.invalidCoords)) {
+                        sendBattleActionStatus({
+                            success: false,
+                            occluded: Boolean(radioRes.occluded),
+                            action: isSwitchAction ? 'switch-pokemon' : 'select-lead-and-start',
+                            pokemon: data.pokemonName,
+                            message: 'Lead/Switch radio occluded; retrying...'
+                        });
+                        return;
+                    }
                     targetRadio.checked = true;
                     const humanPause = 140 + Math.floor(Math.random() * 80);
                     setTimeout(onLeadReady, humanPause);
@@ -8351,35 +8403,62 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                 }
             }
             if (forfeitBtn) {
-                resetPreloadUserTeamHealth();
-                dispatchHumanClick(forfeitBtn, () => {
-                    try {
-                        if (typeof forfeitBtn.click === 'function') {
-                            forfeitBtn.click();
+                const findForfeitConfirmBtn = () => {
+                    const confirmBtns = document.querySelectorAll('input[type="submit"], input[type="button"], button, a.btn');
+                    for (let cb = 0; cb < confirmBtns.length; cb++) {
+                        const cBtn = confirmBtns[cb];
+                        if (!isElementVisible(cBtn) || isCatchHoneypotTrap(cBtn) || cBtn === forfeitBtn) continue;
+                        const cTxt = ((cBtn.value || '') + ' ' + (cBtn.textContent || '')).toLowerCase();
+                        if (/\b(yes|confirm|forfeit)\b/i.test(cTxt)) {
+                            return cBtn;
                         }
-                    } catch (_) {}
-                    setTimeout(() => {
-                        const confirmBtns = document.querySelectorAll('input[type="submit"], input[type="button"], button, a.btn');
-                        for (let cb = 0; cb < confirmBtns.length; cb++) {
-                            const cBtn = confirmBtns[cb];
-                            if (!isElementVisible(cBtn) || isCatchHoneypotTrap(cBtn)) continue;
-                            const cTxt = ((cBtn.value || '') + ' ' + (cBtn.textContent || '')).toLowerCase();
-                            if (/\b(yes|confirm|forfeit)\b/i.test(cTxt) && cBtn !== forfeitBtn) {
-                                dispatchHumanClick(cBtn, () => {
-                                    try { if (typeof cBtn.click === 'function') cBtn.click(); } catch (_) {}
-                                });
-                                break;
-                            }
-                        }
-                    }, 260);
-                    ipcRenderer.sendToHost('ai-battle-action-status', {
-                        success: true,
-                        action: 'forfeit-battle',
-                        message: 'Forfeited unwinnable battle.'
+                    }
+                    return null;
+                };
+                const clickForfeitConfirm = (confirmBtn) => {
+                    dispatchHumanClick(confirmBtn, (confirmRes) => {
+                        const blocked = Boolean(confirmRes && (confirmRes.occluded || confirmRes.invalidCoords));
+                        sendBattleActionStatus({
+                            success: !blocked,
+                            occluded: Boolean(confirmRes && confirmRes.occluded),
+                            action: 'forfeit-battle',
+                            message: blocked ? 'Forfeit confirmation occluded; retrying...' : 'Forfeited unwinnable battle.'
+                        });
                     });
+                };
+                resetPreloadUserTeamHealth();
+                dispatchHumanClick(forfeitBtn, (clickRes) => {
+                    if (clickRes && (clickRes.occluded || clickRes.invalidCoords)) {
+                        sendBattleActionStatus({
+                            success: false,
+                            occluded: Boolean(clickRes.occluded),
+                            action: 'forfeit-battle',
+                            message: 'Forfeit button occluded; retrying...'
+                        });
+                        return;
+                    }
+                    setTimeout(() => {
+                        const cBtn = findForfeitConfirmBtn();
+                        if (cBtn) {
+                            clickForfeitConfirm(cBtn);
+                            return;
+                        }
+                        setTimeout(() => {
+                            const cBtnRetry = findForfeitConfirmBtn();
+                            if (cBtnRetry) {
+                                clickForfeitConfirm(cBtnRetry);
+                            } else {
+                                sendBattleActionStatus({
+                                    success: true,
+                                    action: 'forfeit-battle',
+                                    message: 'Forfeited unwinnable battle.'
+                                });
+                            }
+                        }, 320);
+                    }, 260);
                 });
             } else {
-                ipcRenderer.sendToHost('ai-battle-action-status', {
+                sendBattleActionStatus({
                     success: false,
                     action: 'forfeit-battle',
                     message: 'Forfeit button not found on screen.'
@@ -8426,15 +8505,24 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                 }
             }
             if (battleBtn) {
-                dispatchHumanClick(battleBtn, () => {
-                    ipcRenderer.sendToHost('ai-battle-action-status', {
+                dispatchHumanClick(battleBtn, (clickRes) => {
+                    if (clickRes && (clickRes.occluded || clickRes.invalidCoords)) {
+                        sendBattleActionStatus({
+                            success: false,
+                            occluded: Boolean(clickRes.occluded),
+                            action: 'click-battle-button',
+                            message: 'Battle button occluded; retrying...'
+                        });
+                        return;
+                    }
+                    sendBattleActionStatus({
                         success: true,
                         action: 'click-battle-button',
                         message: 'Clicked ' + (battleBtn.value || battleBtn.textContent || 'Continue')
                     });
                 });
             } else if (sawDisabledBattleBtn) {
-                ipcRenderer.sendToHost('ai-battle-action-status', {
+                sendBattleActionStatus({
                     success: false,
                     action: 'click-battle-button',
                     buttonDisabled: true,
@@ -8450,7 +8538,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                     }, 220);
                     return;
                 }
-                ipcRenderer.sendToHost('ai-battle-action-status', {
+                sendBattleActionStatus({
                     success: false,
                     action: 'click-battle-button',
                     message: 'Waiting for Battle button...'
@@ -8577,7 +8665,16 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                             try { targetForm.addEventListener('submit', onFormSubmit, { capture: true, once: true }); } catch (_) {}
                         }
 
-                        dispatchHumanClick(atkSubmit, () => {
+                        dispatchHumanClick(atkSubmit, (clickRes) => {
+                            if (clickRes && (clickRes.occluded || clickRes.invalidCoords)) {
+                                sendBattleActionStatus({
+                                    success: false,
+                                    occluded: Boolean(clickRes.occluded),
+                                    action: 'execute-battle-move',
+                                    message: 'Attack button occluded; retrying...'
+                                });
+                                return;
+                            }
                             // Anti-replay guard: Fallback ONLY if trusted hardware click did NOT initiate submission
                             if (!formSubmitted && targetForm && typeof targetForm.requestSubmit === 'function') {
                                 setTimeout(() => {
@@ -8586,7 +8683,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                                     }
                                 }, 400);
                             }
-                            ipcRenderer.sendToHost('ai-battle-action-status', {
+                            sendBattleActionStatus({
                                 success: true,
                                 action: 'execute-battle-move',
                                 move: data.moveName,
@@ -8600,14 +8697,14 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                             } else {
                                 targetForm.submit();
                             }
-                            ipcRenderer.sendToHost('ai-battle-action-status', {
+                            sendBattleActionStatus({
                                 success: true,
                                 action: 'execute-battle-move',
                                 move: data.moveName,
                                 message: 'Submitted attack form for ' + (data.moveName || 'Attack')
                             });
                         } catch (_) {
-                            ipcRenderer.sendToHost('ai-battle-action-status', {
+                            sendBattleActionStatus({
                                 success: false,
                                 action: 'execute-battle-move',
                                 message: 'Could not find Attack button on screen'
@@ -8620,7 +8717,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                             setTimeout(proceedToAttackSubmit, 220);
                             return;
                         }
-                        ipcRenderer.sendToHost('ai-battle-action-status', {
+                        sendBattleActionStatus({
                             success: false,
                             action: 'execute-battle-move',
                             message: 'Could not find Attack button on screen'
@@ -8630,7 +8727,16 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
 
                 if (isRadio && !isAlreadyChecked) {
                     // Move needs to be selected: dispatch genuine hardware click on the radio button, wait realistic human pause, then submit
-                    dispatchHumanClick(matchedInput, () => {
+                    dispatchHumanClick(matchedInput, (radioRes) => {
+                        if (radioRes && (radioRes.occluded || radioRes.invalidCoords)) {
+                            sendBattleActionStatus({
+                                success: false,
+                                occluded: Boolean(radioRes.occluded),
+                                action: 'execute-battle-move',
+                                message: 'Move radio occluded; retrying...'
+                            });
+                            return;
+                        }
                         matchedInput.checked = true;
                         const humanReactionPause = 140 + Math.floor(Math.random() * 90);
                         setTimeout(proceedToAttackSubmit, humanReactionPause);
@@ -8659,8 +8765,17 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                     }
                 }
                 if (fallbackBtn) {
-                    dispatchHumanClick(fallbackBtn, () => {
-                        ipcRenderer.sendToHost('ai-battle-action-status', {
+                    dispatchHumanClick(fallbackBtn, (clickRes) => {
+                        if (clickRes && (clickRes.occluded || clickRes.invalidCoords)) {
+                            sendBattleActionStatus({
+                                success: false,
+                                occluded: Boolean(clickRes.occluded),
+                                action: 'execute-battle-move',
+                                message: 'Continue button occluded; retrying...'
+                            });
+                            return;
+                        }
+                        sendBattleActionStatus({
                             success: true,
                             action: 'execute-battle-move',
                             move: 'Continue',
@@ -8678,7 +8793,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                         }, 220);
                         return;
                     }
-                    ipcRenderer.sendToHost('ai-battle-action-status', {
+                    sendBattleActionStatus({
                         success: false,
                         action: 'execute-battle-move',
                         message: 'Waiting for Turn Transition button...'
@@ -8723,7 +8838,16 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                     if (targetForm) {
                         try { targetForm.addEventListener('submit', () => { formSubmitted = true; }, { capture: true, once: true }); } catch (_) {}
                     }
-                    dispatchHumanClick(useBtn, () => {
+                    dispatchHumanClick(useBtn, (clickRes) => {
+                        if (clickRes && (clickRes.occluded || clickRes.invalidCoords)) {
+                            sendBattleActionStatus({
+                                success: false,
+                                occluded: Boolean(clickRes.occluded),
+                                action: 'use-battle-item',
+                                message: 'Use Item button occluded; retrying...'
+                            });
+                            return;
+                        }
                         if (!formSubmitted && targetForm && typeof targetForm.requestSubmit === 'function') {
                             setTimeout(() => {
                                 if (!formSubmitted && document.contains(targetForm)) {
@@ -8731,7 +8855,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                                 }
                             }, 400);
                         }
-                        ipcRenderer.sendToHost('ai-battle-action-status', {
+                        sendBattleActionStatus({
                             success: true,
                             action: 'use-battle-item',
                             item: data.itemName || 'Full Restore',
@@ -8739,7 +8863,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                         });
                     });
                 } else {
-                    ipcRenderer.sendToHost('ai-battle-action-status', {
+                    sendBattleActionStatus({
                         success: false,
                         action: 'use-battle-item',
                         message: 'Could not find Use Item button on screen'
@@ -8748,7 +8872,16 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
             };
 
             if (targetRadio && !targetRadio.checked) {
-                dispatchHumanClick(targetRadio, () => {
+                dispatchHumanClick(targetRadio, (radioRes) => {
+                    if (radioRes && (radioRes.occluded || radioRes.invalidCoords)) {
+                        sendBattleActionStatus({
+                            success: false,
+                            occluded: Boolean(radioRes.occluded),
+                            action: 'use-battle-item',
+                            message: 'Item radio occluded; retrying...'
+                        });
+                        return;
+                    }
                     targetRadio.checked = true;
                     const humanPause = 140 + Math.floor(Math.random() * 80);
                     setTimeout(proceedToUseItemSubmit, humanPause);
@@ -8761,7 +8894,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
     } catch (err) {
         console.warn('[AI Action Error]:', err);
         try {
-            ipcRenderer.sendToHost('ai-battle-action-status', {
+            sendBattleActionStatus({
                 success: false,
                 action: (data && data.action) || 'battle-action',
                 message: 'Action failed: ' + (err && err.message ? err.message : String(err))
@@ -9237,6 +9370,9 @@ window.addEventListener('DOMContentLoaded', () => {
 // Real-Time Continuous Battle Telemetry Sensor (500ms interval + click responsive)
 function runRealtimeBattleSensors() {
     try {
+        if (Date.now() < activeBattleActionLockUntil) {
+            return;
+        }
         const path = (window.location.pathname || '').toLowerCase();
         if (path.indexOf('/map') !== -1 || path.indexOf('/login') !== -1 || isWildCatchContext()) {
             if (isWildCatchContext()) lastBroadcastBattleSig = null;

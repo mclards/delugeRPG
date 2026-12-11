@@ -5629,6 +5629,258 @@ console.log('\n--- TEST 3Z: Battle Flow Hardening Audit ---');
   console.log('[PASS] Battle Flow Hardening (Lock, Forfeit Sequencing, Watchdog, MapRotation Shield & Bounce Recovery) verified.');
 }
 
+// 3AA. Wild Hunting CAPTCHA Isolation & Non-Default Transient Flag Expiration Audit
+console.log('\n--- TEST 3AA: Wild Hunting CAPTCHA Isolation & Flag Expiration Audit ---');
+{
+  const vm = require('vm');
+  const appCode = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const roamingCode = fs.readFileSync(path.join(__dirname, 'roaming_telemetry_ui.js'), 'utf8');
+  const preloadCode = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+
+  const rotStart = appCode.indexOf('function clearPendingTrainingRotation(');
+  const rotEnd = appCode.indexOf('\nif (teamBattleAutoCheck)', rotStart);
+  assert(rotStart !== -1 && rotEnd !== -1, '3AA: Training helpers block must exist in app.js');
+
+  const isoTimers = [];
+  let isoBattleClicks = 0;
+  let isoLoadedUrls = [];
+  let isoUrl = 'https://www.delugerpg.com/map/overworld4';
+  const isoSandbox = {
+    Date,
+    Math,
+    URL,
+    POST_CAPTCHA_RESUME_TTL_MS: 600000,
+    PRE_CAPTCHA_PREFS_TTL_MS: 600000,
+    TRAINING_ROTATION_TTL_MS: 90000,
+    AUTOMATION_MODE_IDLE_TTL_MS: 1200000,
+    setTimeout: (fn) => { isoTimers.push(fn); return isoTimers.length; },
+    clearTimeout: () => {},
+    pendingTrainingRotation: null,
+    postCaptchaResumeContext: null,
+    postCaptchaResumeTimer: null,
+    pendingPostCaptchaMapResume: null,
+    pendingPostCaptchaMapResumeTimer: null,
+    postCaptchaMapSuppressWildUntil: 0,
+    preCaptchaBattlePrefs: null,
+    lastTrainingBattleEntryAttempt: null,
+    consecutiveTrainersBounceCount: 0,
+    lastActiveAutomationMode: 'IDLE',
+    lastActiveAutomationModeUpdatedAt: 0,
+    teamSwappedAwaitingNewBattle: false,
+    teamSwappedAwaitingNewBattleUntil: 0,
+    wasHuntingBeforeAutoCatch: false,
+    wasHuntingBeforeAutoCatchUntil: 0,
+    wasHuntingBeforeMapRotation: false,
+    wasHuntingBeforeMapRotationUntil: 0,
+    wasHuntingBeforeBoxScan: false,
+    wasHuntingBeforeBoxScanUntil: 0,
+    isMapRotatingNow: false,
+    isMapRotatingNowUntil: 0,
+    isAutoCatchCountdownActive: false,
+    isAutoCatchCountdownActiveUntil: 0,
+    isApplyingTeamOnDeluge: false,
+    isApplyingTeamOnDelugeUntil: 0,
+    pendingGmaxEntryFlow: null,
+    autoStartTimer: null,
+    guestReportsMap: true,
+    teamBattleMode: 'NPC',
+    teamRosterMode: 'TRAINING',
+    teamPoolFilter: 'ANY',
+    teamTrainerSelect: { value: 'VIP_TRAINERS__2' },
+    teamBattleAutoCheck: { checked: true },
+    teamBattleLoopCheck: { checked: true, disabled: false },
+    teamActionStatus: { textContent: '', style: { color: '' } },
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    isPendingSessionAutoStop: false,
+    userManuallyPaused: false,
+    isRunning: true,
+    isEncounterOnScreen: false,
+    targetEncounterActive: false,
+    isBattleAutoRunning: false,
+    isBattleLoopRunning: false,
+    activeAiBattleData: null,
+    lastRecommendedTeam: [],
+    lastKnownUserTeam: [
+      { id: 'c1', name: 'Dark Slither Wing', variant: 'Dark', level: 100, levelKnown: true },
+      { id: 't2', name: 'Kubfu', variant: 'Normal', level: 40, levelKnown: true }
+    ],
+    currentCollection: [
+      { id: 'c1', name: 'Dark Slither Wing', variant: 'Dark', level: 100 },
+      { id: 't2', name: 'Kubfu', variant: 'Normal', level: 40 }
+    ],
+    battleOpponentBtn: { disabled: false, click: () => { isoBattleClicks++; } },
+    delugeView: {
+      getURL: () => isoUrl,
+      loadURL: (u) => { isoLoadedUrls.push(u); return Promise.resolve(); },
+      send: () => {}
+    },
+    mapsCatalog: { getRandomDelugeMap: () => ({ id: 'overworld7', url: '/map/overworld7' }) },
+    isGMaxChallengeModeActive: () => false,
+    isWildHuntingOrCatchContext: (u) => /\/map|\/catch|\/battle\/wild/i.test(String(u || '')),
+    isCurrentPageBattle: () => String(isoUrl || '').includes('/battle/'),
+    areAllTeamPokemonLevel100: () => false,
+    isMapUrl: (u) => String(u || '').toLowerCase().includes('/map'),
+    isBattlePageUrl: (u) => String(u || '').toLowerCase().includes('/battle/'),
+    isUnlockOrCaptchaUrl: (u) => /\/unlock|captcha|\/security|\/verify/i.test(String(u || '')),
+    updateLoopCheckboxVisual: () => {},
+    cancelPendingAutoStart: () => {},
+    backendLog: () => {}
+  };
+  vm.runInNewContext(appCode.slice(rotStart, rotEnd), isoSandbox);
+
+  // 3AA-1: Incident #1 - Wild hunting on /map/overworld4 with Auto+Loop checked -> CAPTCHA -> /map/13
+  isoSandbox.capturePostCaptchaTrainingContext();
+  assert.strictEqual(isoSandbox.postCaptchaResumeContext, null, '3AA-1: Wild hunting on map MUST NEVER capture postCaptchaResumeContext');
+  // Even if forcibly injected, clearing to /map/13 must refuse Battle Now and map stopover
+  isoSandbox.postCaptchaResumeContext = { needsBuildTeam: false, needsApplyTeam: false, needsBattleNow: true, capturedAt: Date.now() };
+  isoUrl = 'https://www.delugerpg.com/map/13';
+  isoSandbox.isRunning = false;
+  isoSandbox.schedulePostCaptchaTrainingResume();
+  while (isoTimers.length > 0) isoTimers.shift()();
+  assert.strictEqual(isoBattleClicks, 0, '3AA-1: Clearing CAPTCHA to /map/13 must NEVER click Battle Now');
+  assert.strictEqual(isoLoadedUrls.length, 0, '3AA-1: Clearing CAPTCHA to /map/13 must NEVER trigger training map stopover');
+
+  // 3AA-2: Incident #2 - Map opened with pending autoStartTimer OR IDLE mode -> CAPTCHA -> /home/
+  isoSandbox.postCaptchaResumeContext = null;
+  isoSandbox.guestReportsMap = false;
+  isoSandbox.autoStartTimer = 1;
+  isoSandbox.lastActiveAutomationMode = 'HUNTING';
+  isoUrl = 'https://www.delugerpg.com/unlock';
+  isoSandbox.capturePostCaptchaTrainingContext();
+  assert.strictEqual(isoSandbox.postCaptchaResumeContext, null, '3AA-2a: Pending wild autoStartTimer/HUNTING mode MUST NEVER capture training resume context');
+
+  // Even in IDLE with both Auto+Loop checkboxes checked, no active training battle session means NO capture
+  isoSandbox.autoStartTimer = null;
+  isoSandbox.lastActiveAutomationMode = 'IDLE';
+  isoSandbox.isBattleAutoRunning = false;
+  isoSandbox.isBattleLoopRunning = false;
+  isoSandbox.teamSwappedAwaitingNewBattle = false;
+  isoSandbox.capturePostCaptchaTrainingContext();
+  assert.strictEqual(isoSandbox.postCaptchaResumeContext, null, '3AA-2b: Checked panel boxes alone without active battle session MUST NOT hijack post-CAPTCHA');
+
+  // Check forced HUNTING block on /home/ too
+  isoSandbox.lastActiveAutomationMode = 'HUNTING';
+  isoSandbox.postCaptchaResumeContext = { needsBuildTeam: false, needsApplyTeam: false, needsBattleNow: true, capturedAt: Date.now() };
+  isoUrl = 'https://www.delugerpg.com/home/';
+  isoSandbox.schedulePostCaptchaTrainingResume();
+  while (isoTimers.length > 0) isoTimers.shift()();
+  assert.strictEqual(isoBattleClicks, 0, '3AA-2c: HUNTING mode must refuse training resume even if redirected to /home/');
+
+  // 3AA-3: markActiveAutomationMode('HUNTING') purges all stale training resume/bounce/swap flags
+  isoSandbox.postCaptchaResumeContext = { needsBattleNow: true, capturedAt: Date.now() };
+  isoSandbox.pendingPostCaptchaMapResume = { ctx: {}, mapUrl: '/map/overworld7', startedAt: Date.now() };
+  isoSandbox.postCaptchaMapSuppressWildUntil = Date.now() + 10000;
+  isoSandbox.lastTrainingBattleEntryAttempt = { ts: Date.now(), lockedTrainerVal: 'VIP_TRAINERS__2' };
+  isoSandbox.consecutiveTrainersBounceCount = 2;
+  isoSandbox.preCaptchaBattlePrefs = { autoChecked: true, loopChecked: true, capturedAt: Date.now() };
+  isoSandbox.teamSwappedAwaitingNewBattle = true;
+  isoSandbox.teamSwappedAwaitingNewBattleUntil = Date.now() + 60000;
+  isoSandbox.markActiveAutomationMode('HUNTING');
+  assert.strictEqual(isoSandbox.lastActiveAutomationMode, 'HUNTING');
+  assert.strictEqual(isoSandbox.postCaptchaResumeContext, null, '3AA-3: Switching to HUNTING must clear postCaptchaResumeContext');
+  assert.strictEqual(isoSandbox.pendingPostCaptchaMapResume, null, '3AA-3: Switching to HUNTING must clear pendingPostCaptchaMapResume');
+  assert.strictEqual(isoSandbox.postCaptchaMapSuppressWildUntil, 0, '3AA-3: Switching to HUNTING must clear postCaptchaMapSuppressWildUntil');
+  assert.strictEqual(isoSandbox.lastTrainingBattleEntryAttempt, null, '3AA-3: Switching to HUNTING must clear lastTrainingBattleEntryAttempt');
+  assert.strictEqual(isoSandbox.consecutiveTrainersBounceCount, 0, '3AA-3: Switching to HUNTING must reset consecutiveTrainersBounceCount');
+  assert.strictEqual(isoSandbox.preCaptchaBattlePrefs, null, '3AA-3: Switching to HUNTING must clear preCaptchaBattlePrefs');
+  assert.strictEqual(isoSandbox.teamSwappedAwaitingNewBattle, false, '3AA-3: Switching to HUNTING must clear teamSwappedAwaitingNewBattle');
+
+  // 3AA-4: pruneExpiredTransientFlags expires all stale non-default flags after their TTLs
+  const pastMs = Date.now() - (25 * 60 * 1000);
+  isoSandbox.postCaptchaResumeContext = { needsBattleNow: true, capturedAt: pastMs };
+  isoSandbox.preCaptchaBattlePrefs = { autoChecked: true, loopChecked: true, capturedAt: pastMs };
+  isoSandbox.pendingPostCaptchaMapResume = { ctx: {}, startedAt: pastMs };
+  isoSandbox.postCaptchaMapSuppressWildUntil = Date.now() - 1000;
+  isoSandbox.pendingTrainingRotation = { stage: 'BUILDING_TEAM', startedAt: pastMs };
+  isoSandbox.lastTrainingBattleEntryAttempt = { ts: pastMs };
+  isoSandbox.pendingGmaxEntryFlow = { targetName: 'Charizard', startedAt: pastMs };
+  isoSandbox.teamSwappedAwaitingNewBattle = true;
+  isoSandbox.teamSwappedAwaitingNewBattleUntil = Date.now() - 1000;
+  isoSandbox.wasHuntingBeforeAutoCatch = true;
+  isoSandbox.wasHuntingBeforeAutoCatchUntil = Date.now() - 1000;
+  isoSandbox.wasHuntingBeforeMapRotation = true;
+  isoSandbox.wasHuntingBeforeMapRotationUntil = Date.now() - 1000;
+  isoSandbox.wasHuntingBeforeBoxScan = true;
+  isoSandbox.wasHuntingBeforeBoxScanUntil = Date.now() - 1000;
+  isoSandbox.isMapRotatingNow = true;
+  isoSandbox.isMapRotatingNowUntil = Date.now() - 1000;
+  isoSandbox.isAutoCatchCountdownActive = true;
+  isoSandbox.isAutoCatchCountdownActiveUntil = Date.now() - 1000;
+  isoSandbox.isApplyingTeamOnDeluge = true;
+  isoSandbox.isApplyingTeamOnDelugeUntil = Date.now() - 1000;
+  isoSandbox.lastActiveAutomationMode = 'TRAINING_BATTLE';
+  isoSandbox.lastActiveAutomationModeUpdatedAt = pastMs;
+  isoUrl = 'https://www.delugerpg.com/home';
+  isoSandbox.pruneExpiredTransientFlags();
+  assert.strictEqual(isoSandbox.postCaptchaResumeContext, null, '3AA-4: postCaptchaResumeContext must expire');
+  assert.strictEqual(isoSandbox.preCaptchaBattlePrefs, null, '3AA-4: preCaptchaBattlePrefs must expire');
+  assert.strictEqual(isoSandbox.pendingPostCaptchaMapResume, null, '3AA-4: pendingPostCaptchaMapResume must expire');
+  assert.strictEqual(isoSandbox.postCaptchaMapSuppressWildUntil, 0, '3AA-4: postCaptchaMapSuppressWildUntil must expire');
+  assert.strictEqual(isoSandbox.pendingTrainingRotation, null, '3AA-4: pendingTrainingRotation must expire');
+  assert.strictEqual(isoSandbox.lastTrainingBattleEntryAttempt, null, '3AA-4: lastTrainingBattleEntryAttempt must expire');
+  assert.strictEqual(isoSandbox.pendingGmaxEntryFlow, null, '3AA-4: pendingGmaxEntryFlow must expire');
+  assert.strictEqual(isoSandbox.teamSwappedAwaitingNewBattle, false, '3AA-4: teamSwappedAwaitingNewBattle must expire');
+  assert.strictEqual(isoSandbox.wasHuntingBeforeAutoCatch, false, '3AA-4: wasHuntingBeforeAutoCatch must expire');
+  assert.strictEqual(isoSandbox.wasHuntingBeforeMapRotation, false, '3AA-4: wasHuntingBeforeMapRotation must expire');
+  assert.strictEqual(isoSandbox.wasHuntingBeforeBoxScan, false, '3AA-4: wasHuntingBeforeBoxScan must expire');
+  assert.strictEqual(isoSandbox.isMapRotatingNow, false, '3AA-4: isMapRotatingNow must expire');
+  assert.strictEqual(isoSandbox.isAutoCatchCountdownActive, false, '3AA-4: isAutoCatchCountdownActive must expire');
+  assert.strictEqual(isoSandbox.isApplyingTeamOnDeluge, false, '3AA-4: isApplyingTeamOnDeluge must expire');
+  assert.strictEqual(isoSandbox.lastActiveAutomationMode, 'IDLE', '3AA-4: idle TRAINING_BATTLE mode must expire back to IDLE');
+
+  // 3AA-5: Guest preload pruneExpiredGuestSessionFlags & purge-stale-transient-flags IPC
+  const gStart = preloadCode.indexOf('const AUTOCATCH_SESSION_TTL_MS = 120000;');
+  const gEnd = preloadCode.indexOf("\nipcRenderer.on('hunting-state-changed'", gStart);
+  assert(gStart !== -1 && gEnd !== -1, '3AA-5: Guest TTL & purge block must exist in game-preload.js');
+  const gSess = {
+    deluge_autocatch_active: 'true',
+    deluge_autocatch_started_at: String(Date.now() - 200000),
+    deluge_autocatch_out_of_stock: 'true',
+    deluge_autocatch_out_of_stock_at: String(Date.now() - 120000),
+    deluge_pending_team_slots: JSON.stringify({ ids: ['p1'] }),
+    deluge_auto_evolve_target: JSON.stringify({ id: 'p2', timestamp: Date.now() - 30000 })
+  };
+  const gHandlers = {};
+  const guestPruneCtx = {
+    Date,
+    GMAX_ENTRY_STORAGE_KEY: 'deluge_gmax_entry',
+    pendingCatchTimeoutId: null,
+    pendingLifecycleTimeoutId: null,
+    autoCatchStepInProgress: true,
+    activeBattleActionLockUntil: Date.now() + 5000,
+    console: { log: () => {} },
+    clearTimeout: () => {},
+    readGmaxEntryState: () => null,
+    clearGmaxEntryFlow: () => {},
+    sessionStorage: {
+      getItem: (k) => (Object.prototype.hasOwnProperty.call(gSess, k) ? gSess[k] : null),
+      removeItem: (k) => { delete gSess[k]; }
+    },
+    ipcRenderer: { on: (ch, fn) => { gHandlers[ch] = fn; } }
+  };
+  vm.runInNewContext(preloadCode.slice(gStart, gEnd), guestPruneCtx);
+  guestPruneCtx.pruneExpiredGuestSessionFlags();
+  assert.strictEqual(gSess.deluge_autocatch_active, undefined, '3AA-5: Expired deluge_autocatch_active must be pruned');
+  assert.strictEqual(gSess.deluge_autocatch_out_of_stock, undefined, '3AA-5: Expired out_of_stock must be pruned');
+  assert.strictEqual(gSess.deluge_pending_team_slots, undefined, '3AA-5: Timestamp-less deluge_pending_team_slots must be pruned');
+  assert.strictEqual(gSess.deluge_auto_evolve_target, undefined, '3AA-5: Expired deluge_auto_evolve_target must be pruned');
+
+  gSess.deluge_autocatch_active = 'true';
+  gSess.deluge_pending_team_slots = JSON.stringify({ ids: ['p1'], timestamp: Date.now() });
+  gHandlers['purge-stale-transient-flags'](null, { reason: 'startup' });
+  assert.strictEqual(gSess.deluge_autocatch_active, undefined, '3AA-5: Startup purge must clear deluge_autocatch_active');
+  assert.strictEqual(gSess.deluge_pending_team_slots, undefined, '3AA-5: Startup purge must clear deluge_pending_team_slots');
+  assert.strictEqual(guestPruneCtx.activeBattleActionLockUntil, 0, '3AA-5: Startup purge must reset activeBattleActionLockUntil');
+
+  // 3AA-6: Static guards across roaming_telemetry_ui.js, app.js, and game-preload.js
+  assert(roamingCode.includes('if (!isRunning || isUnlockChallengeActive || isCaptchaAlarmActive || !isCurrentPageMap())'), '3AA-6: fallbackCollisionTimer must abort if CAPTCHA/paused/off-map');
+  assert(appCode.includes("clearTimeout(fallbackCollisionTimer)") && appCode.includes("window.addEventListener('beforeunload'") && appCode.includes("purge-stale-transient-flags"), '3AA-6: app.js must clear fallbackCollisionTimer and wire beforeunload/startup purge');
+  assert(preloadCode.includes("sessionStorage.setItem('deluge_autocatch_started_at'") && preloadCode.includes("const isFresh = Boolean(parsed && parsed.timestamp"), '3AA-6: game-preload.js must persist start timestamp and require timestamps on persisted tokens');
+
+  console.log('[PASS] Wild Hunting CAPTCHA Isolation & Non-Default Transient Flag Expiration verified.');
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [

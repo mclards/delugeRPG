@@ -615,6 +615,7 @@ let isBattleLoopRunning = false;
 let battleLoopTimer = null;
 let battleLoopFallbackTimer = null;
 let teamSwappedAwaitingNewBattle = false;
+let teamSwappedAwaitingNewBattleUntil = 0;
 let lastAppliedTeamSnapshot = null;
 let pendingTrainingRotation = null;
 let postCaptchaResumeContext = null;
@@ -633,6 +634,19 @@ let battleTurnWatchdogTimer = null;
 let lastBattleWatchdogSig = '';
 let lastTrainingBattleEntryAttempt = null;
 let consecutiveTrainersBounceCount = 0;
+let lastActiveAutomationMode = 'IDLE';
+let lastActiveAutomationModeUpdatedAt = 0;
+let wasHuntingBeforeAutoCatchUntil = 0;
+let wasHuntingBeforeMapRotationUntil = 0;
+let wasHuntingBeforeBoxScanUntil = 0;
+let isMapRotatingNowUntil = 0;
+let isAutoCatchCountdownActiveUntil = 0;
+let isApplyingTeamOnDelugeUntil = 0;
+let hasPurgedGuestBootFlags = false;
+const POST_CAPTCHA_RESUME_TTL_MS = 10 * 60 * 1000;
+const PRE_CAPTCHA_PREFS_TTL_MS = 10 * 60 * 1000;
+const TRAINING_ROTATION_TTL_MS = 90 * 1000;
+const AUTOMATION_MODE_IDLE_TTL_MS = 20 * 60 * 1000;
 const adsInspectorModal = document.getElementById('adsInspectorModal');
 const adsInspectorMenuBtn = document.getElementById('adsInspectorMenuBtn');
 const closeAdsInspectorBtn = document.getElementById('closeAdsInspectorBtn');
@@ -758,6 +772,7 @@ function applyEquippedTeamState(teamList) {
   if (equippedTeam.length > 0) {
     lastKnownUserTeam = equippedTeam;
     teamSwappedAwaitingNewBattle = true;
+    teamSwappedAwaitingNewBattleUntil = Date.now() + 180000;
     healLastKnownUserTeamForNewMatch();
     if (activeAiBattleData && (!activeAiBattleData.isInActiveBattle || activeAiBattleData.isVictoryScreen || activeAiBattleData.isPostBattleScreen || activeAiBattleData.isDefeatScreen)) {
       activeAiBattleData.userTeam = equippedTeam.map(m => Object.assign({}, m));
@@ -2184,6 +2199,12 @@ function triggerSessionAutoStop(reason, statusMsg) {
 function autoPauseOutsideMap(source = '') {
   if (isMapRotatingNow) return;
   cancelPendingAutoStart('Navigated outside map');
+  if (typeof fallbackCollisionTimer !== 'undefined' && fallbackCollisionTimer) {
+    clearTimeout(fallbackCollisionTimer);
+    fallbackCollisionTimer = null;
+  }
+  isStepPending = false;
+  if (typeof stepPendingTicks !== 'undefined') stepPendingTicks = 0;
   userManuallyPaused = false;
   if (isRunning) {
     console.log('[Auto-Pause] Hunting auto-paused because client navigated outside map:', source);
@@ -2325,8 +2346,10 @@ function toggleHunting() {
   if (autoStartRemainingSeconds > 0) {
     cancelPendingAutoStart('Manual pause during auto-start countdown');
     isAutoCatchCountdownActive = false;
+    isAutoCatchCountdownActiveUntil = 0;
     userManuallyPaused = true;
     wasHuntingBeforeAutoCatch = false;
+    wasHuntingBeforeAutoCatchUntil = 0;
     if (battleAutoStepTimer) {
       clearTimeout(battleAutoStepTimer);
       battleAutoStepTimer = null;
@@ -2346,8 +2369,10 @@ function toggleHunting() {
   // If an auto-catch countdown is in progress, clicking the toggle aborts auto-catch and enforces a manual pause!
   if (isAutoCatchCountdownActive) {
     isAutoCatchCountdownActive = false;
+    isAutoCatchCountdownActiveUntil = 0;
     userManuallyPaused = true;
     wasHuntingBeforeAutoCatch = false;
+    wasHuntingBeforeAutoCatchUntil = 0;
     if (battleAutoStepTimer) {
       clearTimeout(battleAutoStepTimer);
       battleAutoStepTimer = null;
@@ -2374,6 +2399,7 @@ function toggleHunting() {
     }
     if (scanStatusBadge && (scanStatusBadge.textContent.includes('Scanning') || scanStatusBadge.textContent.includes('Reading'))) {
       wasHuntingBeforeBoxScan = true;
+      wasHuntingBeforeBoxScanUntil = Date.now() + 300000;
       updateStatus('Box Sync In Progress (Will hunt upon completion)', '#388bfd');
       return;
     }
@@ -2403,12 +2429,13 @@ function toggleHunting() {
 
   isRunning = !isRunning;
   if (isRunning) {
+    if (typeof markActiveAutomationMode === 'function') markActiveAutomationMode('HUNTING');
     stopAllBattleAutomation('Automated hunting started');
     isAutoCatchCountdownActive = false;
+    isAutoCatchCountdownActiveUntil = 0;
     userManuallyPaused = false;
     outOfStockPaused = false;
     isEncounterOnScreen = false;
-    isAutoCatchCountdownActive = false;
     isGuestInputFocused = false;
     isStepPending = false;
     stepPendingTicks = 0;
@@ -2459,8 +2486,10 @@ function toggleHunting() {
     });
   } else {
     isAutoCatchCountdownActive = false;
+    isAutoCatchCountdownActiveUntil = 0;
     userManuallyPaused = true;
     wasHuntingBeforeAutoCatch = false;
+    wasHuntingBeforeAutoCatchUntil = 0;
     if (battleAutoStepTimer) {
       clearTimeout(battleAutoStepTimer);
       battleAutoStepTimer = null;
@@ -2964,6 +2993,7 @@ function handleMapNavigation(url) {
     autoPauseOutsideMap(url);
     if (!lowerUrl.includes('/catch') && !lowerUrl.includes('/battle/wild')) {
       isAutoCatchCountdownActive = false;
+      isAutoCatchCountdownActiveUntil = 0;
       isEncounterOnScreen = false;
       targetEncounterActive = false;
     }
@@ -2973,6 +3003,10 @@ function handleMapNavigation(url) {
       updateStatus(outOfStockPaused ? 'Paused (0 Master Balls - Restock)' : 'Paused', outOfStockPaused ? '#ef4444' : '#f59e0b');
     } else if (!isRunning && outOfStockPaused) {
       updateStatus('Paused (0 Master Balls - Restock)', '#ef4444');
+    }
+    const isStopoverNow = typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive();
+    if (!isStopoverNow && typeof markActiveAutomationMode === 'function') {
+      markActiveAutomationMode('HUNTING');
     }
     if (isUnlockChallengeActive) {
       isUnlockChallengeActive = false;
@@ -2995,7 +3029,9 @@ function handleMapNavigation(url) {
       cancelPendingAutoStart('Post-captcha training map stopover');
     } else if (guestReportsMap && (wasHuntingBeforeMapRotation || (isMapRotatingNow && isRunning))) {
       wasHuntingBeforeMapRotation = false;
+      wasHuntingBeforeMapRotationUntil = 0;
       isMapRotatingNow = false;
+      isMapRotatingNowUntil = 0;
       isRunning = true;
       userManuallyPaused = false;
       updateToggleButton();
@@ -3008,7 +3044,9 @@ function handleMapNavigation(url) {
     } else if (guestReportsMap && !isRunning && !userManuallyPaused && !isEncounterOnScreen && shouldAutoStart) {
       if (!autoStartTimer) {
         wasHuntingBeforeAutoCatch = false;
+        wasHuntingBeforeAutoCatchUntil = 0;
         wasHuntingBeforeMapRotation = false;
+        wasHuntingBeforeMapRotationUntil = 0;
         triggerDelayedAutoStart('Map opened');
       }
     }
@@ -3622,6 +3660,7 @@ delugeView.addEventListener('ipc-message', (event) => {
       }
       if (wasHuntingBeforeBoxScan) {
         wasHuntingBeforeBoxScan = false;
+        wasHuntingBeforeBoxScanUntil = 0;
         if (isCurrentPageMap() && !isEncounterOnScreen && !userManuallyPaused) {
           isRunning = true;
           updateToggleButton();
@@ -3643,6 +3682,7 @@ delugeView.addEventListener('ipc-message', (event) => {
       }
       if (wasHuntingBeforeBoxScan) {
         wasHuntingBeforeBoxScan = false;
+        wasHuntingBeforeBoxScanUntil = 0;
         if (isCurrentPageMap() && !isEncounterOnScreen && !userManuallyPaused) {
           isRunning = true;
           updateToggleButton();
@@ -3676,6 +3716,7 @@ delugeView.addEventListener('ipc-message', (event) => {
     const data = event.args[0] || {};
     const wasApplyingBeforeComplete = Boolean(isApplyingTeamOnDeluge);
     isApplyingTeamOnDeluge = false;
+    isApplyingTeamOnDelugeUntil = 0;
     if (applyTeamBtn) {
       if (data.success) {
         applyTeamBtn.innerHTML = '<span>&#10003;</span> <span>Team Saved!</span>';
@@ -3723,6 +3764,9 @@ delugeView.addEventListener('ipc-message', (event) => {
         }
         pendingTrainingRotation.stage = 'ENTERING_BATTLE';
         isBattleLoopRunning = true;
+  if (typeof markActiveAutomationMode === 'function') {
+    markActiveAutomationMode('TRAINING_BATTLE');
+  }
         isBattleAutoRunning = true;
         if (teamActionStatus) {
           teamActionStatus.textContent = 'New trainee roster equipped! Entering battle...';
@@ -4387,7 +4431,9 @@ delugeView.addEventListener('ipc-message', (event) => {
         cancelPendingAutoStart('Post-captcha training map stopover');
       } else if (guestReportsMap && wasHuntingBeforeMapRotation && !isEncounterOnScreen) {
         wasHuntingBeforeMapRotation = false;
+        wasHuntingBeforeMapRotationUntil = 0;
         isMapRotatingNow = false;
+        isMapRotatingNowUntil = 0;
         isRunning = true;
         userManuallyPaused = false;
         updateToggleButton();
@@ -4400,6 +4446,7 @@ delugeView.addEventListener('ipc-message', (event) => {
         if (!isRunning && !userManuallyPaused && !isEncounterOnScreen && !isUnlockChallengeActive && shouldAutoStart) {
           if (!autoStartTimer) {
             wasHuntingBeforeAutoCatch = false;
+            wasHuntingBeforeAutoCatchUntil = 0;
             triggerDelayedAutoStart('Map presence confirmed by guest');
           }
         }
@@ -4408,6 +4455,7 @@ delugeView.addEventListener('ipc-message', (event) => {
   }
 
   if (event.channel === 'target-found') {
+    if (typeof markActiveAutomationMode === 'function') markActiveAutomationMode('HUNTING');
     stopAllBattleAutomation('Wild target encounter found');
     isStepPending = false;
     isEncounterOnScreen = true;
@@ -4443,6 +4491,7 @@ delugeView.addEventListener('ipc-message', (event) => {
     // userManuallyPaused stays false so client can auto-start once encounter is caught!
     userManuallyPaused = false;
     wasHuntingBeforeAutoCatch = true;
+    wasHuntingBeforeAutoCatchUntil = Date.now() + 180000;
     isEncounterOnScreen = true;
     updateToggleButton();
 
@@ -4461,20 +4510,26 @@ delugeView.addEventListener('ipc-message', (event) => {
     const data = event.args[0] || {};
     const step = data.step || '';
     const delaySec = data.delay ? (data.delay / 1000).toFixed(1) : '';
+    if (step) {
+      if (typeof markActiveAutomationMode === 'function') markActiveAutomationMode('HUNTING');
+    }
 
     if (step === 'clicking-try-catch') {
       isAutoCatchCountdownActive = true;
+      isAutoCatchCountdownActiveUntil = Date.now() + 120000;
       stopAllBattleAutomation('Auto-Catch: Try Catch');
       const name = data.target || 'Target Pokemon';
       updateStatus(`Auto-Catch: Try Catch (${delaySec}s)...`, '#38bdf8');
       backendLog('AutoCatch', `Target encounter: ${name}. Waiting ${data.delay}ms to click Try to Catch It.`);
     } else if (step === 'starting-battle') {
       isAutoCatchCountdownActive = true;
+      isAutoCatchCountdownActiveUntil = Date.now() + 120000;
       stopAllBattleAutomation('Auto-Catch: Start Battle');
       updateStatus(`Auto-Catch: Battle Start (${delaySec}s)...`, '#38bdf8');
       backendLog('AutoCatch', `Battle screen reached. Waiting ${data.delay}ms to click Start Battle.`);
     } else if (step === 'selecting-master-ball' || step === 'selecting-ball') {
       isAutoCatchCountdownActive = true;
+      isAutoCatchCountdownActiveUntil = Date.now() + 120000;
       stopAllBattleAutomation('Auto-Catch: Select Ball');
       const isMasterBall = (step === 'selecting-master-ball' || data.ball === 'Master Ball');
       const stockStr = (typeof data.stock === 'number') ? ` (Stock: ${data.stock})` : '';
@@ -4488,6 +4543,7 @@ delugeView.addEventListener('ipc-message', (event) => {
       backendLog('AutoCatch', `Selecting ${data.ball || 'Master Ball'}${stockStr}. Waiting ${data.delay}ms.`);
     } else if (step === 'throwing-master-ball' || step === 'throwing-ball') {
       isAutoCatchCountdownActive = true;
+      isAutoCatchCountdownActiveUntil = Date.now() + 120000;
       stopAllBattleAutomation('Auto-Catch: Throw Ball');
       const isMasterBall = (step === 'throwing-master-ball' || data.ball === 'Master Ball');
       const stockStr = (typeof data.stock === 'number') ? ` (Stock: ${data.stock})` : '';
@@ -4501,11 +4557,13 @@ delugeView.addEventListener('ipc-message', (event) => {
       backendLog('AutoCatch', `Throwing ${data.ball || 'Master Ball'}${stockStr}. Waiting ${data.delay}ms.`);
     } else if (step === 'returning-to-map') {
       isAutoCatchCountdownActive = true;
+      isAutoCatchCountdownActiveUntil = Date.now() + 120000;
       stopAllBattleAutomation('Auto-Catch: Return Map');
       updateStatus(`Auto-Catch: Return Map (${delaySec}s)...`, '#22c55e');
       backendLog('AutoCatch', `Catch confirmed! Waiting ${data.delay}ms to click Return to Map.`);
     } else if (step === 'completed') {
       isAutoCatchCountdownActive = false;
+      isAutoCatchCountdownActiveUntil = 0;
       const rawTarget = data.target || 'Target Pokemon';
       const cleanTarget = formatCleanPokemonName(rawTarget) || rawTarget;
       const remainingStr = (typeof data.stockRemaining === 'number') ? ` (Remaining Stock: ${data.stockRemaining})` : '';
@@ -4513,6 +4571,7 @@ delugeView.addEventListener('ipc-message', (event) => {
       backendLog('AutoCatch', `${cleanTarget} successfully captured via Master Ball${remainingStr}.`);
       userManuallyPaused = false;
       wasHuntingBeforeAutoCatch = true;
+      wasHuntingBeforeAutoCatchUntil = Date.now() + 180000;
 
       if (isMapRotationActive() && (isMapRotationDue || (nextMapRotationTime && Date.now() >= nextMapRotationTime))) {
         isMapRotationDue = true;
@@ -4531,6 +4590,7 @@ delugeView.addEventListener('ipc-message', (event) => {
       }, data.stockRemaining);
     } else if (step === 'out-of-stock') {
       isAutoCatchCountdownActive = false;
+      isAutoCatchCountdownActiveUntil = 0;
       isEncounterOnScreen = false;
       targetEncounterActive = false;
       dailyCatchData.masterBallStock = 0;
@@ -4545,6 +4605,7 @@ delugeView.addEventListener('ipc-message', (event) => {
       outOfStockPaused = true;
       userManuallyPaused = true;
       wasHuntingBeforeAutoCatch = false;
+      wasHuntingBeforeAutoCatchUntil = 0;
       try {
         new Notification('Master Ball Out of Stock!', {
           body: `0 Master Balls available. Redirecting back to previous map in ${delaySec}s. Hunting will remain paused.`
@@ -4581,6 +4642,13 @@ delugeView.addEventListener('dom-ready', () => {
       delugeView.setAudioMuted(!soundEnabled);
     }
   } catch (_) {}
+  if (typeof pruneExpiredTransientFlags === 'function') {
+    pruneExpiredTransientFlags();
+  }
+  if (!hasPurgedGuestBootFlags && delugeView && typeof delugeView.send === 'function') {
+    hasPurgedGuestBootFlags = true;
+    try { delugeView.send('purge-stale-transient-flags', { reason: 'startup' }); } catch (_) {}
+  }
   syncHuntingState();
   applyZoom(currentZoomFactor);
   syncUserCollectionToGuest();
@@ -6023,6 +6091,7 @@ if (refreshBtn) {
     }
     isEncounterOnScreen = false;
     isAutoCatchCountdownActive = false;
+    isAutoCatchCountdownActiveUntil = 0;
 
     // 3. Spin reload icon for clear visual feedback
     const reloadSvg = refreshBtn.querySelector('.reload-icon');
@@ -6175,6 +6244,7 @@ if (confirmWipeBtn) {
     guestReportsMap = false;
     isEncounterOnScreen = false;
     isAutoCatchCountdownActive = false;
+    isAutoCatchCountdownActiveUntil = 0;
     activeAiBattleData = null;
     liveBattleOpponent = null;
     if (typeof updateTeamBuilderBattleAction === 'function') updateTeamBuilderBattleAction(null);
@@ -7760,6 +7830,7 @@ if (scanPokesBtn) {
     }
     if (isRunning) {
       wasHuntingBeforeBoxScan = true;
+      wasHuntingBeforeBoxScanUntil = Date.now() + 300000;
       isRunning = false;
       updateToggleButton();
       updateStatus('Paused (Syncing Box...)', '#388bfd');
@@ -7845,8 +7916,10 @@ function stopAllActivitiesForSafety(reasonText) {
     toggleHunting();
   } else {
     isAutoCatchCountdownActive = false;
+    isAutoCatchCountdownActiveUntil = 0;
     userManuallyPaused = true;
     wasHuntingBeforeAutoCatch = false;
+    wasHuntingBeforeAutoCatchUntil = 0;
     stopAllBattleAutomation(reasonText || 'Paused for safety');
     cancelPendingAutoStart(reasonText || 'Paused for Trainer Roster Sync');
     if (walkTimeout) {
@@ -8731,6 +8804,10 @@ if (applyTeamBtn) {
       return;
     }
     isApplyingTeamOnDeluge = true;
+    isApplyingTeamOnDelugeUntil = Date.now() + 60000;
+    if (typeof markActiveAutomationMode === 'function' && teamBattleMode === 'NPC' && teamRosterMode === 'TRAINING' && (typeof isGMaxChallengeModeActive !== 'function' || !isGMaxChallengeModeActive())) {
+      markActiveAutomationMode('TRAINING_BATTLE');
+    }
     applyTeamBtn.disabled = true;
     if (battleOpponentBtn) battleOpponentBtn.disabled = true;
     applyTeamBtn.innerHTML = '<span>&#8635;</span> <span>Saving...</span>';
@@ -8743,6 +8820,7 @@ if (applyTeamBtn) {
     setTimeout(() => {
       if (isApplyingTeamOnDeluge) {
         isApplyingTeamOnDeluge = false;
+        isApplyingTeamOnDelugeUntil = 0;
         if (applyTeamBtn) applyTeamBtn.innerHTML = 'Change Team';
         syncTeamActionButtonsState();
       }
@@ -8866,6 +8944,9 @@ if (battleOpponentBtn) {
     if (teamBattleAutoCheck && teamBattleAutoCheck.checked) {
       userManuallyPaused = false;
       isBattleAutoRunning = true;
+      if (typeof markActiveAutomationMode === 'function' && teamBattleMode === 'NPC' && teamRosterMode === 'TRAINING' && !isGMaxChallengeModeActive()) {
+        markActiveAutomationMode('TRAINING_BATTLE');
+      }
     }
 
     healLastKnownUserTeamForNewMatch();
@@ -9180,6 +9261,9 @@ function scheduleNextLoopBattle() {
   }
 
   isBattleLoopRunning = true;
+  if (typeof markActiveAutomationMode === 'function') {
+    markActiveAutomationMode('TRAINING_BATTLE');
+  }
   // Human randomized micro-rest between matches (2400ms - 3600ms) to avoid bot detection and server flooding
   const microRestMs = 2400 + Math.floor(Math.random() * 1200);
   backendLog('LOOP_ENGINE', `Loop timer armed: ${microRestMs}ms until Next Battle click`);
@@ -9340,6 +9424,125 @@ function clearPendingTrainingRotation(reason = '', options = {}) {
     }
     if (typeof lastTrainingBattleEntryAttempt !== 'undefined') lastTrainingBattleEntryAttempt = null;
     if (typeof consecutiveTrainersBounceCount !== 'undefined') consecutiveTrainersBounceCount = 0;
+    if (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'TRAINING_BATTLE') {
+      lastActiveAutomationMode = 'IDLE';
+      if (typeof lastActiveAutomationModeUpdatedAt !== 'undefined') lastActiveAutomationModeUpdatedAt = 0;
+    }
+  }
+}
+
+function markActiveAutomationMode(mode) {
+  const safeMode = (mode === 'HUNTING' || mode === 'TRAINING_BATTLE') ? mode : 'IDLE';
+  if (typeof lastActiveAutomationMode !== 'undefined') {
+    lastActiveAutomationMode = safeMode;
+  }
+  if (typeof lastActiveAutomationModeUpdatedAt !== 'undefined') {
+    lastActiveAutomationModeUpdatedAt = Date.now();
+  }
+  if (safeMode === 'HUNTING') {
+    if (typeof clearPendingTrainingRotation === 'function') {
+      clearPendingTrainingRotation('Switched to wild hunting mode');
+    }
+    if (typeof preCaptchaBattlePrefs !== 'undefined') {
+      preCaptchaBattlePrefs = null;
+    }
+    if (typeof teamSwappedAwaitingNewBattle !== 'undefined') {
+      teamSwappedAwaitingNewBattle = false;
+    }
+    if (typeof teamSwappedAwaitingNewBattleUntil !== 'undefined') {
+      teamSwappedAwaitingNewBattleUntil = 0;
+    }
+  }
+}
+
+function pruneExpiredTransientFlags(nowTs = Date.now()) {
+  const resumeTtl = (typeof POST_CAPTCHA_RESUME_TTL_MS !== 'undefined') ? POST_CAPTCHA_RESUME_TTL_MS : 600000;
+  const prefsTtl = (typeof PRE_CAPTCHA_PREFS_TTL_MS !== 'undefined') ? PRE_CAPTCHA_PREFS_TTL_MS : 600000;
+  const rotTtl = (typeof TRAINING_ROTATION_TTL_MS !== 'undefined') ? TRAINING_ROTATION_TTL_MS : 90000;
+  const modeIdleTtl = (typeof AUTOMATION_MODE_IDLE_TTL_MS !== 'undefined') ? AUTOMATION_MODE_IDLE_TTL_MS : 1200000;
+
+  if (typeof postCaptchaResumeContext !== 'undefined' && postCaptchaResumeContext &&
+      postCaptchaResumeContext.capturedAt && (nowTs - postCaptchaResumeContext.capturedAt) > resumeTtl) {
+    postCaptchaResumeContext = null;
+    if (typeof postCaptchaResumeTimer !== 'undefined' && postCaptchaResumeTimer) {
+      clearTimeout(postCaptchaResumeTimer);
+      postCaptchaResumeTimer = null;
+    }
+  }
+  if (typeof preCaptchaBattlePrefs !== 'undefined' && preCaptchaBattlePrefs &&
+      preCaptchaBattlePrefs.capturedAt && (nowTs - preCaptchaBattlePrefs.capturedAt) > prefsTtl) {
+    preCaptchaBattlePrefs = null;
+  }
+  if (typeof pendingPostCaptchaMapResume !== 'undefined' && pendingPostCaptchaMapResume &&
+      (nowTs - (pendingPostCaptchaMapResume.startedAt || 0)) >= 45000) {
+    if (typeof clearPendingPostCaptchaMapStopover === 'function') {
+      clearPendingPostCaptchaMapStopover();
+    } else {
+      pendingPostCaptchaMapResume = null;
+    }
+  }
+  if (typeof postCaptchaMapSuppressWildUntil !== 'undefined' && postCaptchaMapSuppressWildUntil > 0 && nowTs >= postCaptchaMapSuppressWildUntil) {
+    postCaptchaMapSuppressWildUntil = 0;
+  }
+  if (typeof pendingTrainingRotation !== 'undefined' && pendingTrainingRotation &&
+      pendingTrainingRotation.startedAt && (nowTs - pendingTrainingRotation.startedAt) > rotTtl) {
+    if (typeof clearPendingTrainingRotation === 'function') {
+      clearPendingTrainingRotation('Training rotation expired');
+    } else {
+      pendingTrainingRotation = null;
+    }
+  }
+  if (typeof lastTrainingBattleEntryAttempt !== 'undefined' && lastTrainingBattleEntryAttempt &&
+      (nowTs - (lastTrainingBattleEntryAttempt.ts || 0)) >= 15000) {
+    lastTrainingBattleEntryAttempt = null;
+  }
+  if (typeof pendingGmaxEntryFlow !== 'undefined' && pendingGmaxEntryFlow &&
+      (nowTs - (pendingGmaxEntryFlow.startedAt || 0)) >= 120000) {
+    pendingGmaxEntryFlow = null;
+  }
+  if (typeof teamSwappedAwaitingNewBattle !== 'undefined' && teamSwappedAwaitingNewBattle &&
+      typeof teamSwappedAwaitingNewBattleUntil !== 'undefined' && teamSwappedAwaitingNewBattleUntil > 0 && nowTs >= teamSwappedAwaitingNewBattleUntil) {
+    teamSwappedAwaitingNewBattle = false;
+    teamSwappedAwaitingNewBattleUntil = 0;
+  }
+  if (typeof wasHuntingBeforeAutoCatch !== 'undefined' && wasHuntingBeforeAutoCatch &&
+      typeof wasHuntingBeforeAutoCatchUntil !== 'undefined' && wasHuntingBeforeAutoCatchUntil > 0 && nowTs >= wasHuntingBeforeAutoCatchUntil) {
+    wasHuntingBeforeAutoCatch = false;
+    wasHuntingBeforeAutoCatchUntil = 0;
+  }
+  if (typeof wasHuntingBeforeMapRotation !== 'undefined' && wasHuntingBeforeMapRotation &&
+      typeof wasHuntingBeforeMapRotationUntil !== 'undefined' && wasHuntingBeforeMapRotationUntil > 0 && nowTs >= wasHuntingBeforeMapRotationUntil) {
+    wasHuntingBeforeMapRotation = false;
+    wasHuntingBeforeMapRotationUntil = 0;
+  }
+  if (typeof wasHuntingBeforeBoxScan !== 'undefined' && wasHuntingBeforeBoxScan &&
+      typeof wasHuntingBeforeBoxScanUntil !== 'undefined' && wasHuntingBeforeBoxScanUntil > 0 && nowTs >= wasHuntingBeforeBoxScanUntil) {
+    wasHuntingBeforeBoxScan = false;
+    wasHuntingBeforeBoxScanUntil = 0;
+  }
+  if (typeof isMapRotatingNow !== 'undefined' && isMapRotatingNow &&
+      typeof isMapRotatingNowUntil !== 'undefined' && isMapRotatingNowUntil > 0 && nowTs >= isMapRotatingNowUntil) {
+    isMapRotatingNow = false;
+    isMapRotatingNowUntil = 0;
+  }
+  if (typeof isAutoCatchCountdownActive !== 'undefined' && isAutoCatchCountdownActive &&
+      typeof isAutoCatchCountdownActiveUntil !== 'undefined' && isAutoCatchCountdownActiveUntil > 0 && nowTs >= isAutoCatchCountdownActiveUntil) {
+    isAutoCatchCountdownActive = false;
+    isAutoCatchCountdownActiveUntil = 0;
+  }
+  if (typeof isApplyingTeamOnDeluge !== 'undefined' && isApplyingTeamOnDeluge &&
+      typeof isApplyingTeamOnDelugeUntil !== 'undefined' && isApplyingTeamOnDelugeUntil > 0 && nowTs >= isApplyingTeamOnDelugeUntil) {
+    isApplyingTeamOnDeluge = false;
+    isApplyingTeamOnDelugeUntil = 0;
+  }
+  const onBattleNow = (typeof isCurrentPageBattle === 'function' && isCurrentPageBattle());
+  const hasRot = Boolean(typeof pendingTrainingRotation !== 'undefined' && pendingTrainingRotation);
+  const hasApply = Boolean(typeof isApplyingTeamOnDeluge !== 'undefined' && isApplyingTeamOnDeluge);
+  if (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'TRAINING_BATTLE' &&
+      typeof lastActiveAutomationModeUpdatedAt !== 'undefined' && lastActiveAutomationModeUpdatedAt > 0 &&
+      (nowTs - lastActiveAutomationModeUpdatedAt) > modeIdleTtl && !onBattleNow && !hasRot && !hasApply) {
+    lastActiveAutomationMode = 'IDLE';
+    lastActiveAutomationModeUpdatedAt = 0;
   }
 }
 
@@ -9479,6 +9682,9 @@ function startContinuousTrainingRotation(initialStage = 'BUILDING_TEAM') {
     battleLoopFallbackTimer = null;
   }
   isBattleLoopRunning = true;
+  if (typeof markActiveAutomationMode === 'function') {
+    markActiveAutomationMode('TRAINING_BATTLE');
+  }
 
   const lockedTrainerVal = (typeof teamTrainerSelect !== 'undefined' && teamTrainerSelect && teamTrainerSelect.value)
     ? teamTrainerSelect.value
@@ -9617,6 +9823,7 @@ function resolvePostCaptchaMapStopoverUrl(curUrl) {
 }
 
 function handlePostCaptchaMapStopoverLoaded(url) {
+  if (typeof pruneExpiredTransientFlags === 'function') pruneExpiredTransientFlags();
   if (typeof pendingPostCaptchaMapResume === 'undefined' || !pendingPostCaptchaMapResume) {
     return false;
   }
@@ -9708,6 +9915,9 @@ function recordTrainingBattleEntryAttempt() {
       !teamBattleLoopCheck || !teamBattleLoopCheck.checked) {
     return false;
   }
+  if (typeof markActiveAutomationMode === 'function') {
+    markActiveAutomationMode('TRAINING_BATTLE');
+  }
   if (typeof lastTrainingBattleEntryAttempt !== 'undefined') {
     lastTrainingBattleEntryAttempt = {
       ts: Date.now(),
@@ -9749,6 +9959,7 @@ function startTrainingMapStopoverFromTrainers(ctx, reason = 'Post-captcha traini
 }
 
 function maybeRecoverTrainingBounceOnTrainers(url) {
+  if (typeof pruneExpiredTransientFlags === 'function') pruneExpiredTransientFlags();
   if (!isTrainersPageUrl(url)) return false;
   if (typeof pendingPostCaptchaMapResume !== 'undefined' && pendingPostCaptchaMapResume) return false;
   if (typeof lastTrainingBattleEntryAttempt === 'undefined' || !lastTrainingBattleEntryAttempt) return false;
@@ -9779,8 +9990,30 @@ function maybeRecoverTrainingBounceOnTrainers(url) {
 }
 
 function capturePostCaptchaTrainingContext() {
+  if (typeof pruneExpiredTransientFlags === 'function') pruneExpiredTransientFlags();
   if (postCaptchaResumeContext) return;
   const activeRotation = pendingTrainingRotation;
+  const isApplyingNow = Boolean(typeof isApplyingTeamOnDeluge !== 'undefined' && isApplyingTeamOnDeluge);
+  const curUrl = (delugeView && typeof delugeView.getURL === 'function' ? delugeView.getURL() : '') || '';
+  if (!activeRotation && !isApplyingNow) {
+    const inWildOrMapContext = Boolean(
+      (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'HUNTING') ||
+      isRunning ||
+      (typeof autoStartTimer !== 'undefined' && autoStartTimer) ||
+      isAutoCatchCountdownActive ||
+      (typeof wasHuntingBeforeAutoCatch !== 'undefined' && wasHuntingBeforeAutoCatch) ||
+      (typeof wasHuntingBeforeMapRotation !== 'undefined' && wasHuntingBeforeMapRotation) ||
+      isEncounterOnScreen ||
+      targetEncounterActive ||
+      (typeof guestReportsMap !== 'undefined' && guestReportsMap) ||
+      (typeof isMapUrl === 'function' && isMapUrl(curUrl)) ||
+      (typeof isWildHuntingOrCatchContext === 'function' && isWildHuntingOrCatchContext(curUrl))
+    );
+    if (inWildOrMapContext) {
+      postCaptchaResumeContext = null;
+      return;
+    }
+  }
   const isTrainingNpc = Boolean(
     typeof teamBattleMode !== 'undefined' && teamBattleMode === 'NPC' &&
     typeof teamRosterMode !== 'undefined' && teamRosterMode === 'TRAINING' &&
@@ -9790,9 +10023,20 @@ function capturePostCaptchaTrainingContext() {
   const autoOn = Boolean(teamBattleAutoCheck && teamBattleAutoCheck.checked);
   const loopOn = Boolean(teamBattleLoopCheck && teamBattleLoopCheck.checked);
   if (!activeRotation && (!autoOn || !loopOn)) return;
+  const hasActiveTrainingSession = Boolean(
+    activeRotation ||
+    isApplyingNow ||
+    (typeof isCurrentPageBattle === 'function' && isCurrentPageBattle()) ||
+    (typeof isBattleAutoRunning !== 'undefined' && isBattleAutoRunning) ||
+    (typeof isBattleLoopRunning !== 'undefined' && isBattleLoopRunning) ||
+    (typeof teamSwappedAwaitingNewBattle !== 'undefined' && teamSwappedAwaitingNewBattle) ||
+    (typeof lastTrainingBattleEntryAttempt !== 'undefined' && lastTrainingBattleEntryAttempt && (Date.now() - (lastTrainingBattleEntryAttempt.ts || 0)) < 30000) ||
+    (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'TRAINING_BATTLE')
+  );
+  if (!hasActiveTrainingSession) return;
   postCaptchaResumeContext = {
     needsBuildTeam: Boolean(activeRotation && activeRotation.stage === 'BUILDING_TEAM'),
-    needsApplyTeam: Boolean((activeRotation && activeRotation.stage === 'APPLYING_TEAM') || isApplyingTeamOnDeluge),
+    needsApplyTeam: Boolean((activeRotation && activeRotation.stage === 'APPLYING_TEAM') || isApplyingNow),
     needsBattleNow: Boolean(activeRotation || (autoOn && loopOn)),
     wasTrainingRotation: Boolean(activeRotation),
     lockedTrainerVal: (activeRotation && activeRotation.lockedTrainerVal) ||
@@ -9803,6 +10047,7 @@ function capturePostCaptchaTrainingContext() {
 }
 
 function schedulePostCaptchaTrainingResume() {
+  if (typeof pruneExpiredTransientFlags === 'function') pruneExpiredTransientFlags();
   if (!postCaptchaResumeContext) return;
   const ctx = postCaptchaResumeContext;
   postCaptchaResumeContext = null;
@@ -9810,8 +10055,18 @@ function schedulePostCaptchaTrainingResume() {
     clearTimeout(postCaptchaResumeTimer);
     postCaptchaResumeTimer = null;
   }
+  const resumeTtl = (typeof POST_CAPTCHA_RESUME_TTL_MS !== 'undefined') ? POST_CAPTCHA_RESUME_TTL_MS : 600000;
+  if (ctx.capturedAt && (Date.now() - ctx.capturedAt) > resumeTtl) {
+    return;
+  }
   postCaptchaResumeTimer = setTimeout(() => {
     postCaptchaResumeTimer = null;
+    if (ctx.capturedAt && (Date.now() - ctx.capturedAt) > resumeTtl) {
+      return;
+    }
+    if (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'HUNTING') {
+      return;
+    }
     if (isUnlockChallengeActive || isCaptchaAlarmActive || isPendingSessionAutoStop || userManuallyPaused) {
       return;
     }
@@ -9821,6 +10076,15 @@ function schedulePostCaptchaTrainingResume() {
     const curUrl = (delugeView && typeof delugeView.getURL === 'function' ? delugeView.getURL() : '') || '';
     const lowerUrl = String(curUrl).toLowerCase();
     if (!curUrl || isUnlockOrCaptchaUrl(curUrl) || lowerUrl.includes('/login') || lowerUrl.includes('/catch') || lowerUrl.includes('/battle/wild')) {
+      return;
+    }
+    const isOnMap = Boolean((typeof isMapUrl === 'function' && isMapUrl(curUrl)) || (typeof guestReportsMap !== 'undefined' && guestReportsMap));
+    const hasPendingWildAutoStart = Boolean(typeof autoStartTimer !== 'undefined' && autoStartTimer);
+    const hasWildFlags = Boolean(
+      (typeof wasHuntingBeforeAutoCatch !== 'undefined' && wasHuntingBeforeAutoCatch) ||
+      (typeof wasHuntingBeforeMapRotation !== 'undefined' && wasHuntingBeforeMapRotation)
+    );
+    if (isOnMap || hasPendingWildAutoStart || hasWildFlags || (typeof isWildHuntingOrCatchContext === 'function' && isWildHuntingOrCatchContext(curUrl))) {
       return;
     }
     if (teamBattleMode !== 'NPC' || teamRosterMode !== 'TRAINING' || isGMaxChallengeModeActive() || !teamBattleAutoCheck || !teamBattleAutoCheck.checked) {
@@ -9890,6 +10154,9 @@ if (teamBattleAutoCheck) {
       }
       userManuallyPaused = false;
       isBattleAutoRunning = true;
+      if (typeof markActiveAutomationMode === 'function' && teamBattleMode === 'NPC' && teamRosterMode === 'TRAINING' && !isGMaxChallengeModeActive()) {
+        markActiveAutomationMode('TRAINING_BATTLE');
+      }
       if (teamBattleAutoLabel) {
         teamBattleAutoLabel.style.borderColor = '#388bfd';
         teamBattleAutoLabel.style.color = '#58a6ff';
@@ -11711,6 +11978,9 @@ function executeAiBattleAction(action, payload) {
     return;
   }
   if (!delugeView) return;
+  if (typeof markActiveAutomationMode === 'function' && teamBattleMode === 'NPC' && teamRosterMode === 'TRAINING' && !isGMaxChallengeModeActive()) {
+    markActiveAutomationMode('TRAINING_BATTLE');
+  }
   const isTwoStep = action === 'switch-pokemon' || action === 'select-lead-and-start' || action === 'forfeit-battle' || action === 'use-battle-item';
   battleActionInFlightUntil = Date.now() + (isTwoStep ? 2200 : 1400);
   scheduledAutoStepKey = '';
@@ -12212,7 +12482,9 @@ function executeMapRotation(triggerReason = 'hunting_interval') {
   }
 
   wasHuntingBeforeMapRotation = isRunning;
+  wasHuntingBeforeMapRotationUntil = wasHuntingBeforeMapRotation ? (Date.now() + 30000) : 0;
   isMapRotatingNow = true;
+  isMapRotatingNowUntil = Date.now() + 15000;
   isMapRotationDue = false;
 
   if (walkTimeout) {
@@ -12231,6 +12503,7 @@ function executeMapRotation(triggerReason = 'hunting_interval') {
   const nextMap = mapsCatalog.getRandomDelugeMap(curUrl, allowedZones);
   if (!nextMap) {
     isMapRotatingNow = false;
+    isMapRotatingNowUntil = 0;
     return;
   }
 
@@ -12255,6 +12528,7 @@ function executeMapRotation(triggerReason = 'hunting_interval') {
 
   setTimeout(() => {
     isMapRotatingNow = false;
+    isMapRotatingNowUntil = 0;
   }, 3500);
 
   scheduleNextMapRotation();
@@ -12297,6 +12571,7 @@ function stopHuntingWithReason(reason = 'Safety limit reached', statusMsg = 'Pau
   nextMapRotationTime = null;
   isMapRotationDue = false;
   isMapRotatingNow = false;
+  isMapRotatingNowUntil = 0;
   if (breakCountdownTimer) {
     clearInterval(breakCountdownTimer);
     breakCountdownTimer = null;
@@ -12356,10 +12631,44 @@ function capturePreCaptchaBattlePrefs() {
   if (typeof capturePostCaptchaTrainingContext === 'function') {
     capturePostCaptchaTrainingContext();
   }
+  const curUrl = (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.getURL === 'function' ? delugeView.getURL() : '') || '';
+  const activeRotation = (typeof pendingTrainingRotation !== 'undefined') ? pendingTrainingRotation : null;
+  const isApplyingNow = Boolean(typeof isApplyingTeamOnDeluge !== 'undefined' && isApplyingTeamOnDeluge);
+  if (!activeRotation && !isApplyingNow) {
+    const inWildOrMapContext = Boolean(
+      (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'HUNTING') ||
+      (typeof isRunning !== 'undefined' && isRunning) ||
+      (typeof autoStartTimer !== 'undefined' && autoStartTimer) ||
+      (typeof isAutoCatchCountdownActive !== 'undefined' && isAutoCatchCountdownActive) ||
+      (typeof wasHuntingBeforeAutoCatch !== 'undefined' && wasHuntingBeforeAutoCatch) ||
+      (typeof wasHuntingBeforeMapRotation !== 'undefined' && wasHuntingBeforeMapRotation) ||
+      (typeof isEncounterOnScreen !== 'undefined' && isEncounterOnScreen) ||
+      (typeof targetEncounterActive !== 'undefined' && targetEncounterActive) ||
+      (typeof guestReportsMap !== 'undefined' && guestReportsMap) ||
+      (typeof isMapUrl === 'function' && isMapUrl(curUrl)) ||
+      (typeof isWildHuntingOrCatchContext === 'function' && isWildHuntingOrCatchContext(curUrl))
+    );
+    if (inWildOrMapContext) {
+      preCaptchaBattlePrefs = null;
+      if (typeof postCaptchaResumeContext !== 'undefined') postCaptchaResumeContext = null;
+      return;
+    }
+  }
+  const hasActiveBattleContext = Boolean(
+    activeRotation ||
+    isApplyingNow ||
+    (typeof isCurrentPageBattle === 'function' && isCurrentPageBattle()) ||
+    (typeof isBattleAutoRunning !== 'undefined' && isBattleAutoRunning) ||
+    (typeof isBattleLoopRunning !== 'undefined' && isBattleLoopRunning) ||
+    (typeof teamSwappedAwaitingNewBattle !== 'undefined' && teamSwappedAwaitingNewBattle) ||
+    (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'TRAINING_BATTLE')
+  );
+  if (!hasActiveBattleContext) return;
   if (!preCaptchaBattlePrefs && (teamBattleAutoCheck || teamBattleLoopCheck)) {
     preCaptchaBattlePrefs = {
       autoChecked: Boolean(teamBattleAutoCheck && teamBattleAutoCheck.checked),
-      loopChecked: Boolean(teamBattleLoopCheck && teamBattleLoopCheck.checked)
+      loopChecked: Boolean(teamBattleLoopCheck && teamBattleLoopCheck.checked),
+      capturedAt: Date.now()
     };
   }
 }
@@ -12368,9 +12677,24 @@ function restorePreCaptchaBattlePrefs() {
   if (!preCaptchaBattlePrefs) return;
   const saved = preCaptchaBattlePrefs;
   preCaptchaBattlePrefs = null;
+  const prefsTtl = (typeof PRE_CAPTCHA_PREFS_TTL_MS !== 'undefined') ? PRE_CAPTCHA_PREFS_TTL_MS : 600000;
+  if (saved.capturedAt && (Date.now() - saved.capturedAt) > prefsTtl) {
+    return;
+  }
+  const curUrl = (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.getURL === 'function' ? delugeView.getURL() : '') || '';
+  const onMapOrWild = Boolean(
+    (typeof isMapUrl === 'function' && isMapUrl(curUrl)) ||
+    (typeof guestReportsMap !== 'undefined' && guestReportsMap) ||
+    (typeof isWildHuntingOrCatchContext === 'function' && isWildHuntingOrCatchContext(curUrl))
+  );
+  if (onMapOrWild) {
+    isBattleAutoRunning = false;
+    if (typeof isBattleLoopRunning !== 'undefined') isBattleLoopRunning = false;
+    return;
+  }
   if (teamBattleAutoCheck && saved.autoChecked) {
     teamBattleAutoCheck.checked = true;
-    isBattleAutoRunning = true;
+    isBattleAutoRunning = (typeof isCurrentPageBattle === 'function') ? Boolean(isCurrentPageBattle()) : true;
     if (teamBattleAutoLabel) {
       teamBattleAutoLabel.style.borderColor = '#388bfd';
       teamBattleAutoLabel.style.color = '#58a6ff';
@@ -12463,6 +12787,16 @@ function silenceCaptchaAlarm() {
   }
   isUnlockChallengeActive = false;
   userManuallyPaused = false;
+  const curSilenceUrl = (delugeView && typeof delugeView.getURL === 'function' ? delugeView.getURL() : '') || '';
+  const isMapNow = Boolean(typeof isMapUrl === 'function' && isMapUrl(curSilenceUrl));
+  const isStopoverNow = Boolean(typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive());
+  if (isMapNow && !isStopoverNow) {
+    if (typeof markActiveAutomationMode === 'function') markActiveAutomationMode('HUNTING');
+    if (typeof postCaptchaResumeContext !== 'undefined') postCaptchaResumeContext = null;
+    if (typeof preCaptchaBattlePrefs !== 'undefined') preCaptchaBattlePrefs = null;
+    isBattleAutoRunning = false;
+    isBattleLoopRunning = false;
+  }
   restorePreCaptchaBattlePrefs();
   updateStatus('Ready (Captcha Alarm Silenced)', '#10b981');
   backendLog('SecurityChallenge', 'Captcha alarm acknowledged and cleared.');
@@ -12483,7 +12817,7 @@ function silenceCaptchaAlarm() {
 
   updateTeamBuilderBattleAction(activeAiBattleData);
   renderAiAssistantUI();
-  if (typeof schedulePostCaptchaTrainingResume === 'function') {
+  if ((!isMapNow || isStopoverNow) && typeof schedulePostCaptchaTrainingResume === 'function') {
     schedulePostCaptchaTrainingResume();
   }
 }
@@ -12510,6 +12844,12 @@ function handleCaptchaEmergencyHalt(reason = 'Captcha challenge detected') {
   }
   updateLoopCheckboxVisual();
   cancelPendingAutoStart(reason);
+  if (typeof fallbackCollisionTimer !== 'undefined' && fallbackCollisionTimer) {
+    clearTimeout(fallbackCollisionTimer);
+    fallbackCollisionTimer = null;
+  }
+  isStepPending = false;
+  if (typeof stepPendingTicks !== 'undefined') stepPendingTicks = 0;
   if (walkTimeout) {
     clearTimeout(walkTimeout);
     walkTimeout = null;
@@ -12988,6 +13328,19 @@ rollNextBreakTargets();
 loadSafetySettingsIntoUI();
 
 setInterval(updateSafetyTelemetryUI, 1000);
+if (typeof pruneExpiredTransientFlags === 'function') {
+  setInterval(pruneExpiredTransientFlags, 5000);
+}
+window.addEventListener('beforeunload', () => {
+  try {
+    if (typeof clearPendingTrainingRotation === 'function') clearPendingTrainingRotation('App unloading');
+    if (typeof stopAllBattleAutomation === 'function') stopAllBattleAutomation('App unloading');
+    if (typeof cancelPendingAutoStart === 'function') cancelPendingAutoStart('App unloading');
+    if (delugeView && typeof delugeView.send === 'function') {
+      delugeView.send('purge-stale-transient-flags', { reason: 'unload' });
+    }
+  } catch (_) {}
+});
 
 // Initial load of today's catch log
 loadDailyCatchLog();

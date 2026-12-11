@@ -196,6 +196,12 @@ function sendKeyStep(keyName) {
     // Fallback collision timer: Safety net if preload doesn't resolve within 2600ms
     if (fallbackCollisionTimer) clearTimeout(fallbackCollisionTimer);
     fallbackCollisionTimer = setTimeout(() => {
+      fallbackCollisionTimer = null;
+      if (!isRunning || isUnlockChallengeActive || isCaptchaAlarmActive || !isCurrentPageMap()) {
+        isStepPending = false;
+        stepPendingTicks = 0;
+        return;
+      }
       const isBlocked = isDirectionPhysicallyBlocked(keyName);
       backendLog('FallbackTimer', `Safety timer expired (2600ms) for direction: ${keyName}, physicallyBlocked=${isBlocked}`);
       if (isBlocked) {
@@ -368,6 +374,10 @@ function triggerDelayedAutoStart(sourceReason = 'Map opened') {
     backendLog('AutoStart', 'Skipping auto-start: captcha challenge active.');
     return;
   }
+  if (typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive()) {
+    backendLog('AutoStart', 'Skipping auto-start: post-CAPTCHA training map stopover active.');
+    return;
+  }
 
   if (!isCurrentPageMap()) return;
 
@@ -397,6 +407,9 @@ function triggerDelayedAutoStart(sourceReason = 'Map opened') {
 
   const delaySec = Math.max(2, parseInt((config.settings && config.settings.autoStartDelay) || 3, 10));
   autoStartRemainingSeconds = delaySec;
+  if (typeof markActiveAutomationMode === 'function') {
+    markActiveAutomationMode('HUNTING');
+  }
 
   backendLog('AutoStart', `${sourceReason}. Pending auto-start scheduled in ${delaySec}s to allow map scripts and security checks to settle.`);
   updateStatus(`Auto-Start in ${autoStartRemainingSeconds}s...`, '#f59e0b');
@@ -760,6 +773,7 @@ function handleLiveBattleOpponents(data) {
   if (typeof teamSwappedAwaitingNewBattle !== 'undefined' && teamSwappedAwaitingNewBattle) {
     if (!isPostBattle && (data.isPreparationScreen || data.isInActiveBattle)) {
       teamSwappedAwaitingNewBattle = false;
+      if (typeof teamSwappedAwaitingNewBattleUntil !== 'undefined') teamSwappedAwaitingNewBattleUntil = 0;
     } else if (isPostBattle && Array.isArray(lastKnownUserTeam) && lastKnownUserTeam.length > 0) {
       data.userTeam = lastKnownUserTeam.map(m => Object.assign({}, m));
       data.participatingPokemon = [];

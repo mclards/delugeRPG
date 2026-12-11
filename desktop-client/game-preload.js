@@ -1297,6 +1297,9 @@ let collisionCheckTimer = null;
 let pendingCatchTimeoutId = null;
 let pendingLifecycleTimeoutId = null;
 
+const AUTOCATCH_SESSION_TTL_MS = 120000;
+const AUTOCATCH_OUT_OF_STOCK_TTL_MS = 60000;
+
 function clearAutoCatchSession(reason = '') {
     if (pendingCatchTimeoutId) {
         clearTimeout(pendingCatchTimeoutId);
@@ -1306,9 +1309,11 @@ function clearAutoCatchSession(reason = '') {
         clearTimeout(pendingLifecycleTimeoutId);
         pendingLifecycleTimeoutId = null;
     }
+
     autoCatchStepInProgress = false;
     try {
         sessionStorage.removeItem('deluge_autocatch_active');
+        sessionStorage.removeItem('deluge_autocatch_started_at');
         sessionStorage.removeItem('deluge_autocatch_thrown');
         sessionStorage.removeItem('deluge_autocatch_target');
         sessionStorage.removeItem('deluge_autocatch_stock');
@@ -1316,15 +1321,73 @@ function clearAutoCatchSession(reason = '') {
         sessionStorage.removeItem('deluge_autocatch_ball');
         sessionStorage.removeItem('deluge_autocatch_retries');
         sessionStorage.removeItem('deluge_autocatch_out_of_stock');
+        sessionStorage.removeItem('deluge_autocatch_out_of_stock_at');
     } catch (_) {}
     if (reason) {
         console.log('[PokePreload] Cleared auto-catch session: ' + reason);
     }
 }
 
+function pruneExpiredGuestSessionFlags() {
+    const nowTs = Date.now();
+    try {
+        if (sessionStorage.getItem('deluge_autocatch_active') === 'true') {
+            const startedRaw = sessionStorage.getItem('deluge_autocatch_started_at');
+            if (startedRaw) {
+                const startedAt = parseInt(startedRaw, 10);
+                if (!startedAt || (nowTs - startedAt) > AUTOCATCH_SESSION_TTL_MS) {
+                    clearAutoCatchSession('Auto-catch session TTL expired');
+                }
+            }
+        }
+        if (sessionStorage.getItem('deluge_autocatch_out_of_stock') === 'true') {
+            const oosRaw = sessionStorage.getItem('deluge_autocatch_out_of_stock_at');
+            const oosAt = oosRaw ? parseInt(oosRaw, 10) : 0;
+            if (!oosAt || (nowTs - oosAt) > AUTOCATCH_OUT_OF_STOCK_TTL_MS) {
+                sessionStorage.removeItem('deluge_autocatch_out_of_stock');
+                sessionStorage.removeItem('deluge_autocatch_out_of_stock_at');
+            }
+        }
+        const pendingSlotsRaw = sessionStorage.getItem('deluge_pending_team_slots');
+        if (pendingSlotsRaw) {
+            let validSlots = false;
+            try {
+                const ps = JSON.parse(pendingSlotsRaw);
+                validSlots = Boolean(ps && ps.timestamp && (nowTs - ps.timestamp) < 60000);
+            } catch (_) {}
+            if (!validSlots) sessionStorage.removeItem('deluge_pending_team_slots');
+        }
+        const autoEvoRaw = sessionStorage.getItem('deluge_auto_evolve_target');
+        if (autoEvoRaw) {
+            let validEvo = false;
+            try {
+                const ae = JSON.parse(autoEvoRaw);
+                validEvo = Boolean(ae && ae.id && ae.timestamp && (nowTs - ae.timestamp) <= 20000);
+            } catch (_) {}
+            if (!validEvo) sessionStorage.removeItem('deluge_auto_evolve_target');
+        }
+        if (typeof GMAX_ENTRY_STORAGE_KEY !== 'undefined' && typeof readGmaxEntryState === 'function') {
+            readGmaxEntryState();
+        }
+    } catch (_) {}
+}
+
 ipcRenderer.on('abort-autocatch', () => {
     console.log('[PokePreload] Received abort-autocatch command from host');
     clearAutoCatchSession('Host requested abort');
+});
+
+ipcRenderer.on('purge-stale-transient-flags', (event, data) => {
+    const reason = (data && data.reason) ? String(data.reason) : 'host';
+    clearAutoCatchSession('Host ' + reason + ' purge');
+    if (typeof activeBattleActionLockUntil !== 'undefined') activeBattleActionLockUntil = 0;
+    try {
+        sessionStorage.removeItem('deluge_pending_team_slots');
+        sessionStorage.removeItem('deluge_auto_evolve_target');
+    } catch (_) {}
+    if (typeof clearGmaxEntryFlow === 'function') {
+        clearGmaxEntryFlow();
+    }
 });
 
 ipcRenderer.on('hunting-state-changed', (event, state) => {
@@ -2860,6 +2923,7 @@ let lastEmittedMapPresenceStr = '';
 
 function checkAndSyncMapPresence(forceEmit = false) {
     try {
+        if (typeof pruneExpiredGuestSessionFlags === 'function') pruneExpiredGuestSessionFlags();
         const path = (window.location.pathname || '').toLowerCase();
         const hasNavArrows = !!(document.getElementById('dr-n') || document.getElementById('dr-s') || document.getElementById('dr-e') || document.getElementById('dr-w'));
         const hasMapElement = !!(document.getElementById('map') || document.getElementById('mapcanvas') || document.querySelector('.trainer') || document.getElementById('user'));
@@ -4089,6 +4153,7 @@ function triggerTargetFound(targetName, category, variant) {
         }
         try {
             sessionStorage.setItem('deluge_autocatch_active', 'true');
+            sessionStorage.setItem('deluge_autocatch_started_at', String(Date.now()));
             sessionStorage.setItem('deluge_autocatch_target', targetName);
             sessionStorage.removeItem('deluge_autocatch_thrown');
 
@@ -5819,7 +5884,9 @@ function runAutoCatchLifecycle() {
             autoCatchStepInProgress = true;
             try {
                 sessionStorage.removeItem('deluge_autocatch_active');
+                sessionStorage.removeItem('deluge_autocatch_started_at');
                 sessionStorage.setItem('deluge_autocatch_out_of_stock', 'true');
+                sessionStorage.setItem('deluge_autocatch_out_of_stock_at', String(Date.now()));
             } catch (_) {}
             const outOfStockDelay = getRandomCatchDelay(5000, 15000);
             ipcRenderer.sendToHost('autocatch-status', {
@@ -6729,6 +6796,9 @@ function isWildCatchContext() {
                 }
             }
             return false;
+        }
+        if (typeof pruneExpiredGuestSessionFlags === 'function') {
+            pruneExpiredGuestSessionFlags();
         }
         if (sessionStorage.getItem('deluge_autocatch_active') === 'true') {
             return true;
@@ -9336,6 +9406,7 @@ ipcRenderer.on('scout-player-roster', async (event, data) => {
 });
 
 window.addEventListener('DOMContentLoaded', () => {
+    if (typeof pruneExpiredGuestSessionFlags === 'function') pruneExpiredGuestSessionFlags();
     const path = (window.location.pathname || '').toLowerCase();
     if (path.indexOf('/team/edit') !== -1) {
         injectTeamSaveSpy();
@@ -9346,7 +9417,7 @@ window.addEventListener('DOMContentLoaded', () => {
                 const parsed = JSON.parse(pending);
                 const ids = parsed.ids || (Array.isArray(parsed) ? parsed : []);
                 const pokes = parsed.pokemons || [];
-                const isFresh = !parsed.timestamp || (Date.now() - parsed.timestamp < 60000);
+                const isFresh = Boolean(parsed && parsed.timestamp && (Date.now() - parsed.timestamp) < 60000);
                 if (isFresh && Array.isArray(ids) && ids.length > 0) {
                     executeSlotAssignment(ids, pokes);
                 }
@@ -10723,7 +10794,7 @@ function checkPendingAutoEvolve() {
         const raw = sessionStorage.getItem('deluge_auto_evolve_target');
         if (!raw) return;
         const pending = JSON.parse(raw);
-        if (!pending || !pending.id || (Date.now() - (pending.timestamp || 0) > 20000)) {
+        if (!pending || !pending.id || !pending.timestamp || (Date.now() - pending.timestamp > 20000)) {
             sessionStorage.removeItem('deluge_auto_evolve_target');
             return;
         }
@@ -11108,8 +11179,11 @@ function readGmaxEntryState() {
         const raw = sessionStorage.getItem(GMAX_ENTRY_STORAGE_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        if (!parsed || !parsed.active) return null;
-        if (Date.now() - (parsed.startedAt || 0) > GMAX_ENTRY_TTL_MS) {
+        if (!parsed || !parsed.active || !parsed.startedAt) {
+            sessionStorage.removeItem(GMAX_ENTRY_STORAGE_KEY);
+            return null;
+        }
+        if ((Date.now() - parsed.startedAt) > GMAX_ENTRY_TTL_MS) {
             sessionStorage.removeItem(GMAX_ENTRY_STORAGE_KEY);
             return null;
         }

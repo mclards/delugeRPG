@@ -647,6 +647,11 @@ const POST_CAPTCHA_RESUME_TTL_MS = 10 * 60 * 1000;
 const PRE_CAPTCHA_PREFS_TTL_MS = 10 * 60 * 1000;
 const TRAINING_ROTATION_TTL_MS = 90 * 1000;
 const AUTOMATION_MODE_IDLE_TTL_MS = 20 * 60 * 1000;
+const PINNED_HUNTING_MAP_TTL_MS = 2 * 60 * 60 * 1000;
+const POST_CATCH_ANCHOR_RESTORE_TTL_MS = 90 * 1000;
+const ANCHOR_RESTORE_INFLIGHT_TTL_MS = 15 * 1000;
+const ANCHOR_RESTORE_RESUME_TTL_MS = 30 * 1000;
+const LAST_NON_MAP_CATEGORY_TTL_MS = 3 * 60 * 1000;
 const adsInspectorModal = document.getElementById('adsInspectorModal');
 const adsInspectorMenuBtn = document.getElementById('adsInspectorMenuBtn');
 const closeAdsInspectorBtn = document.getElementById('closeAdsInspectorBtn');
@@ -2350,6 +2355,16 @@ function toggleHunting() {
     userManuallyPaused = true;
     wasHuntingBeforeAutoCatch = false;
     wasHuntingBeforeAutoCatchUntil = 0;
+    pendingPostCatchAnchorRestore = false;
+    pendingPostCatchAnchorRestoreUntil = 0;
+    isRestoringPinnedMap = false;
+    isRestoringPinnedMapUntil = 0;
+    wasHuntingBeforeAnchorRestore = false;
+    wasHuntingBeforeAnchorRestoreUntil = 0;
+    if (anchorRestoreTimer) {
+      clearTimeout(anchorRestoreTimer);
+      anchorRestoreTimer = null;
+    }
     if (battleAutoStepTimer) {
       clearTimeout(battleAutoStepTimer);
       battleAutoStepTimer = null;
@@ -2373,6 +2388,16 @@ function toggleHunting() {
     userManuallyPaused = true;
     wasHuntingBeforeAutoCatch = false;
     wasHuntingBeforeAutoCatchUntil = 0;
+    pendingPostCatchAnchorRestore = false;
+    pendingPostCatchAnchorRestoreUntil = 0;
+    isRestoringPinnedMap = false;
+    isRestoringPinnedMapUntil = 0;
+    wasHuntingBeforeAnchorRestore = false;
+    wasHuntingBeforeAnchorRestoreUntil = 0;
+    if (anchorRestoreTimer) {
+      clearTimeout(anchorRestoreTimer);
+      anchorRestoreTimer = null;
+    }
     if (battleAutoStepTimer) {
       clearTimeout(battleAutoStepTimer);
       battleAutoStepTimer = null;
@@ -2442,6 +2467,12 @@ function toggleHunting() {
     wanderStepsLeft = (config.settings && config.settings.stepsPerDirection) || 5;
     isResumingFromMicroPause = false;
     isResumingFromIdlePause = false;
+    try {
+      const startMapUrl = (delugeView && typeof delugeView.getURL === 'function') ? delugeView.getURL() : '';
+      if (startMapUrl && isMapUrl(startMapUrl) && !pendingPostCatchAnchorRestore && !isRestoringPinnedMap && typeof setPinnedHuntingMap === 'function') {
+        setPinnedHuntingMap(startMapUrl, 'manual_start');
+      }
+    } catch (_) {}
 
     // Safety dead-man switch: randomized auto-stop duration
     if (config.safety && config.safety.enableDeadManSwitch !== false) {
@@ -2490,6 +2521,16 @@ function toggleHunting() {
     userManuallyPaused = true;
     wasHuntingBeforeAutoCatch = false;
     wasHuntingBeforeAutoCatchUntil = 0;
+    pendingPostCatchAnchorRestore = false;
+    pendingPostCatchAnchorRestoreUntil = 0;
+    isRestoringPinnedMap = false;
+    isRestoringPinnedMapUntil = 0;
+    wasHuntingBeforeAnchorRestore = false;
+    wasHuntingBeforeAnchorRestoreUntil = 0;
+    if (anchorRestoreTimer) {
+      clearTimeout(anchorRestoreTimer);
+      anchorRestoreTimer = null;
+    }
     if (battleAutoStepTimer) {
       clearTimeout(battleAutoStepTimer);
       battleAutoStepTimer = null;
@@ -3022,7 +3063,11 @@ function handleMapNavigation(url) {
       }
       syncHuntingState();
     } catch (_) {}
-    // Auto-start or resume hunting after map load or random map rotation
+    // Auto-start or resume hunting after map load, random map rotation, or anchor map restoration
+    const liveNavUrl = url || ((delugeView && typeof delugeView.getURL === 'function') ? delugeView.getURL() : '');
+    const activePin = (typeof getActivePinnedHuntingMap === 'function') ? getActivePinnedHuntingMap() : null;
+    const liveNavNorm = (typeof normalizeCanonicalMapUrl === 'function') ? normalizeCanonicalMapUrl(liveNavUrl) : null;
+    const isAtPinnedMap = !activePin || (liveNavNorm && liveNavNorm.id === activePin.id);
     const shouldAutoStart = (config.settings && config.settings.autoStartOnMap !== false) || wasHuntingBeforeAutoCatch || wasHuntingBeforeMapRotation;
     const suppressWildForPostCaptchaStopover = typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive();
     if (suppressWildForPostCaptchaStopover) {
@@ -3041,6 +3086,37 @@ function handleMapNavigation(url) {
       ensureMemorySyncedBeforeHunting(() => {
         if (isRunning) scheduleNextStep(delaySec * 1000);
       });
+    } else if (guestReportsMap && (wasHuntingBeforeAnchorRestore || (isRestoringPinnedMap && isRunning)) && isAtPinnedMap) {
+      wasHuntingBeforeAnchorRestore = false;
+      wasHuntingBeforeAnchorRestoreUntil = 0;
+      isRestoringPinnedMap = false;
+      isRestoringPinnedMapUntil = 0;
+      pendingPostCatchAnchorRestore = false;
+      pendingPostCatchAnchorRestoreUntil = 0;
+      wasHuntingBeforeAutoCatch = false;
+      wasHuntingBeforeAutoCatchUntil = 0;
+      lastObservedNonMapCategory = '';
+      lastObservedNonMapCategoryUntil = 0;
+      anchorRestoreAttempts = 0;
+      if (anchorRestoreTimer) {
+        clearTimeout(anchorRestoreTimer);
+        anchorRestoreTimer = null;
+      }
+      if (!userManuallyPaused && !outOfStockPaused && !isUnlockChallengeActive && !isCaptchaAlarmActive && !isEncounterOnScreen) {
+        isRunning = true;
+        userManuallyPaused = false;
+        updateToggleButton();
+        const delaySec = (config.settings && config.settings.autoStartDelay) || 3;
+        updateStatus('Hunting (Map Restored)', '#10b981');
+        backendLog('AnchorMap', 'Arrival on pinned map confirmed. Resumed hunting.');
+        ensureMemorySyncedBeforeHunting(() => {
+          if (isRunning) scheduleNextStep(delaySec * 1000);
+        });
+      }
+    } else if (guestReportsMap && pendingPostCatchAnchorRestore && typeof shouldRestorePinnedHuntingMap === 'function' && shouldRestorePinnedHuntingMap(liveNavUrl, 'post_catch')) {
+      restorePinnedHuntingMap('post_catch', 700);
+    } else if (guestReportsMap && isRestoringPinnedMap && !isAtPinnedMap) {
+      cancelPendingAutoStart('Waiting for pinned hunting map restoration');
     } else if (guestReportsMap && !isRunning && !userManuallyPaused && !isEncounterOnScreen && shouldAutoStart) {
       if (!autoStartTimer) {
         wasHuntingBeforeAutoCatch = false;
@@ -3102,12 +3178,14 @@ delugeView.addEventListener('did-navigate', (event) => {
     if (typeof handleEvolveCardClosed === 'function') handleEvolveCardClosed();
     else activeEvolveCardData = null;
   }
+  if (typeof recordMapNavigationForAnchor === 'function') recordMapNavigationForAnchor(url, 'full');
   handleNavigationCaptchaLifecycle(url);
   handleMapNavigation(url);
 });
 
 delugeView.addEventListener('did-navigate-in-page', (event) => {
   const url = event.url || (delugeView && delugeView.getURL()) || '';
+  if (typeof recordMapNavigationForAnchor === 'function') recordMapNavigationForAnchor(url, 'in-page');
   handleNavigationCaptchaLifecycle(url);
   handleMapNavigation(url);
 });
@@ -4426,6 +4504,10 @@ delugeView.addEventListener('ipc-message', (event) => {
         backendLog('Encounter', 'Target / wild encounter resolved. Returned to clean map view.');
       }
 
+      const livePresenceUrl = data.url || ((delugeView && typeof delugeView.getURL === 'function') ? delugeView.getURL() : '');
+      const activePin = (typeof getActivePinnedHuntingMap === 'function') ? getActivePinnedHuntingMap() : null;
+      const livePresenceNorm = (typeof normalizeCanonicalMapUrl === 'function') ? normalizeCanonicalMapUrl(livePresenceUrl) : null;
+      const isAtPinnedMap = !activePin || (livePresenceNorm && livePresenceNorm.id === activePin.id);
       const suppressWildForPostCaptchaStopover = typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive();
       if (suppressWildForPostCaptchaStopover) {
         cancelPendingAutoStart('Post-captcha training map stopover');
@@ -4441,6 +4523,35 @@ delugeView.addEventListener('ipc-message', (event) => {
         updateStatus('Hunting (Map Rotated)', '#10b981');
         backendLog('MapRotation', 'Arrival on new map confirmed by guest. Resumed hunting.');
         scheduleNextStep(delaySec * 1000);
+      } else if (guestReportsMap && (wasHuntingBeforeAnchorRestore || (isRestoringPinnedMap && isRunning)) && !isEncounterOnScreen && isAtPinnedMap) {
+        wasHuntingBeforeAnchorRestore = false;
+        wasHuntingBeforeAnchorRestoreUntil = 0;
+        isRestoringPinnedMap = false;
+        isRestoringPinnedMapUntil = 0;
+        pendingPostCatchAnchorRestore = false;
+        pendingPostCatchAnchorRestoreUntil = 0;
+        wasHuntingBeforeAutoCatch = false;
+        wasHuntingBeforeAutoCatchUntil = 0;
+        lastObservedNonMapCategory = '';
+        lastObservedNonMapCategoryUntil = 0;
+        anchorRestoreAttempts = 0;
+        if (anchorRestoreTimer) {
+          clearTimeout(anchorRestoreTimer);
+          anchorRestoreTimer = null;
+        }
+        if (!userManuallyPaused && !outOfStockPaused && !isUnlockChallengeActive && !isCaptchaAlarmActive) {
+          isRunning = true;
+          userManuallyPaused = false;
+          updateToggleButton();
+          const delaySec = (config.settings && config.settings.autoStartDelay) || 3;
+          updateStatus('Hunting (Map Restored)', '#10b981');
+          backendLog('AnchorMap', 'Arrival on pinned map confirmed by guest. Resumed hunting.');
+          scheduleNextStep(delaySec * 1000);
+        }
+      } else if (guestReportsMap && !isEncounterOnScreen && pendingPostCatchAnchorRestore && typeof shouldRestorePinnedHuntingMap === 'function' && shouldRestorePinnedHuntingMap(livePresenceUrl, 'post_catch')) {
+        restorePinnedHuntingMap('post_catch', 700);
+      } else if (guestReportsMap && isRestoringPinnedMap && !isAtPinnedMap) {
+        cancelPendingAutoStart('Waiting for pinned hunting map restoration');
       } else {
         const shouldAutoStart = (config.settings && config.settings.autoStartOnMap !== false) || wasHuntingBeforeAutoCatch;
         if (!isRunning && !userManuallyPaused && !isEncounterOnScreen && !isUnlockChallengeActive && shouldAutoStart) {
@@ -4558,6 +4669,11 @@ delugeView.addEventListener('ipc-message', (event) => {
     } else if (step === 'returning-to-map') {
       isAutoCatchCountdownActive = true;
       isAutoCatchCountdownActiveUntil = Date.now() + 120000;
+      if (typeof getActivePinnedHuntingMap === 'function' && getActivePinnedHuntingMap() &&
+          typeof isMapRotationCurrentlyDue === 'function' && !isMapRotationCurrentlyDue()) {
+        pendingPostCatchAnchorRestore = true;
+        pendingPostCatchAnchorRestoreUntil = Date.now() + POST_CATCH_ANCHOR_RESTORE_TTL_MS;
+      }
       stopAllBattleAutomation('Auto-Catch: Return Map');
       updateStatus(`Auto-Catch: Return Map (${delaySec}s)...`, '#22c55e');
       backendLog('AutoCatch', `Catch confirmed! Waiting ${data.delay}ms to click Return to Map.`);
@@ -4575,7 +4691,12 @@ delugeView.addEventListener('ipc-message', (event) => {
 
       if (isMapRotationActive() && (isMapRotationDue || (nextMapRotationTime && Date.now() >= nextMapRotationTime))) {
         isMapRotationDue = true;
+        pendingPostCatchAnchorRestore = false;
+        pendingPostCatchAnchorRestoreUntil = 0;
         backendLog('AutoCatch', 'Target captured. Map rotation scheduled to execute upon return to map.');
+      } else if (typeof getActivePinnedHuntingMap === 'function' && getActivePinnedHuntingMap()) {
+        pendingPostCatchAnchorRestore = true;
+        pendingPostCatchAnchorRestoreUntil = Date.now() + POST_CATCH_ANCHOR_RESTORE_TTL_MS;
       }
 
       recordCaughtPokemon(data.pokemon || {
@@ -4606,6 +4727,8 @@ delugeView.addEventListener('ipc-message', (event) => {
       userManuallyPaused = true;
       wasHuntingBeforeAutoCatch = false;
       wasHuntingBeforeAutoCatchUntil = 0;
+      pendingPostCatchAnchorRestore = false;
+      pendingPostCatchAnchorRestoreUntil = 0;
       try {
         new Notification('Master Ball Out of Stock!', {
           body: `0 Master Balls available. Redirecting back to previous map in ${delaySec}s. Hunting will remain paused.`
@@ -4653,6 +4776,10 @@ delugeView.addEventListener('dom-ready', () => {
   applyZoom(currentZoomFactor);
   syncUserCollectionToGuest();
   delugeView.send('update-config', config.settings);
+  if (typeof getActivePinnedHuntingMap === 'function' && typeof syncAnchorMapToGuest === 'function') {
+    const activeAnchor = getActivePinnedHuntingMap();
+    syncAnchorMapToGuest(activeAnchor ? activeAnchor.url : '');
+  }
   syncHuntingState();
   if (config.dummyAccount && (config.dummyAccount.username || config.dummyAccount.autoLogin)) {
     delugeView.send('fill-login', config.dummyAccount);
@@ -4663,15 +4790,24 @@ delugeView.addEventListener('dom-ready', () => {
       delugeView.send('request-ball-inventory');
     } catch (_) {}
   }
-  const shouldAutoStart = config.settings && config.settings.autoStartOnMap !== false;
+  const shouldAutoStart = (config.settings && config.settings.autoStartOnMap !== false) || wasHuntingBeforeAutoCatch;
   const suppressWildStopover = typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive();
   if (suppressWildStopover) {
     cancelPendingAutoStart('Post-captcha training map stopover');
-  } else if (isCurrentPageMap() && !isRunning && !userManuallyPaused && !isEncounterOnScreen && shouldAutoStart) {
-    if (isMapRotationActive() && (isMapRotationDue || (nextMapRotationTime && Date.now() >= nextMapRotationTime))) {
-      executeMapRotation('post_catch');
-    } else if (!autoStartTimer) {
-      triggerDelayedAutoStart('Map loaded on dom-ready');
+  } else if (isCurrentPageMap()) {
+    const activePin = (typeof getActivePinnedHuntingMap === 'function') ? getActivePinnedHuntingMap() : null;
+    const curPinNorm = (typeof normalizeCanonicalMapUrl === 'function') ? normalizeCanonicalMapUrl(curUrl) : null;
+    const isAtPinnedMap = !activePin || (curPinNorm && curPinNorm.id === activePin.id);
+    if (typeof isMapRotationCurrentlyDue === 'function' && !isMapRotationCurrentlyDue() && pendingPostCatchAnchorRestore && typeof shouldRestorePinnedHuntingMap === 'function' && shouldRestorePinnedHuntingMap(curUrl, 'post_catch')) {
+      restorePinnedHuntingMap('post_catch', 700);
+    } else if (isRestoringPinnedMap && !isAtPinnedMap) {
+      cancelPendingAutoStart('Waiting for pinned hunting map restoration');
+    } else if (!isRunning && !userManuallyPaused && !isEncounterOnScreen && shouldAutoStart) {
+      if (isMapRotationActive() && (isMapRotationDue || (nextMapRotationTime && Date.now() >= nextMapRotationTime))) {
+        executeMapRotation('post_catch');
+      } else if (!autoStartTimer) {
+        triggerDelayedAutoStart('Map loaded on dom-ready');
+      }
     }
   }
 });
@@ -6218,6 +6354,7 @@ if (confirmWipeBtn) {
     stepPendingTicks = 0;
     isResumingFromMicroPause = false;
     isResumingFromIdlePause = false;
+    if (typeof clearPinnedHuntingMap === 'function') clearPinnedHuntingMap('Session wiped');
     if (walkTimeout) {
       clearTimeout(walkTimeout);
       walkTimeout = null;
@@ -9452,6 +9589,10 @@ function markActiveAutomationMode(mode) {
     if (typeof teamSwappedAwaitingNewBattleUntil !== 'undefined') {
       teamSwappedAwaitingNewBattleUntil = 0;
     }
+  } else if (safeMode === 'TRAINING_BATTLE') {
+    if (typeof clearPinnedHuntingMap === 'function') {
+      clearPinnedHuntingMap('Switched to training battle mode');
+    }
   }
 }
 
@@ -9534,6 +9675,38 @@ function pruneExpiredTransientFlags(nowTs = Date.now()) {
       typeof isApplyingTeamOnDelugeUntil !== 'undefined' && isApplyingTeamOnDelugeUntil > 0 && nowTs >= isApplyingTeamOnDelugeUntil) {
     isApplyingTeamOnDeluge = false;
     isApplyingTeamOnDelugeUntil = 0;
+  }
+  if (typeof pinnedHuntingMapUrl !== 'undefined' && pinnedHuntingMapUrl &&
+      typeof pinnedHuntingMapExpiresAt !== 'undefined' && pinnedHuntingMapExpiresAt > 0 && nowTs >= pinnedHuntingMapExpiresAt) {
+    if (typeof clearPinnedHuntingMap === 'function') {
+      clearPinnedHuntingMap('Anchor map TTL expired');
+    } else {
+      pinnedHuntingMapUrl = '';
+      pinnedHuntingMapId = '';
+      pinnedHuntingMapSource = '';
+      pinnedHuntingMapSetAt = 0;
+      pinnedHuntingMapExpiresAt = 0;
+    }
+  }
+  if (typeof pendingPostCatchAnchorRestore !== 'undefined' && pendingPostCatchAnchorRestore &&
+      typeof pendingPostCatchAnchorRestoreUntil !== 'undefined' && pendingPostCatchAnchorRestoreUntil > 0 && nowTs >= pendingPostCatchAnchorRestoreUntil) {
+    pendingPostCatchAnchorRestore = false;
+    pendingPostCatchAnchorRestoreUntil = 0;
+  }
+  if (typeof isRestoringPinnedMap !== 'undefined' && isRestoringPinnedMap &&
+      typeof isRestoringPinnedMapUntil !== 'undefined' && isRestoringPinnedMapUntil > 0 && nowTs >= isRestoringPinnedMapUntil) {
+    isRestoringPinnedMap = false;
+    isRestoringPinnedMapUntil = 0;
+  }
+  if (typeof wasHuntingBeforeAnchorRestore !== 'undefined' && wasHuntingBeforeAnchorRestore &&
+      typeof wasHuntingBeforeAnchorRestoreUntil !== 'undefined' && wasHuntingBeforeAnchorRestoreUntil > 0 && nowTs >= wasHuntingBeforeAnchorRestoreUntil) {
+    wasHuntingBeforeAnchorRestore = false;
+    wasHuntingBeforeAnchorRestoreUntil = 0;
+  }
+  if (typeof lastObservedNonMapCategory !== 'undefined' && lastObservedNonMapCategory &&
+      typeof lastObservedNonMapCategoryUntil !== 'undefined' && lastObservedNonMapCategoryUntil > 0 && nowTs >= lastObservedNonMapCategoryUntil) {
+    lastObservedNonMapCategory = '';
+    lastObservedNonMapCategoryUntil = 0;
   }
   const onBattleNow = (typeof isCurrentPageBattle === 'function' && isCurrentPageBattle());
   const hasRot = Boolean(typeof pendingTrainingRotation !== 'undefined' && pendingTrainingRotation);
@@ -10334,6 +10507,9 @@ function checkAndHandleAccountSwitch(detectedUsername) {
   const prevUser = (activeAccountUsername || dailyCatchData.username || '').trim();
   if (prevUser && prevUser.toLowerCase() !== cleanUser.toLowerCase()) {
     backendLog('AccountSwitch', `Account switch detected (${prevUser} -> ${cleanUser}). Resetting cached ball stock and triggering mandatory inventory sync.`);
+    if (typeof clearPinnedHuntingMap === 'function') {
+      clearPinnedHuntingMap('Account switched');
+    }
     activeAccountUsername = cleanUser;
     dailyCatchData.username = cleanUser;
     dailyCatchData.masterBallStock = null;
@@ -12383,7 +12559,7 @@ function saveDailySafetyState() {
   } catch (_) {}
 }
 
-// --- Map Rotation Engine ---
+// --- Map Rotation & Anchor Map Engine ---
 let mapRotationTimer = null;
 let nextMapRotationTime = null;
 let mapRotationTargetMins = 0;
@@ -12391,11 +12567,364 @@ let isMapRotationDue = false;
 let isMapRotatingNow = false;
 let wasHuntingBeforeMapRotation = false;
 let lastTargetFoundTime = 0;
+let pinnedHuntingMapUrl = '';
+let pinnedHuntingMapId = '';
+let pinnedHuntingMapSource = '';
+let pinnedHuntingMapSetAt = 0;
+let pinnedHuntingMapExpiresAt = 0;
+let pendingPostCatchAnchorRestore = false;
+let pendingPostCatchAnchorRestoreUntil = 0;
+let isRestoringPinnedMap = false;
+let isRestoringPinnedMapUntil = 0;
+let wasHuntingBeforeAnchorRestore = false;
+let wasHuntingBeforeAnchorRestoreUntil = 0;
+let anchorRestoreTimer = null;
+let anchorRestoreCooldownUntil = 0;
+let anchorRestoreAttempts = 0;
+let lastObservedNonMapCategory = '';
+let lastObservedNonMapCategoryUntil = 0;
 
 function isMapRotationActive() {
   const s = config.safety || {};
   const c = config.settings || {};
   return (s.enableMapRotation === true || c.randomMapHopping === true);
+}
+
+function normalizeCanonicalMapUrl(rawUrl) {
+  if (!rawUrl || typeof isMapUrl !== 'function' || !isMapUrl(rawUrl)) return null;
+  try {
+    const parsed = new URL(String(rawUrl), 'https://www.delugerpg.com');
+    const pathname = (parsed.pathname || '').toLowerCase().replace(/\/+$/, '');
+    if (!/^\/map\/[a-z0-9_-]+$/i.test(pathname)) return null;
+    let id = '';
+    if (typeof mapsCatalog !== 'undefined' && mapsCatalog && typeof mapsCatalog.normalizeMapId === 'function') {
+      id = mapsCatalog.normalizeMapId(pathname);
+    }
+    if (!id) {
+      id = pathname.replace(/^\/map\//, '');
+    }
+    if (!id) return null;
+    return {
+      url: 'https://www.delugerpg.com' + pathname,
+      id: id
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+function syncAnchorMapToGuest(urlStr) {
+  try {
+    if (delugeView && typeof delugeView.send === 'function') {
+      delugeView.send('set-anchor-map', {
+        url: urlStr || '',
+        expiresAt: pinnedHuntingMapExpiresAt || 0
+      });
+    }
+  } catch (_) {}
+}
+
+function clearPinnedHuntingMap(reason = '') {
+  const hadPin = Boolean(pinnedHuntingMapUrl || pinnedHuntingMapId);
+  pinnedHuntingMapUrl = '';
+  pinnedHuntingMapId = '';
+  pinnedHuntingMapSource = '';
+  pinnedHuntingMapSetAt = 0;
+  pinnedHuntingMapExpiresAt = 0;
+  pendingPostCatchAnchorRestore = false;
+  pendingPostCatchAnchorRestoreUntil = 0;
+  isRestoringPinnedMap = false;
+  isRestoringPinnedMapUntil = 0;
+  wasHuntingBeforeAnchorRestore = false;
+  wasHuntingBeforeAnchorRestoreUntil = 0;
+  anchorRestoreAttempts = 0;
+  anchorRestoreCooldownUntil = 0;
+  if (anchorRestoreTimer) {
+    clearTimeout(anchorRestoreTimer);
+    anchorRestoreTimer = null;
+  }
+  syncAnchorMapToGuest('');
+  if (reason && hadPin && typeof backendLog === 'function') {
+    backendLog('AnchorMap', reason);
+  }
+}
+
+function setPinnedHuntingMap(rawUrl, source = 'manual') {
+  if (typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive()) {
+    return false;
+  }
+  const norm = normalizeCanonicalMapUrl(rawUrl);
+  if (!norm) return false;
+  const nowTs = Date.now();
+  const baseTtl = (typeof PINNED_HUNTING_MAP_TTL_MS !== 'undefined') ? PINNED_HUNTING_MAP_TTL_MS : (2 * 60 * 60 * 1000);
+  let expiresAt = nowTs + baseTtl;
+  if (typeof nextMapRotationTime !== 'undefined' && nextMapRotationTime && nextMapRotationTime > nowTs) {
+    expiresAt = Math.min(nowTs + (4 * 60 * 60 * 1000), Math.max(expiresAt, nextMapRotationTime + (5 * 60 * 1000)));
+  }
+  const changed = (pinnedHuntingMapId !== norm.id);
+  pinnedHuntingMapUrl = norm.url;
+  pinnedHuntingMapId = norm.id;
+  pinnedHuntingMapSource = String(source || 'manual');
+  pinnedHuntingMapSetAt = nowTs;
+  pinnedHuntingMapExpiresAt = expiresAt;
+  anchorRestoreAttempts = 0;
+  syncAnchorMapToGuest(norm.url);
+  if (changed && typeof backendLog === 'function') {
+    backendLog('AnchorMap', `Pinned hunting map: ${norm.id} (${norm.url}) [Source: ${pinnedHuntingMapSource}]`);
+  }
+  return true;
+}
+
+function getActivePinnedHuntingMap(nowTs = Date.now()) {
+  if (!pinnedHuntingMapUrl || !pinnedHuntingMapId) return null;
+  if (pinnedHuntingMapExpiresAt > 0 && nowTs >= pinnedHuntingMapExpiresAt) {
+    clearPinnedHuntingMap('Anchor map TTL expired');
+    return null;
+  }
+  return {
+    url: pinnedHuntingMapUrl,
+    id: pinnedHuntingMapId,
+    source: pinnedHuntingMapSource,
+    expiresAt: pinnedHuntingMapExpiresAt
+  };
+}
+
+function isMapRotationCurrentlyDue(nowTs = Date.now()) {
+  if (!isMapRotationActive()) return false;
+  return Boolean(isMapRotationDue || (nextMapRotationTime && nowTs >= nextMapRotationTime));
+}
+
+function recordMapNavigationForAnchor(url, navType = 'full') {
+  if (!url) return;
+  if (typeof pruneExpiredTransientFlags === 'function') {
+    pruneExpiredTransientFlags();
+  }
+  const nowTs = Date.now();
+  const lower = String(url).toLowerCase();
+  const nonMapTtl = (typeof LAST_NON_MAP_CATEGORY_TTL_MS !== 'undefined') ? LAST_NON_MAP_CATEGORY_TTL_MS : 180000;
+  const restoreTtl = (typeof POST_CATCH_ANCHOR_RESTORE_TTL_MS !== 'undefined') ? POST_CATCH_ANCHOR_RESTORE_TTL_MS : 90000;
+
+  if (!isMapUrl(url)) {
+    if (typeof isUnlockOrCaptchaUrl === 'function' && isUnlockOrCaptchaUrl(lower)) {
+      lastObservedNonMapCategory = 'unlock';
+      lastObservedNonMapCategoryUntil = nowTs + nonMapTtl;
+    } else if (lower.includes('/login')) {
+      lastObservedNonMapCategory = 'login';
+      lastObservedNonMapCategoryUntil = nowTs + nonMapTtl;
+      clearPinnedHuntingMap('Navigated to login');
+    } else if (lower.includes('/catch') || lower.includes('/battle/wild')) {
+      lastObservedNonMapCategory = 'catch';
+      lastObservedNonMapCategoryUntil = nowTs + nonMapTtl;
+      if (getActivePinnedHuntingMap(nowTs) && !isMapRotationCurrentlyDue(nowTs)) {
+        pendingPostCatchAnchorRestore = true;
+        pendingPostCatchAnchorRestoreUntil = nowTs + restoreTtl;
+      }
+    } else if (typeof isBattlePageUrl === 'function' && isBattlePageUrl(url)) {
+      lastObservedNonMapCategory = 'battle';
+      lastObservedNonMapCategoryUntil = nowTs + nonMapTtl;
+    } else {
+      lastObservedNonMapCategory = 'other';
+      lastObservedNonMapCategoryUntil = nowTs + nonMapTtl;
+    }
+    return;
+  }
+
+  if (typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive()) {
+    return;
+  }
+
+  const norm = normalizeCanonicalMapUrl(url);
+  if (!norm) {
+    return;
+  }
+
+  if (navType === 'full') {
+    if (isRestoringPinnedMap) {
+      if (norm.id === pinnedHuntingMapId) {
+        anchorRestoreAttempts = 0;
+        lastObservedNonMapCategory = '';
+        lastObservedNonMapCategoryUntil = 0;
+      }
+      return;
+    }
+    if (isMapRotatingNow) {
+      return;
+    }
+    if (pendingPostCatchAnchorRestore || wasHuntingBeforeAutoCatch || lastObservedNonMapCategory === 'catch') {
+      if (norm.id === pinnedHuntingMapId) {
+        pendingPostCatchAnchorRestore = false;
+        pendingPostCatchAnchorRestoreUntil = 0;
+        anchorRestoreAttempts = 0;
+        lastObservedNonMapCategory = '';
+        lastObservedNonMapCategoryUntil = 0;
+      }
+      return;
+    }
+    setPinnedHuntingMap(url, 'manual_navigation');
+    lastObservedNonMapCategory = '';
+    lastObservedNonMapCategoryUntil = 0;
+    return;
+  }
+
+  if (navType === 'in-page') {
+    if (!getActivePinnedHuntingMap(nowTs)) {
+      setPinnedHuntingMap(url, 'initial_map');
+    } else if (!isRunning && userManuallyPaused && !wasHuntingBeforeAutoCatch && !pendingPostCatchAnchorRestore && !isRestoringPinnedMap && !isMapRotatingNow) {
+      setPinnedHuntingMap(url, 'manual_walk');
+    }
+  }
+}
+
+function shouldRestorePinnedHuntingMap(curUrl, triggerReason = 'post_catch') {
+  if (typeof pruneExpiredTransientFlags === 'function') {
+    pruneExpiredTransientFlags();
+  }
+  const nowTs = Date.now();
+  const pinned = getActivePinnedHuntingMap(nowTs);
+  if (!pinned) return false;
+  if (isMapRotationCurrentlyDue(nowTs)) return false;
+  if (isMapRotatingNow || isRestoringPinnedMap) return false;
+  if (anchorRestoreCooldownUntil > nowTs) return false;
+
+  const blocked = Boolean(
+    (typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive()) ||
+    isUnlockChallengeActive ||
+    isCaptchaAlarmActive ||
+    (typeof isCurrentPageBattle === 'function' && isCurrentPageBattle()) ||
+    isBattleAutoRunning ||
+    isBattleLoopRunning ||
+    pendingTrainingRotation ||
+    isEncounterOnScreen ||
+    targetEncounterActive ||
+    isAutoCatchCountdownActive
+  );
+  if (blocked) return false;
+
+  if (triggerReason === 'border_drift') {
+    if (!isRunning || isStepPending || isGuestInputFocused || outOfStockPaused) return false;
+    if (lastTargetFoundTime && (nowTs - lastTargetFoundTime < 30000)) return false;
+  } else if (triggerReason === 'post_catch') {
+    if (!pendingPostCatchAnchorRestore || userManuallyPaused || outOfStockPaused) return false;
+  }
+
+  if (!curUrl || !isMapUrl(curUrl)) return false;
+  const curNorm = normalizeCanonicalMapUrl(curUrl);
+  if (curNorm && curNorm.id === pinned.id) {
+    pendingPostCatchAnchorRestore = false;
+    pendingPostCatchAnchorRestoreUntil = 0;
+    anchorRestoreAttempts = 0;
+    return false;
+  }
+
+  if (anchorRestoreAttempts >= 2) {
+    if (typeof backendLog === 'function') {
+      backendLog('AnchorMap', `Loop guard: failed to restore ${pinned.id} after ${anchorRestoreAttempts} attempts; keeping current map.`);
+    }
+    pendingPostCatchAnchorRestore = false;
+    pendingPostCatchAnchorRestoreUntil = 0;
+    anchorRestoreAttempts = 0;
+    if (curNorm) {
+      setPinnedHuntingMap(curNorm.url, 'server_redirect_fallback');
+    }
+    return false;
+  }
+
+  return true;
+}
+
+function restorePinnedHuntingMap(triggerReason = 'post_catch', delayMs = 0) {
+  let curUrl = '';
+  try {
+    curUrl = (delugeView && typeof delugeView.getURL === 'function') ? delugeView.getURL() : '';
+  } catch (_) {}
+  if (!shouldRestorePinnedHuntingMap(curUrl, triggerReason)) return false;
+
+  const pinned = getActivePinnedHuntingMap();
+  if (!pinned) return false;
+
+  const nowTs = Date.now();
+  const inflightTtl = (typeof ANCHOR_RESTORE_INFLIGHT_TTL_MS !== 'undefined') ? ANCHOR_RESTORE_INFLIGHT_TTL_MS : 15000;
+  const resumeTtl = (typeof ANCHOR_RESTORE_RESUME_TTL_MS !== 'undefined') ? ANCHOR_RESTORE_RESUME_TTL_MS : 30000;
+
+  if (typeof cancelPendingAutoStart === 'function') {
+    cancelPendingAutoStart('Restoring pinned hunting map');
+  }
+  if (walkTimeout) {
+    clearTimeout(walkTimeout);
+    walkTimeout = null;
+  }
+  if (anchorRestoreTimer) {
+    clearTimeout(anchorRestoreTimer);
+    anchorRestoreTimer = null;
+  }
+
+  isRestoringPinnedMap = true;
+  isRestoringPinnedMapUntil = nowTs + inflightTtl;
+  wasHuntingBeforeAnchorRestore = (triggerReason === 'post_catch') ? (!userManuallyPaused && !outOfStockPaused) : !!isRunning;
+  wasHuntingBeforeAnchorRestoreUntil = wasHuntingBeforeAnchorRestore ? (nowTs + resumeTtl) : 0;
+  pendingPostCatchAnchorRestore = false;
+  pendingPostCatchAnchorRestoreUntil = 0;
+  anchorRestoreAttempts += 1;
+  anchorRestoreCooldownUntil = nowTs + 8000;
+
+  const performRestoreNav = () => {
+    anchorRestoreTimer = null;
+    const stillBlocked = Boolean(
+      isUnlockChallengeActive ||
+      isCaptchaAlarmActive ||
+      isEncounterOnScreen ||
+      targetEncounterActive ||
+      isAutoCatchCountdownActive ||
+      (typeof isCurrentPageBattle === 'function' && isCurrentPageBattle()) ||
+      userManuallyPaused ||
+      outOfStockPaused ||
+      isMapRotationCurrentlyDue() ||
+      (typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive())
+    );
+    if (stillBlocked) {
+      isRestoringPinnedMap = false;
+      isRestoringPinnedMapUntil = 0;
+      wasHuntingBeforeAnchorRestore = false;
+      wasHuntingBeforeAnchorRestoreUntil = 0;
+      return;
+    }
+
+    if (typeof backendLog === 'function') {
+      backendLog('AnchorMap', `Restoring pinned hunting map ${pinned.id} (${pinned.url}) [Trigger: ${triggerReason}, Attempt: ${anchorRestoreAttempts}]`);
+    }
+    if (typeof updateStatus === 'function') {
+      updateStatus(`Returning: ${pinned.id}...`, '#38bdf8');
+    }
+
+    wanderStepsLeft = 0;
+    currentDirectionKey = null;
+
+    try {
+      if (delugeView && typeof delugeView.loadURL === 'function') {
+        delugeView.loadURL(pinned.url).catch(() => {
+          if (delugeView) delugeView.src = pinned.url;
+        });
+      } else if (delugeView) {
+        delugeView.src = pinned.url;
+      }
+    } catch (err) {
+      if (typeof backendLog === 'function') {
+        backendLog('AnchorMap', `Error navigating back to ${pinned.url}: ${err.message}`);
+      }
+    }
+
+    setTimeout(() => {
+      isRestoringPinnedMap = false;
+      isRestoringPinnedMapUntil = 0;
+    }, 3500);
+  };
+
+  if (delayMs > 0) {
+    anchorRestoreTimer = setTimeout(performRestoreNav, delayMs);
+  } else {
+    performRestoreNav();
+  }
+  return true;
 }
 
 function scheduleNextMapRotation(customDelayMs = null) {
@@ -12416,6 +12945,14 @@ function scheduleNextMapRotation(customDelayMs = null) {
   mapRotationTargetMins = targetMins;
   const delayMs = customDelayMs !== null ? customDelayMs : targetMins * 60 * 1000;
   nextMapRotationTime = Date.now() + delayMs;
+  if (pinnedHuntingMapUrl && nextMapRotationTime > Date.now()) {
+    const baseTtl = (typeof PINNED_HUNTING_MAP_TTL_MS !== 'undefined') ? PINNED_HUNTING_MAP_TTL_MS : (2 * 60 * 60 * 1000);
+    pinnedHuntingMapExpiresAt = Math.min(
+      Date.now() + (4 * 60 * 60 * 1000),
+      Math.max(pinnedHuntingMapExpiresAt || (Date.now() + baseTtl), nextMapRotationTime + (5 * 60 * 1000))
+    );
+    syncAnchorMapToGuest(pinnedHuntingMapUrl);
+  }
 
   mapRotationTimer = setTimeout(() => {
     onMapRotationTimerTrigger();
@@ -12486,6 +13023,16 @@ function executeMapRotation(triggerReason = 'hunting_interval') {
   isMapRotatingNow = true;
   isMapRotatingNowUntil = Date.now() + 15000;
   isMapRotationDue = false;
+  pendingPostCatchAnchorRestore = false;
+  pendingPostCatchAnchorRestoreUntil = 0;
+  isRestoringPinnedMap = false;
+  isRestoringPinnedMapUntil = 0;
+  wasHuntingBeforeAnchorRestore = false;
+  wasHuntingBeforeAnchorRestoreUntil = 0;
+  if (anchorRestoreTimer) {
+    clearTimeout(anchorRestoreTimer);
+    anchorRestoreTimer = null;
+  }
 
   if (walkTimeout) {
     clearTimeout(walkTimeout);
@@ -12508,6 +13055,7 @@ function executeMapRotation(triggerReason = 'hunting_interval') {
   }
 
   const targetUrl = 'https://www.delugerpg.com' + nextMap.url;
+  setPinnedHuntingMap(targetUrl, 'map_rotation');
   updateStatus(`Rotating: ${nextMap.title}...`, '#38bdf8');
   backendLog('MapRotation', `Executing rotation to ${nextMap.title} (${nextMap.url}) [Trigger: ${triggerReason}]`);
 

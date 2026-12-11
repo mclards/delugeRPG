@@ -5881,6 +5881,315 @@ console.log('\n--- TEST 3AA: Wild Hunting CAPTCHA Isolation & Flag Expiration Au
   console.log('[PASS] Wild Hunting CAPTCHA Isolation & Non-Default Transient Flag Expiration verified.');
 }
 
+console.log('\n--- TEST 3AB: Anchor Map Pinning, Post-Catch Restoration, Border-Drift Guard & TTL Audit ---');
+{
+  const vm = require('vm');
+  const appCode = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const roamingCode = fs.readFileSync(path.join(__dirname, 'roaming_telemetry_ui.js'), 'utf8');
+  const preloadCode = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+  const mapsCatalog = require('./maps_catalog.js');
+
+  const rotStart = appCode.indexOf('function clearPendingTrainingRotation(');
+  const rotEnd = appCode.indexOf('\nif (teamBattleAutoCheck)', rotStart);
+  const mapFnStart = appCode.indexOf('function isMapRotationActive()');
+  const mapFnEnd = appCode.indexOf('\nlet sessionStartTime = null;', mapFnStart);
+  assert(rotStart !== -1 && rotEnd !== -1, '3AB: Training & TTL prune block must exist in app.js');
+  assert(mapFnStart !== -1 && mapFnEnd !== -1, '3AB: Map rotation & Anchor Map engine block must exist in app.js');
+
+  let curAnchorUrl = 'https://www.delugerpg.com/home';
+  const loadedAnchorUrls = [];
+  const guestAnchorMsgs = [];
+  const anchorTimers = [];
+  const scheduledRotations = [];
+  let stopoverActive = false;
+
+  const anchorSandbox = {
+    Date,
+    Math,
+    URL,
+    PINNED_HUNTING_MAP_TTL_MS: 2 * 60 * 60 * 1000,
+    POST_CATCH_ANCHOR_RESTORE_TTL_MS: 90 * 1000,
+    ANCHOR_RESTORE_INFLIGHT_TTL_MS: 15 * 1000,
+    ANCHOR_RESTORE_RESUME_TTL_MS: 30 * 1000,
+    LAST_NON_MAP_CATEGORY_TTL_MS: 3 * 60 * 1000,
+    POST_CAPTCHA_RESUME_TTL_MS: 600000,
+    PRE_CAPTCHA_PREFS_TTL_MS: 600000,
+    TRAINING_ROTATION_TTL_MS: 90000,
+    AUTOMATION_MODE_IDLE_TTL_MS: 1200000,
+    config: {
+      safety: { enableMapRotation: true, mapRotationMinMinutes: 15, mapRotationMaxMinutes: 60 },
+      settings: { randomMapHopping: true }
+    },
+    mapsCatalog,
+    mapRotationTimer: 1,
+    nextMapRotationTime: Date.now() + (25 * 60 * 1000),
+    mapRotationTargetMins: 25,
+    isMapRotationDue: false,
+    isMapRotatingNow: false,
+    isMapRotatingNowUntil: 0,
+    wasHuntingBeforeMapRotation: false,
+    wasHuntingBeforeMapRotationUntil: 0,
+    lastTargetFoundTime: 0,
+    pinnedHuntingMapUrl: '',
+    pinnedHuntingMapId: '',
+    pinnedHuntingMapSource: '',
+    pinnedHuntingMapSetAt: 0,
+    pinnedHuntingMapExpiresAt: 0,
+    pendingPostCatchAnchorRestore: false,
+    pendingPostCatchAnchorRestoreUntil: 0,
+    isRestoringPinnedMap: false,
+    isRestoringPinnedMapUntil: 0,
+    wasHuntingBeforeAnchorRestore: false,
+    wasHuntingBeforeAnchorRestoreUntil: 0,
+    anchorRestoreTimer: null,
+    anchorRestoreCooldownUntil: 0,
+    anchorRestoreAttempts: 0,
+    lastObservedNonMapCategory: '',
+    lastObservedNonMapCategoryUntil: 0,
+    isRunning: true,
+    userManuallyPaused: false,
+    outOfStockPaused: false,
+    wasHuntingBeforeAutoCatch: false,
+    wasHuntingBeforeAutoCatchUntil: 0,
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    isBattleAutoRunning: false,
+    isBattleLoopRunning: false,
+    pendingTrainingRotation: null,
+    isEncounterOnScreen: false,
+    targetEncounterActive: false,
+    isAutoCatchCountdownActive: false,
+    isStepPending: false,
+    isGuestInputFocused: false,
+    walkTimeout: null,
+    wanderStepsLeft: 5,
+    currentDirectionKey: 'n',
+    lastActiveAutomationMode: 'HUNTING',
+    lastActiveAutomationModeUpdatedAt: Date.now(),
+    postCaptchaResumeContext: null,
+    postCaptchaResumeTimer: null,
+    pendingPostCaptchaMapResume: null,
+    pendingPostCaptchaMapResumeTimer: null,
+    postCaptchaMapSuppressWildUntil: 0,
+    preCaptchaBattlePrefs: null,
+    lastTrainingBattleEntryAttempt: null,
+    consecutiveTrainersBounceCount: 0,
+    teamSwappedAwaitingNewBattle: false,
+    teamSwappedAwaitingNewBattleUntil: 0,
+    wasHuntingBeforeBoxScan: false,
+    wasHuntingBeforeBoxScanUntil: 0,
+    isAutoCatchCountdownActiveUntil: 0,
+    isApplyingTeamOnDeluge: false,
+    isApplyingTeamOnDelugeUntil: 0,
+    pendingGmaxEntryFlow: null,
+    teamBattleMode: 'NPC',
+    teamRosterMode: 'TRAINING',
+    teamPoolFilter: 'ANY',
+    teamTrainerSelect: { value: '' },
+    teamBattleAutoCheck: { checked: false },
+    teamBattleLoopCheck: { checked: false, disabled: false },
+    teamActionStatus: { textContent: '', style: { color: '' } },
+    battleOpponentBtn: { disabled: false, click: () => {} },
+    delugeView: {
+      getURL: () => curAnchorUrl,
+      loadURL: (u) => { loadedAnchorUrls.push(u); curAnchorUrl = u; return Promise.resolve(); },
+      send: (ch, payload) => { if (ch === 'set-anchor-map') guestAnchorMsgs.push(payload); }
+    },
+    setTimeout: (fn, ms) => {
+      if (ms === 3500) return 999; // Keep in-flight flag assertable until explicitly resolved or cleared
+      scheduledRotations.push(ms);
+      anchorTimers.push(fn);
+      return anchorTimers.length;
+    },
+    clearTimeout: () => {},
+    getRandomInRange: (min, max) => Math.floor((min + max) / 2),
+    isMapUrl: (u) => /^https:\/\/www\.delugerpg\.com\/map/i.test(String(u || '')),
+    isBattlePageUrl: (u) => /\/battle\//i.test(String(u || '')) && !/\/battle\/wild/i.test(String(u || '')),
+    isCurrentPageBattle: () => /\/battle\//i.test(String(curAnchorUrl || '')) && !/\/battle\/wild/i.test(String(curAnchorUrl || '')),
+    isUnlockOrCaptchaUrl: (u) => /\/unlock|captcha|\/security|\/verify/i.test(String(u || '')),
+    isPostCaptchaMapStopoverActive: () => stopoverActive,
+    isGMaxChallengeModeActive: () => false,
+    isWildHuntingOrCatchContext: (u) => /\/map|\/catch|\/battle\/wild/i.test(String(u || '')),
+    areAllTeamPokemonLevel100: () => false,
+    cancelPendingAutoStart: () => {},
+    updateLoopCheckboxVisual: () => {},
+    updateStatus: () => {},
+    backendLog: () => {}
+  };
+
+  vm.runInNewContext(appCode.slice(rotStart, rotEnd) + '\n' + appCode.slice(mapFnStart, mapFnEnd), anchorSandbox);
+
+  // 3AB-1: Full navigation pins overworld10; in-page AJAX border drift to overworld5 preserves overworld10
+  const initialRotTime = anchorSandbox.nextMapRotationTime;
+  curAnchorUrl = 'https://www.delugerpg.com/map/overworld10';
+  anchorSandbox.recordMapNavigationForAnchor(curAnchorUrl, 'full');
+  assert.strictEqual(anchorSandbox.pinnedHuntingMapId, 'overworld10', '3AB-1: Opening map must pin overworld10');
+  assert.strictEqual(anchorSandbox.pinnedHuntingMapUrl, 'https://www.delugerpg.com/map/overworld10', '3AB-1: Canonical URL must match overworld10');
+  assert(guestAnchorMsgs.some(m => m && m.url === 'https://www.delugerpg.com/map/overworld10'), '3AB-1: Guest must receive set-anchor-map for overworld10');
+
+  curAnchorUrl = 'https://www.delugerpg.com/map/overworld5';
+  anchorSandbox.recordMapNavigationForAnchor(curAnchorUrl, 'in-page');
+  assert.strictEqual(anchorSandbox.pinnedHuntingMapId, 'overworld10', '3AB-1: AJAX border drift to overworld5 while hunting must NOT overwrite overworld10 pin');
+
+  // 3AB-2: Catch on drifted overworld5 -> Return to Map on overworld5 restores overworld10 without resetting rotation timer
+  anchorSandbox.recordMapNavigationForAnchor('https://www.delugerpg.com/catch/ghostly+great+tusk/49', 'full');
+  assert.strictEqual(anchorSandbox.lastObservedNonMapCategory, 'catch', '3AB-2: Entering /catch must record catch category');
+  assert.strictEqual(anchorSandbox.pendingPostCatchAnchorRestore, true, '3AB-2: Catch with active pin and unexpired rotation timer must arm post-catch restore');
+
+  anchorSandbox.wasHuntingBeforeAutoCatch = true;
+  curAnchorUrl = 'https://www.delugerpg.com/map/overworld5';
+  anchorSandbox.recordMapNavigationForAnchor(curAnchorUrl, 'full');
+  assert.strictEqual(anchorSandbox.pinnedHuntingMapId, 'overworld10', '3AB-2: Return to Map landing on drifted overworld5 must NOT overwrite overworld10 pin');
+  assert.strictEqual(anchorSandbox.shouldRestorePinnedHuntingMap(curAnchorUrl, 'post_catch'), true, '3AB-2: Should restore overworld10 after catch');
+
+  const didRestore = anchorSandbox.restorePinnedHuntingMap('post_catch', 0);
+  assert.strictEqual(didRestore, true, '3AB-2: restorePinnedHuntingMap must trigger navigation back to pinned map');
+  assert.strictEqual(loadedAnchorUrls[0], 'https://www.delugerpg.com/map/overworld10', '3AB-2: Must navigate back to https://www.delugerpg.com/map/overworld10');
+  assert.strictEqual(anchorSandbox.nextMapRotationTime, initialRotTime, '3AB-2: Restoring anchor map MUST preserve original Map Rotation timer untouched');
+
+  // Arrival on restored map clears attempt counter & inflight state
+  curAnchorUrl = 'https://www.delugerpg.com/map/overworld10';
+  anchorSandbox.recordMapNavigationForAnchor(curAnchorUrl, 'full');
+  anchorSandbox.isRestoringPinnedMap = false;
+  anchorSandbox.isRestoringPinnedMapUntil = 0;
+  anchorSandbox.wasHuntingBeforeAnchorRestore = false;
+  anchorSandbox.wasHuntingBeforeAnchorRestoreUntil = 0;
+  anchorSandbox.wasHuntingBeforeAutoCatch = false;
+  assert.strictEqual(anchorSandbox.anchorRestoreAttempts, 0, '3AB-2: Arrival on pinned map must reset anchorRestoreAttempts');
+
+  // 3AB-3: Expired Map Rotation timer takes priority over Anchor Map restoration
+  anchorSandbox.anchorRestoreCooldownUntil = 0;
+  anchorSandbox.pendingPostCatchAnchorRestore = true;
+  anchorSandbox.isMapRotationDue = true;
+  assert.strictEqual(anchorSandbox.shouldRestorePinnedHuntingMap('https://www.delugerpg.com/map/overworld5', 'post_catch'), false, '3AB-3: When isMapRotationDue=true, rotation must take priority over anchor restore');
+  anchorSandbox.isMapRotationDue = false;
+  anchorSandbox.nextMapRotationTime = Date.now() - 1000;
+  assert.strictEqual(anchorSandbox.shouldRestorePinnedHuntingMap('https://www.delugerpg.com/map/overworld5', 'post_catch'), false, '3AB-3: When nextMapRotationTime expired, rotation must take priority over anchor restore');
+
+  // 3AB-4: Active roaming border_drift guard, safety blockers, and loop protection
+  anchorSandbox.nextMapRotationTime = Date.now() + (20 * 60 * 1000);
+  anchorSandbox.pendingPostCatchAnchorRestore = false;
+  anchorSandbox.isRunning = true;
+  anchorSandbox.isStepPending = false;
+  anchorSandbox.anchorRestoreCooldownUntil = 0;
+  curAnchorUrl = 'https://www.delugerpg.com/map/overworld5';
+  assert.strictEqual(anchorSandbox.shouldRestorePinnedHuntingMap(curAnchorUrl, 'border_drift'), true, '3AB-4: Border drift during active hunting must allow immediate restore');
+
+  anchorSandbox.isEncounterOnScreen = true;
+  assert.strictEqual(anchorSandbox.shouldRestorePinnedHuntingMap(curAnchorUrl, 'border_drift'), false, '3AB-4: Encounter on screen must block border_drift restore (CATCH FIRST)');
+  anchorSandbox.isEncounterOnScreen = false;
+
+  anchorSandbox.isAutoCatchCountdownActive = true;
+  assert.strictEqual(anchorSandbox.shouldRestorePinnedHuntingMap(curAnchorUrl, 'border_drift'), false, '3AB-4: Auto-catch countdown must block border_drift restore');
+  anchorSandbox.isAutoCatchCountdownActive = false;
+
+  anchorSandbox.postCaptchaMapSuppressWildUntil = Date.now() + 10000;
+  assert.strictEqual(anchorSandbox.shouldRestorePinnedHuntingMap(curAnchorUrl, 'border_drift'), false, '3AB-4: Post-CAPTCHA training map stopover must block border_drift restore');
+  anchorSandbox.postCaptchaMapSuppressWildUntil = 0;
+
+  anchorSandbox.isUnlockChallengeActive = true;
+  assert.strictEqual(anchorSandbox.shouldRestorePinnedHuntingMap(curAnchorUrl, 'border_drift'), false, '3AB-4: Active /unlock CAPTCHA must block border_drift restore');
+  anchorSandbox.isUnlockChallengeActive = false;
+
+  assert.strictEqual(anchorSandbox.restorePinnedHuntingMap('border_drift', 0), true, '3AB-4: Unblocked border_drift restore must succeed');
+  assert.strictEqual(loadedAnchorUrls[loadedAnchorUrls.length - 1], 'https://www.delugerpg.com/map/overworld10', '3AB-4: Border_drift restore must load pinned overworld10');
+
+  anchorSandbox.isRestoringPinnedMap = false;
+  anchorSandbox.isRestoringPinnedMapUntil = 0;
+  anchorSandbox.anchorRestoreCooldownUntil = 0;
+  anchorSandbox.anchorRestoreAttempts = 2;
+  curAnchorUrl = 'https://www.delugerpg.com/map/overworld5';
+  assert.strictEqual(anchorSandbox.shouldRestorePinnedHuntingMap(curAnchorUrl, 'border_drift'), false, '3AB-4: Loop guard must stop restoring after 2 attempts and accept fallback map');
+  assert.strictEqual(anchorSandbox.pinnedHuntingMapId, 'overworld5', '3AB-4: Loop guard fallback must update anchor map to overworld5');
+
+  // 3AB-5: Manual navigation updates pin; TRAINING_BATTLE mode, /login, and TTL expiration clear all anchor flags
+  curAnchorUrl = 'https://www.delugerpg.com/map/rockcave3';
+  anchorSandbox.recordMapNavigationForAnchor(curAnchorUrl, 'full');
+  assert.strictEqual(anchorSandbox.pinnedHuntingMapId, 'rockcave3', '3AB-5: Intentional manual map navigation must update anchor map to rockcave3');
+
+  anchorSandbox.markActiveAutomationMode('TRAINING_BATTLE');
+  assert.strictEqual(anchorSandbox.pinnedHuntingMapId, '', '3AB-5: Switching to TRAINING_BATTLE mode must clear pinned anchor map');
+
+  anchorSandbox.setPinnedHuntingMap('https://www.delugerpg.com/map/pkmntower2', 'manual');
+  assert.strictEqual(anchorSandbox.pinnedHuntingMapId, 'pkmntower2', '3AB-5: Re-pinning pkmntower2 must succeed');
+  anchorSandbox.recordMapNavigationForAnchor('https://www.delugerpg.com/login', 'full');
+  assert.strictEqual(anchorSandbox.pinnedHuntingMapId, '', '3AB-5: Navigating to /login must clear pinned anchor map');
+
+  // TTL pruning of all new anchor map transient flags
+  anchorSandbox.setPinnedHuntingMap('https://www.delugerpg.com/map/overworld12', 'manual');
+  const expiredTs = Date.now() - 1000;
+  anchorSandbox.pinnedHuntingMapExpiresAt = expiredTs;
+  anchorSandbox.pendingPostCatchAnchorRestore = true;
+  anchorSandbox.pendingPostCatchAnchorRestoreUntil = expiredTs;
+  anchorSandbox.isRestoringPinnedMap = true;
+  anchorSandbox.isRestoringPinnedMapUntil = expiredTs;
+  anchorSandbox.wasHuntingBeforeAnchorRestore = true;
+  anchorSandbox.wasHuntingBeforeAnchorRestoreUntil = expiredTs;
+  anchorSandbox.lastObservedNonMapCategory = 'catch';
+  anchorSandbox.lastObservedNonMapCategoryUntil = expiredTs;
+  curAnchorUrl = 'https://www.delugerpg.com/home';
+  anchorSandbox.pruneExpiredTransientFlags();
+  assert.strictEqual(anchorSandbox.pinnedHuntingMapUrl, '', '3AB-5: pruneExpiredTransientFlags must expire pinnedHuntingMapUrl');
+  assert.strictEqual(anchorSandbox.pendingPostCatchAnchorRestore, false, '3AB-5: pruneExpiredTransientFlags must expire pendingPostCatchAnchorRestore');
+  assert.strictEqual(anchorSandbox.isRestoringPinnedMap, false, '3AB-5: pruneExpiredTransientFlags must expire isRestoringPinnedMap');
+  assert.strictEqual(anchorSandbox.wasHuntingBeforeAnchorRestore, false, '3AB-5: pruneExpiredTransientFlags must expire wasHuntingBeforeAnchorRestore');
+  assert.strictEqual(anchorSandbox.lastObservedNonMapCategory, '', '3AB-5: pruneExpiredTransientFlags must expire lastObservedNonMapCategory');
+
+  // 3AB-6: Guest preload Anchor Map sync, fallback resolution, and TTL pruning
+  const gStart = preloadCode.indexOf('const AUTOCATCH_SESSION_TTL_MS = 120000;');
+  const gEnd = preloadCode.indexOf("\nipcRenderer.on('hunting-state-changed'", gStart);
+  assert(gStart !== -1 && gEnd !== -1, '3AB-6: Guest Anchor Map block must exist in game-preload.js');
+  const gStore = {};
+  const gIpcHandlers = {};
+  const guestAnchorCtx = {
+    Date,
+    GMAX_ENTRY_STORAGE_KEY: 'deluge_gmax_entry',
+    pendingCatchTimeoutId: null,
+    pendingLifecycleTimeoutId: null,
+    autoCatchStepInProgress: false,
+    activeBattleActionLockUntil: 0,
+    console: { log: () => {} },
+    clearTimeout: () => {},
+    readGmaxEntryState: () => null,
+    clearGmaxEntryFlow: () => {},
+    sessionStorage: {
+      getItem: (k) => (Object.prototype.hasOwnProperty.call(gStore, k) ? gStore[k] : null),
+      setItem: (k, v) => { gStore[k] = String(v); },
+      removeItem: (k) => { delete gStore[k]; }
+    },
+    ipcRenderer: { on: (ch, fn) => { gIpcHandlers[ch] = fn; } }
+  };
+  vm.runInNewContext(preloadCode.slice(gStart, gEnd), guestAnchorCtx);
+  assert(typeof gIpcHandlers['set-anchor-map'] === 'function', '3AB-6: Preload must register set-anchor-map IPC listener');
+
+  gStore.deluge_last_map_url = 'https://www.delugerpg.com/map/overworld5';
+  gStore.deluge_last_map_url_at = String(Date.now());
+  gIpcHandlers['set-anchor-map'](null, { url: 'https://www.delugerpg.com/map/overworld10' });
+  assert.strictEqual(guestAnchorCtx.getPreferredReturnMapUrl(), 'https://www.delugerpg.com/map/overworld10', '3AB-6: getPreferredReturnMapUrl must prefer valid anchor map over last drifted map');
+
+  gStore.deluge_anchor_map_at = String(Date.now() - (3 * 60 * 60 * 1000));
+  assert.strictEqual(guestAnchorCtx.getPreferredReturnMapUrl(), 'https://www.delugerpg.com/map/overworld5', '3AB-6: Expired anchor map must fall back to valid deluge_last_map_url');
+  guestAnchorCtx.pruneExpiredGuestSessionFlags();
+  assert.strictEqual(gStore.deluge_anchor_map_url, undefined, '3AB-6: pruneExpiredGuestSessionFlags must remove expired deluge_anchor_map_url');
+
+  gStore.deluge_last_map_url_at = String(Date.now() - (3 * 60 * 60 * 1000));
+  guestAnchorCtx.pruneExpiredGuestSessionFlags();
+  assert.strictEqual(gStore.deluge_last_map_url, undefined, '3AB-6: pruneExpiredGuestSessionFlags must remove expired deluge_last_map_url');
+  assert.strictEqual(guestAnchorCtx.getPreferredReturnMapUrl(), '/map', '3AB-6: With both expired, getPreferredReturnMapUrl must return /map');
+
+  gIpcHandlers['set-anchor-map'](null, { url: 'https://www.delugerpg.com/map/overworld10' });
+  gIpcHandlers['purge-stale-transient-flags'](null, { reason: 'startup' });
+  assert.strictEqual(gStore.deluge_anchor_map_url, undefined, '3AB-6: purge-stale-transient-flags must clear deluge_anchor_map_url');
+
+  // Static wiring checks
+  assert(appCode.includes("recordMapNavigationForAnchor(url, 'full')") && appCode.includes("recordMapNavigationForAnchor(url, 'in-page')"), '3AB-6: app.js must wire both full and in-page navigation tracking');
+  assert(appCode.includes("setPinnedHuntingMap(targetUrl, 'map_rotation')"), '3AB-6: executeMapRotation must pin newly rotated map');
+  assert(roamingCode.includes("shouldRestorePinnedHuntingMap(liveStepUrl, 'border_drift')") && roamingCode.includes("restorePinnedHuntingMap('border_drift', 0)"), '3AB-6: roaming_telemetry_ui.js must enforce active border_drift restoration');
+  assert(preloadCode.includes('const returnUrl = getPreferredReturnMapUrl();'), '3AB-6: game-preload.js must use getPreferredReturnMapUrl for fallback redirects');
+
+  console.log('[PASS] Anchor Map Pinning, Post-Catch Restoration, Border-Drift Guard & TTL Audit verified.');
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [

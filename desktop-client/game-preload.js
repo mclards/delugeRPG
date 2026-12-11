@@ -1299,6 +1299,27 @@ let pendingLifecycleTimeoutId = null;
 
 const AUTOCATCH_SESSION_TTL_MS = 120000;
 const AUTOCATCH_OUT_OF_STOCK_TTL_MS = 60000;
+const ANCHOR_MAP_TTL_MS = 2 * 60 * 60 * 1000;
+
+function getPreferredReturnMapUrl(nowTs = Date.now()) {
+    try {
+        const anchorUrl = sessionStorage.getItem('deluge_anchor_map_url') || '';
+        const anchorAtRaw = sessionStorage.getItem('deluge_anchor_map_at');
+        const anchorAt = anchorAtRaw ? parseInt(anchorAtRaw, 10) : 0;
+        if (anchorUrl && anchorAt > 0 && (nowTs - anchorAt) <= ANCHOR_MAP_TTL_MS) {
+            return anchorUrl;
+        }
+    } catch (_) {}
+    try {
+        const lastUrl = sessionStorage.getItem('deluge_last_map_url') || '';
+        const lastAtRaw = sessionStorage.getItem('deluge_last_map_url_at');
+        const lastAt = lastAtRaw ? parseInt(lastAtRaw, 10) : 0;
+        if (lastUrl && lastAt > 0 && (nowTs - lastAt) <= ANCHOR_MAP_TTL_MS) {
+            return lastUrl;
+        }
+    } catch (_) {}
+    return '/map';
+}
 
 function clearAutoCatchSession(reason = '') {
     if (pendingCatchTimeoutId) {
@@ -1369,6 +1390,24 @@ function pruneExpiredGuestSessionFlags() {
         if (typeof GMAX_ENTRY_STORAGE_KEY !== 'undefined' && typeof readGmaxEntryState === 'function') {
             readGmaxEntryState();
         }
+        const anchorUrl = sessionStorage.getItem('deluge_anchor_map_url');
+        if (anchorUrl) {
+            const anchorAtRaw = sessionStorage.getItem('deluge_anchor_map_at');
+            const anchorAt = anchorAtRaw ? parseInt(anchorAtRaw, 10) : 0;
+            if (!anchorAt || (nowTs - anchorAt) > ANCHOR_MAP_TTL_MS) {
+                sessionStorage.removeItem('deluge_anchor_map_url');
+                sessionStorage.removeItem('deluge_anchor_map_at');
+            }
+        }
+        const lastMapUrl = sessionStorage.getItem('deluge_last_map_url');
+        if (lastMapUrl) {
+            const lastMapAtRaw = sessionStorage.getItem('deluge_last_map_url_at');
+            const lastMapAt = lastMapAtRaw ? parseInt(lastMapAtRaw, 10) : 0;
+            if (!lastMapAt || (nowTs - lastMapAt) > ANCHOR_MAP_TTL_MS) {
+                sessionStorage.removeItem('deluge_last_map_url');
+                sessionStorage.removeItem('deluge_last_map_url_at');
+            }
+        }
     } catch (_) {}
 }
 
@@ -1384,10 +1423,27 @@ ipcRenderer.on('purge-stale-transient-flags', (event, data) => {
     try {
         sessionStorage.removeItem('deluge_pending_team_slots');
         sessionStorage.removeItem('deluge_auto_evolve_target');
+        sessionStorage.removeItem('deluge_anchor_map_url');
+        sessionStorage.removeItem('deluge_anchor_map_at');
+        sessionStorage.removeItem('deluge_last_map_url');
+        sessionStorage.removeItem('deluge_last_map_url_at');
     } catch (_) {}
     if (typeof clearGmaxEntryFlow === 'function') {
         clearGmaxEntryFlow();
     }
+});
+
+ipcRenderer.on('set-anchor-map', (event, data) => {
+    try {
+        const nextUrl = (data && typeof data.url === 'string') ? data.url.trim() : '';
+        if (nextUrl) {
+            sessionStorage.setItem('deluge_anchor_map_url', nextUrl);
+            sessionStorage.setItem('deluge_anchor_map_at', String(Date.now()));
+        } else {
+            sessionStorage.removeItem('deluge_anchor_map_url');
+            sessionStorage.removeItem('deluge_anchor_map_at');
+        }
+    } catch (_) {}
 });
 
 ipcRenderer.on('hunting-state-changed', (event, state) => {
@@ -2951,6 +3007,7 @@ function checkAndSyncMapPresence(forceEmit = false) {
         if (isMapPage) {
             try {
                 sessionStorage.setItem('deluge_last_map_url', window.location.href);
+                sessionStorage.setItem('deluge_last_map_url_at', String(Date.now()));
             } catch (_) {}
             if (!hasCatchUI && !pendingCatchTimeoutId) {
                 lastFoundTarget = '';
@@ -5829,8 +5886,7 @@ function runAutoCatchLifecycle() {
                 ipcRenderer.sendToHost('autocatch-status', { step: 'max-retries-halt' });
                 const haltDelay = getRandomCatchDelay(2000, 5000);
                 setTimeout(() => {
-                    let returnUrl = '/map';
-                    try { returnUrl = sessionStorage.getItem('deluge_last_map_url') || '/map'; } catch (_) {}
+                    const returnUrl = getPreferredReturnMapUrl();
                     window.location.href = returnUrl;
                     autoCatchStepInProgress = false;
                 }, haltDelay);
@@ -5896,10 +5952,7 @@ function runAutoCatchLifecycle() {
             console.warn('[AutoCatch] Chosen ball out of stock or unavailable! Redirecting directly to previous map in ' + outOfStockDelay + 'ms.');
 
             setTimeout(() => {
-                let returnUrl = '/map';
-                try {
-                    returnUrl = sessionStorage.getItem('deluge_last_map_url') || '/map';
-                } catch (_) {}
+                const returnUrl = getPreferredReturnMapUrl();
 
                 window.location.href = returnUrl;
                 autoCatchStepInProgress = false;

@@ -303,6 +303,16 @@ function scheduleNextStep(customDelay = null) {
       }
     }
 
+    // Anchor Map Guard: if wandering crossed a map border before rotation timer expired, return to pinned map safely!
+    if (typeof shouldRestorePinnedHuntingMap === 'function' && typeof restorePinnedHuntingMap === 'function') {
+      const liveStepUrl = (delugeView && typeof delugeView.getURL === 'function') ? delugeView.getURL() : '';
+      if (liveStepUrl && shouldRestorePinnedHuntingMap(liveStepUrl, 'border_drift')) {
+        if (restorePinnedHuntingMap('border_drift', 0)) {
+          return;
+        }
+      }
+    }
+
     // 0. Check if resuming from a micro-pause or idle pause
     // After the pause, change to another direction and start fresh compulsory steps!
     if (isResumingFromMicroPause || isResumingFromIdlePause) {

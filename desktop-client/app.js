@@ -624,6 +624,7 @@ let pendingPostCaptchaMapResume = null;
 let pendingPostCaptchaMapResumeTimer = null;
 let postCaptchaMapSuppressWildUntil = 0;
 let battleActionInFlightUntil = 0;
+let pendingForfeitConfirmUntil = 0;
 let scheduledAutoStepKey = '';
 let lastBattleActionEvalLogSig = '';
 let lastBattleActionEvalLogTs = 0;
@@ -4114,6 +4115,7 @@ delugeView.addEventListener('ipc-message', (event) => {
         }
       } else {
         if (data.action === 'forfeit-battle') {
+          pendingForfeitConfirmUntil = 0;
           teamActionStatus.textContent = 'Forfeited! Preparing next loop...';
           if (!isUnlockChallengeActive && !isCaptchaAlarmActive && !isWildHuntingOrCatchContext() && isCurrentPageBattle() && teamBattleLoopCheck && teamBattleLoopCheck.checked && teamBattleAutoCheck && teamBattleAutoCheck.checked) {
             scheduleNextLoopBattle();
@@ -9708,6 +9710,9 @@ function pruneExpiredTransientFlags(nowTs = Date.now()) {
     lastObservedNonMapCategory = '';
     lastObservedNonMapCategoryUntil = 0;
   }
+  if (typeof pendingForfeitConfirmUntil !== 'undefined' && pendingForfeitConfirmUntil > 0 && nowTs >= pendingForfeitConfirmUntil) {
+    pendingForfeitConfirmUntil = 0;
+  }
   const onBattleNow = (typeof isCurrentPageBattle === 'function' && isCurrentPageBattle());
   const hasRot = Boolean(typeof pendingTrainingRotation !== 'undefined' && pendingTrainingRotation);
   const hasApply = Boolean(typeof isApplyingTeamOnDeluge !== 'undefined' && isApplyingTeamOnDeluge);
@@ -11589,6 +11594,18 @@ function computeAiBattleActionConfig(battleData, collection) {
   const isBattlerAlive = !analysis.isActiveBattlerFainted && ((analysis.activeBattlerHp !== undefined) ? analysis.activeBattlerHp > 0 : true);
   const needsPostFaintBenchSelect = Boolean(!isBattlerAlive && analysis.hasBenchRadios && !analysis.isPreparationScreen);
 
+  if (analysis.hasForfeitConfirmModal) {
+    return {
+      labelHtml: '&#9873; <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Confirm Forfeit (Yes I am)</span>',
+      hudText: 'Confirm Forfeit',
+      disabled: false,
+      btnClass: 'btn btn-danger',
+      action: () => {
+        executeAiBattleAction('forfeit-battle', { confirmOnly: true });
+      }
+    };
+  }
+
   // Precision Tactical Forfeit: When Carry and all >= Lv 85 fighters are fainted and remaining babies cannot win,
   // or after the Carry is defeated and at most 2 additional post-Carry fighters have fallen,
   // immediately click "Forfeit" and continue the Loop into the next battle without wasting time.
@@ -12158,7 +12175,13 @@ function executeAiBattleAction(action, payload) {
     markActiveAutomationMode('TRAINING_BATTLE');
   }
   const isTwoStep = action === 'switch-pokemon' || action === 'select-lead-and-start' || action === 'forfeit-battle' || action === 'use-battle-item';
-  battleActionInFlightUntil = Date.now() + (isTwoStep ? 2200 : 1400);
+  const isConfirmOnly = Boolean(payload && payload.confirmOnly);
+  if (action === 'forfeit-battle') {
+    pendingForfeitConfirmUntil = Date.now() + 20000;
+    battleActionInFlightUntil = Date.now() + (isConfirmOnly ? 1800 : 3800);
+  } else {
+    battleActionInFlightUntil = Date.now() + (isTwoStep ? 2200 : 1400);
+  }
   scheduledAutoStepKey = '';
   const curOpp0 = (activeAiBattleData && Array.isArray(activeAiBattleData.roster) && activeAiBattleData.roster[0]) ? activeAiBattleData.roster[0] : null;
   const curUsr0 = (activeAiBattleData && activeAiBattleData.userActivePokemon) ? activeAiBattleData.userActivePokemon : null;
@@ -12231,7 +12254,7 @@ function executeAiBattleAction(action, payload) {
         delugeView.send('check-battle-opponents');
       }
     }
-  }, 4500);
+  }, action === 'forfeit-battle' ? 6500 : 4500);
   if (typeof battleTurnWatchdogTimer !== 'undefined' && battleTurnWatchdogTimer) {
     clearTimeout(battleTurnWatchdogTimer);
     battleTurnWatchdogTimer = null;

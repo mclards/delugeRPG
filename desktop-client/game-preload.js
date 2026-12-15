@@ -7735,6 +7735,10 @@ function detectBattleOpponents(isManualCheck) {
                 }
             }
             const hasForfeitBtn = Boolean(forfeitBtnEl);
+            const forfeitConfirmBtnEl = (typeof findVisibleForfeitConfirmButton === 'function')
+                ? findVisibleForfeitConfirmButton(forfeitBtnEl)
+                : null;
+            const hasForfeitConfirmModal = Boolean(forfeitConfirmBtnEl);
 
             // Battle Item Scanner (Full Restore, Potions, Heals)
             const battleItems = [];
@@ -7803,7 +7807,7 @@ function detectBattleOpponents(isManualCheck) {
                 }
             }
 
-            const activeBattleSig = 'ACTIVE:' + trainerName + ':' + pokeName + '_' + hp + '_' + isFainted + ':' + (userActivePokemon ? userActivePokemon.name + '_' + userActivePokemon.hp + '_' + userActivePokemon.isFainted : '') + ':cnt=' + hasContinueBtn + ':skp=' + hasSkipSelectionBtn + ':atk=' + hasAttackBtn + ':sw=' + hasSwitchBtn + ':br=' + hasBenchRadios + ':be=' + benchExtractedCount + ':brc=' + benchRadiosCount + ':ff=' + hasForfeitBtn + ':fr=' + fullRestoreCount + ':uib=' + hasUseItemBtn + ':' + availableMoves.map(m => m.name).join(',');
+            const activeBattleSig = 'ACTIVE:' + trainerName + ':' + pokeName + '_' + hp + '_' + isFainted + ':' + (userActivePokemon ? userActivePokemon.name + '_' + userActivePokemon.hp + '_' + userActivePokemon.isFainted : '') + ':cnt=' + hasContinueBtn + ':skp=' + hasSkipSelectionBtn + ':atk=' + hasAttackBtn + ':sw=' + hasSwitchBtn + ':br=' + hasBenchRadios + ':be=' + benchExtractedCount + ':brc=' + benchRadiosCount + ':ff=' + hasForfeitBtn + ':ffc=' + hasForfeitConfirmModal + ':fr=' + fullRestoreCount + ':uib=' + hasUseItemBtn + ':' + availableMoves.map(m => m.name).join(',');
             if (!isManualCheck && activeBattleSig === lastBroadcastBattleSig) {
                 return;
             }
@@ -7862,6 +7866,7 @@ function detectBattleOpponents(isManualCheck) {
                 benchExtractedCount: benchExtractedCount,
                 benchRadiosCount: benchRadiosCount,
                 hasForfeitBtn: hasForfeitBtn,
+                hasForfeitConfirmModal: hasForfeitConfirmModal,
                 hasFullRestore: hasFullRestore,
                 fullRestoreCount: fullRestoreCount,
                 hasUseItemBtn: hasUseItemBtn,
@@ -8327,7 +8332,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
         return;
     }
     const isTwoStepAction = data.action === 'select-lead-and-start' || data.action === 'switch-pokemon' || data.action === 'forfeit-battle' || data.action === 'use-battle-item';
-    activeBattleActionLockUntil = Date.now() + (isTwoStepAction ? 2600 : 1200);
+    activeBattleActionLockUntil = Date.now() + (data.action === 'forfeit-battle' ? (data.confirmOnly ? 1800 : 4200) : (isTwoStepAction ? 2600 : 1200));
     try {
         if (data.action === 'select-lead-and-start' || data.action === 'switch-pokemon') {
             const isSwitchAction = Boolean(data.isSwitch || data.action === 'switch-pokemon');
@@ -8525,33 +8530,54 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                     break;
                 }
             }
-            if (forfeitBtn) {
-                const findForfeitConfirmBtn = () => {
-                    const confirmBtns = document.querySelectorAll('input[type="submit"], input[type="button"], button, a.btn');
-                    for (let cb = 0; cb < confirmBtns.length; cb++) {
-                        const cBtn = confirmBtns[cb];
-                        if (!isElementVisible(cBtn) || isCatchHoneypotTrap(cBtn) || cBtn === forfeitBtn) continue;
-                        const cTxt = ((cBtn.value || '') + ' ' + (cBtn.textContent || '')).toLowerCase();
-                        if (/\b(yes|confirm|forfeit)\b/i.test(cTxt)) {
-                            return cBtn;
-                        }
+            const isBtnInViewport = (el) => {
+                try {
+                    if (!el || typeof el.getBoundingClientRect !== 'function' || typeof window === 'undefined') return false;
+                    const r = el.getBoundingClientRect();
+                    const vw = window.innerWidth || 1200;
+                    const vh = window.innerHeight || 800;
+                    return Boolean(r && r.width > 0 && r.height > 0 && r.top >= 45 && r.bottom <= (vh - 15) && r.left >= 4 && r.right <= (vw - 4));
+                } catch (_) {
+                    return false;
+                }
+            };
+            const clickForfeitConfirm = (confirmBtn, retryCount = 0) => {
+                dispatchHumanClick(confirmBtn, (confirmRes) => {
+                    const blocked = Boolean(confirmRes && (confirmRes.occluded || confirmRes.invalidCoords || confirmRes.timedOut));
+                    if (blocked && retryCount < 2) {
+                        setTimeout(() => {
+                            const retryBtn = findVisibleForfeitConfirmButton(forfeitBtn) || confirmBtn;
+                            clickForfeitConfirm(retryBtn, retryCount + 1);
+                        }, 350);
+                        return;
                     }
-                    return null;
-                };
-                const clickForfeitConfirm = (confirmBtn) => {
-                    dispatchHumanClick(confirmBtn, (confirmRes) => {
-                        const blocked = Boolean(confirmRes && (confirmRes.occluded || confirmRes.invalidCoords));
-                        sendBattleActionStatus({
-                            success: !blocked,
-                            occluded: Boolean(confirmRes && confirmRes.occluded),
-                            action: 'forfeit-battle',
-                            message: blocked ? 'Forfeit confirmation occluded; retrying...' : 'Forfeited unwinnable battle.'
-                        });
+                    sendBattleActionStatus({
+                        success: !blocked,
+                        occluded: Boolean(confirmRes && confirmRes.occluded),
+                        action: 'forfeit-battle',
+                        message: blocked ? 'Forfeit confirmation occluded; retrying...' : 'Forfeited unwinnable battle.'
                     });
-                };
+                }, { skipScroll: isBtnInViewport(confirmBtn) });
+            };
+            const existingConfirmBtn = findVisibleForfeitConfirmButton(forfeitBtn);
+            if (existingConfirmBtn) {
+                resetPreloadUserTeamHealth();
+                clickForfeitConfirm(existingConfirmBtn, 0);
+            } else if (data.confirmOnly) {
+                sendBattleActionStatus({
+                    success: false,
+                    action: 'forfeit-battle',
+                    message: 'Forfeit confirmation modal no longer visible.'
+                });
+            } else if (forfeitBtn) {
                 resetPreloadUserTeamHealth();
                 dispatchHumanClick(forfeitBtn, (clickRes) => {
                     if (clickRes && (clickRes.occluded || clickRes.invalidCoords)) {
+                        const openConfirm = findVisibleForfeitConfirmButton(forfeitBtn);
+                        if (openConfirm) {
+                            clickForfeitConfirm(openConfirm, 0);
+                            return;
+                        }
                         sendBattleActionStatus({
                             success: false,
                             occluded: Boolean(clickRes.occluded),
@@ -8560,25 +8586,34 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                         });
                         return;
                     }
-                    setTimeout(() => {
-                        const cBtn = findForfeitConfirmBtn();
+                    const pollDelays = [260, 260, 320, 420, 500, 600];
+                    let pollIdx = 0;
+                    const pollForConfirmModal = () => {
+                        const cBtn = findVisibleForfeitConfirmButton(forfeitBtn);
                         if (cBtn) {
-                            clickForfeitConfirm(cBtn);
+                            clickForfeitConfirm(cBtn, 0);
                             return;
                         }
-                        setTimeout(() => {
-                            const cBtnRetry = findForfeitConfirmBtn();
-                            if (cBtnRetry) {
-                                clickForfeitConfirm(cBtnRetry);
-                            } else {
-                                sendBattleActionStatus({
-                                    success: true,
-                                    action: 'forfeit-battle',
-                                    message: 'Forfeited unwinnable battle.'
-                                });
-                            }
-                        }, 320);
-                    }, 260);
+                        pollIdx++;
+                        if (pollIdx < pollDelays.length) {
+                            setTimeout(pollForConfirmModal, pollDelays[pollIdx]);
+                            return;
+                        }
+                        const forfeitStillPresent = Boolean(
+                            forfeitBtn &&
+                            typeof document.contains === 'function' &&
+                            document.contains(forfeitBtn) &&
+                            isElementVisible(forfeitBtn)
+                        );
+                        sendBattleActionStatus({
+                            success: !forfeitStillPresent,
+                            action: 'forfeit-battle',
+                            message: forfeitStillPresent
+                                ? 'Forfeit confirmation did not appear; retrying...'
+                                : 'Forfeited unwinnable battle.'
+                        });
+                    };
+                    setTimeout(pollForConfirmModal, pollDelays[0]);
                 });
             } else {
                 sendBattleActionStatus({
@@ -9025,6 +9060,68 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
         } catch (_) {}
     }
 });
+
+function findVisibleForfeitConfirmButton(excludeEl = null) {
+    const dialogSelector = '.modal, .modal-dialog, .modal-content, .ui-dialog, .jconfirm, .jconfirm-box, .swal2-container, .swal2-popup, .bootbox, [role="dialog"], [role="alertdialog"], .dialog, .popup, .confirm-dialog, .confirmation, #confirm, #dialog';
+    const btnSelector = 'button, input[type="submit"], input[type="button"], a.btn, a[role="button"], [role="button"]';
+    const skipNegativeRe = /^(no|cancel|close|x|back|stay)$/i;
+    const getBtnLabel = (el) => ((el.value || '') + ' ' + (el.textContent || '')).replace(/\s+/g, ' ').trim();
+    const isValidCandidate = (cBtn) => {
+        if (!cBtn || cBtn === excludeEl) return false;
+        if (cBtn.disabled) return false;
+        if (!isElementVisible(cBtn) || isCatchHoneypotTrap(cBtn)) return false;
+        const lbl = getBtnLabel(cBtn);
+        if (!lbl || skipNegativeRe.test(lbl)) return false;
+        return true;
+    };
+    try {
+        const dialogs = document.querySelectorAll(dialogSelector);
+        for (let di = 0; di < dialogs.length; di++) {
+            const dlg = dialogs[di];
+            if (!dlg || typeof dlg.querySelectorAll !== 'function' || !isElementVisible(dlg)) continue;
+            const dTxt = (dlg.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!/leave\s+this\s+battle|cannot\s+be\s+undone|want\s+to\s+forfeit|are\s+you\s+sure|confirmation/i.test(dTxt)) continue;
+            const dlgBtns = dlg.querySelectorAll(btnSelector);
+            let dlgFallback = null;
+            for (let bi = 0; bi < dlgBtns.length; bi++) {
+                const cBtn = dlgBtns[bi];
+                if (!isValidCandidate(cBtn)) continue;
+                const cTxt = getBtnLabel(cBtn);
+                if (/^(yes\s*,?\s*i\s*am|yes|confirm|confirm\s+forfeit|ok|leave)$/i.test(cTxt) || /\byes\s*,?\s*i\s*am\b/i.test(cTxt)) {
+                    return cBtn;
+                }
+                if (!dlgFallback && /\b(yes|confirm|forfeit|leave)\b/i.test(cTxt)) {
+                    dlgFallback = cBtn;
+                }
+            }
+            if (dlgFallback) return dlgFallback;
+        }
+    } catch (_) {}
+    const pageBtns = document.querySelectorAll(btnSelector);
+    const bodyTxt = (document.body && (document.body.textContent || document.body.innerText)) ? (document.body.textContent || document.body.innerText) : '';
+    const hasConfirmCopy = /leave\s+this\s+battle|cannot\s+be\s+undone|want\s+to\s+forfeit/i.test(bodyTxt);
+    let phraseFallback = null;
+    let contextFallback = null;
+    let explicitExcludeFallback = null;
+    for (let pb = 0; pb < pageBtns.length; pb++) {
+        const cBtn = pageBtns[pb];
+        if (!isValidCandidate(cBtn)) continue;
+        const cTxt = getBtnLabel(cBtn);
+        if (/^(yes\s*,?\s*i\s*am|yes\s*,?\s*leave|confirm\s+forfeit)$/i.test(cTxt)) {
+            return cBtn;
+        }
+        if (!phraseFallback && /\byes\s*,?\s*i\s*am\b/i.test(cTxt)) {
+            phraseFallback = cBtn;
+        }
+        if (hasConfirmCopy && !contextFallback && (/^(yes|confirm|ok|leave)$/i.test(cTxt) || /\b(yes\s*,?\s*i\s*am|confirm\s+forfeit)\b/i.test(cTxt))) {
+            contextFallback = cBtn;
+        }
+        if (excludeEl && !explicitExcludeFallback && /\b(yes|confirm|forfeit)\b/i.test(cTxt)) {
+            explicitExcludeFallback = cBtn;
+        }
+    }
+    return phraseFallback || contextFallback || explicitExcludeFallback || null;
+}
 
 // --- 7. LIVE PLAYER SCOUT ENGINE ---
 function extractRosterFromProfileJson(data) {

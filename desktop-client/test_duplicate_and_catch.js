@@ -6190,6 +6190,246 @@ console.log('\n--- TEST 3AB: Anchor Map Pinning, Post-Catch Restoration, Border-
   console.log('[PASS] Anchor Map Pinning, Post-Catch Restoration, Border-Drift Guard & TTL Audit verified.');
 }
 
+console.log('\n--- TEST 3AC: Battle Forfeit Confirmation Modal ("Yes I am") Automation Audit ---');
+{
+  const vm = require('vm');
+  const appCode = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const preloadCode = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+  const aiAssistant = require('./ai_agent_bridge.js');
+
+  const actionStart = preloadCode.indexOf("ipcRenderer.on('apply-ai-battle-action'");
+  const actionEnd = preloadCode.indexOf('// --- 7. LIVE PLAYER SCOUT ENGINE ---', actionStart);
+  assert(actionStart !== -1 && actionEnd !== -1, '3AC: Preload action & confirm helper block must exist in game-preload.js');
+
+  let domDialogElements = [];
+  let domButtons = [];
+  let preloadTimers = [];
+  let statusEvents = [];
+  let clickedTargets = [];
+  let syncClickCalls = 0;
+  let forfeitBtnInDom = true;
+  let nextClickResults = [];
+  const preloadHandlers = {};
+
+  const makeMockBtn = (opts) => ({
+    tagName: opts.tagName || 'BUTTON',
+    type: opts.type || '',
+    name: opts.name || '',
+    id: opts.id || '',
+    value: opts.value || '',
+    textContent: opts.textContent || '',
+    disabled: !!opts.disabled,
+    visible: opts.visible !== false,
+    click: () => { syncClickCalls++; },
+    getBoundingClientRect: () => ({ width: 90, height: 32, top: 200, bottom: 232, left: 400, right: 490 }),
+    matchesSelector: () => false
+  });
+
+  const ffSandbox = {
+    Date,
+    Math,
+    activeBattleActionLockUntil: 0,
+    window: { innerWidth: 1200, innerHeight: 800, location: { pathname: '/battle/trainer/753', href: 'https://www.delugerpg.com/battle/trainer/753' } },
+    console: { warn: () => {}, log: () => {} },
+    setTimeout: (fn) => { preloadTimers.push(fn); return preloadTimers.length; },
+    clearTimeout: () => {},
+    document: {
+      body: { textContent: '' },
+      contains: (el) => Boolean(forfeitBtnInDom && el),
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel && sel.indexOf('.modal') !== -1) return domDialogElements;
+        return domButtons;
+      }
+    },
+    ipcRenderer: {
+      on: (ch, fn) => { preloadHandlers[ch] = fn; },
+      sendToHost: (ch, payload) => {
+        if (ch === 'ai-battle-action-status') statusEvents.push(payload);
+      }
+    },
+    isWildCatchContext: () => false,
+    checkHasCaptchaElement: () => false,
+    unlockNoticeSent: false,
+    isElementVisible: (el) => Boolean(el && el.visible !== false),
+    isCatchHoneypotTrap: () => false,
+    collectBenchSwitchRadios: () => [],
+    getBenchRadioCardMeta: () => ({ name: '' }),
+    resetPreloadUserTeamHealth: () => {},
+    dispatchHumanClick: (el, cb) => {
+      clickedTargets.push((el && (el.value || el.textContent)) || 'unknown');
+      const res = nextClickResults.length > 0 ? nextClickResults.shift() : { ok: true, trusted: true };
+      if (cb) cb(res);
+    }
+  };
+
+  vm.runInNewContext(preloadCode.slice(actionStart, actionEnd), ffSandbox);
+
+  // 3AC-1: Delayed Confirmation modal appearing on poll #4 (~1.2s) finds and clicks "Yes I am" (never "No")
+  const forfeitBtn = makeMockBtn({ tagName: 'INPUT', type: 'submit', name: 'forfeit_JQDoly', value: 'Forfeit', visible: true });
+  const noBtn = makeMockBtn({ tagName: 'BUTTON', textContent: 'No', visible: false });
+  const yesBtn = makeMockBtn({ tagName: 'BUTTON', textContent: 'Yes I am', visible: false });
+  const confirmDialog = {
+    visible: false,
+    textContent: 'Confirmation Are you sure you want to leave this battle? This cannot be undone.',
+    querySelectorAll: () => [noBtn, yesBtn]
+  };
+  domDialogElements = [confirmDialog];
+  domButtons = [forfeitBtn, noBtn, yesBtn];
+  statusEvents = [];
+  clickedTargets = [];
+  preloadTimers = [];
+  nextClickResults = [];
+  syncClickCalls = 0;
+
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'forfeit-battle' });
+  assert.strictEqual(statusEvents.length, 0, '3AC-1: Should not emit status while polling for delayed modal');
+  assert.strictEqual(clickedTargets[0], 'Forfeit', '3AC-1: Initial click must target Forfeit button');
+
+  // Run 3 poll ticks before modal opens (polls #1, #2, #3 at 260, 260, 320ms)
+  for (let i = 0; i < 3; i++) {
+    assert(preloadTimers.length > 0, `3AC-1: Poll #${i + 1} timer must be scheduled`);
+    preloadTimers.shift()();
+    assert.strictEqual(statusEvents.length, 0, `3AC-1: Must keep polling at tick #${i + 1}`);
+  }
+  confirmDialog.visible = true;
+  noBtn.visible = true;
+  yesBtn.visible = true;
+  ffSandbox.document.body.textContent = confirmDialog.textContent;
+  assert(preloadTimers.length > 0, '3AC-1: Poll #4 timer must be scheduled');
+  preloadTimers.shift()();
+
+  assert.strictEqual(clickedTargets.length, 2, '3AC-1: Poll #4 must click confirmation button');
+  assert.strictEqual(clickedTargets[1], 'Yes I am', '3AC-1: Must click "Yes I am", never "No"');
+  assert.strictEqual(syncClickCalls, 0, '3AC-1: Must never invoke synchronous .click()');
+  assert.strictEqual(statusEvents.length, 1, '3AC-1: Must emit single completion status');
+  assert.strictEqual(statusEvents[0].success, true, '3AC-1: Delayed confirmation click must succeed');
+
+  // 3AC-2: Already-open Confirmation modal (with Forfeit button occluded behind backdrop) clicks "Yes I am" directly
+  statusEvents = [];
+  clickedTargets = [];
+  preloadTimers = [];
+  nextClickResults = [{ ok: false, occluded: true }];
+  ffSandbox.activeBattleActionLockUntil = 0;
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'forfeit-battle' });
+  assert.strictEqual(clickedTargets.length, 1, '3AC-2: Already-open modal must click confirm without clicking Forfeit again');
+  assert.strictEqual(clickedTargets[0], 'Yes I am', '3AC-2: Must click Yes I am directly');
+  assert(preloadTimers.length > 0, '3AC-2: Occluded confirm click must schedule retry instead of immediate failure');
+  // 3AC-4: Retry succeeds on next attempt
+  nextClickResults = [{ ok: true, trusted: true }];
+  preloadTimers.shift()();
+  assert.strictEqual(clickedTargets[1], 'Yes I am', '3AC-4: Retry must target Yes I am');
+  assert.strictEqual(statusEvents.length, 1);
+  assert.strictEqual(statusEvents[0].success, true, '3AC-4: Retry after occluded confirm click must succeed');
+
+  // 3AC-3: confirmOnly: true clicks open Yes I am directly, and fails cleanly when modal closed
+  statusEvents = [];
+  clickedTargets = [];
+  preloadTimers = [];
+  ffSandbox.activeBattleActionLockUntil = 0;
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'forfeit-battle', confirmOnly: true });
+  assert.deepStrictEqual(clickedTargets, ['Yes I am'], '3AC-3: confirmOnly must click Yes I am directly');
+  assert.strictEqual(statusEvents.length, 1);
+  assert.strictEqual(statusEvents[0].success, true);
+
+  confirmDialog.visible = false;
+  yesBtn.visible = false;
+  noBtn.visible = false;
+  ffSandbox.document.body.textContent = '';
+  statusEvents = [];
+  clickedTargets = [];
+  ffSandbox.activeBattleActionLockUntil = 0;
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'forfeit-battle', confirmOnly: true });
+  assert.strictEqual(clickedTargets.length, 0, '3AC-3: confirmOnly must NOT click Forfeit when modal already closed');
+  assert.strictEqual(statusEvents.length, 1);
+  assert.strictEqual(statusEvents[0].success, false, '3AC-3: confirmOnly with no modal must report failure cleanly');
+
+  // 3AC-5: When modal never appears and Forfeit remains in DOM, must emit success: false (not false success)
+  statusEvents = [];
+  clickedTargets = [];
+  preloadTimers = [];
+  forfeitBtnInDom = true;
+  ffSandbox.activeBattleActionLockUntil = 0;
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'forfeit-battle' });
+  while (preloadTimers.length > 0) preloadTimers.shift()();
+  assert.strictEqual(statusEvents.length, 1);
+  assert.strictEqual(statusEvents[0].success, false, '3AC-5: Missing confirmation while Forfeit still visible must return success: false');
+
+  // If Forfeit button disappears (instant forfeit server response), emit success: true
+  statusEvents = [];
+  clickedTargets = [];
+  preloadTimers = [];
+  forfeitBtnInDom = false;
+  ffSandbox.activeBattleActionLockUntil = 0;
+  preloadHandlers['apply-ai-battle-action'](null, { action: 'forfeit-battle' });
+  while (preloadTimers.length > 0) preloadTimers.shift()();
+  assert.strictEqual(statusEvents.length, 1);
+  assert.strictEqual(statusEvents[0].success, true, '3AC-5: Disappeared Forfeit button must return success: true');
+
+  // 3AC-6: End-to-end host bridge + app.js Confirm Forfeit priority + TTL pruning
+  const bridgeAnalysis = aiAssistant.analyzeBattle({
+    trainerName: 'Acerola',
+    roster: [{ name: 'Dhelmise', variant: 'Normal', level: 100, hp: 144, maxHp: 400, isFainted: false }],
+    userActivePokemon: { name: 'Metallic Hoopa (Unbound)', variant: 'Metallic', level: 100, hp: 0, isFainted: true },
+    userTeam: [
+      { id: 'u1', name: 'Metallic Hoopa (Unbound)', variant: 'Metallic', level: 100, hp: 0, isFainted: true },
+      { id: 'u2', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, hp: 250, isFainted: false }
+    ],
+    availableMoves: [],
+    hasContinueBtn: true,
+    hasForfeitBtn: true,
+    hasForfeitConfirmModal: true,
+    isInActiveBattle: true
+  }, []);
+  assert.strictEqual(bridgeAnalysis.hasForfeitConfirmModal, true, '3AC-6: ai_agent_bridge must propagate hasForfeitConfirmModal');
+
+  const cfgStart = appCode.indexOf('function computeAiBattleActionConfig(');
+  const cfgEnd = appCode.indexOf('\nfunction updateTeamBuilderBattleAction', cfgStart);
+  assert(cfgStart !== -1 && cfgEnd !== -1, '3AC-6: computeAiBattleActionConfig must exist in app.js');
+  const executedHostActions = [];
+  const cfgSandbox = {
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    aiAssistant: { analyzeBattle: () => bridgeAnalysis },
+    currentMatchItemCount: 0,
+    lastTurnActionType: '',
+    teamBattleMode: 'NPC',
+    teamRosterMode: 'TRAINING',
+    currentMatchParticipants: new Set(),
+    currentMatchSwitchCount: 0,
+    formatCompactBattleName: (n) => n,
+    escapeHtml: (s) => String(s),
+    executeAiBattleAction: (act, payload) => executedHostActions.push({ act, payload })
+  };
+  vm.runInNewContext(appCode.slice(cfgStart, cfgEnd), cfgSandbox);
+  const decision = cfgSandbox.computeAiBattleActionConfig({
+    roster: [{ name: 'Dhelmise', hp: 144, isFainted: false }],
+    userTeam: [{ name: 'Dark Mega Sableye', hp: 250, isFainted: false }],
+    hasContinueBtn: true,
+    hasForfeitBtn: true,
+    hasForfeitConfirmModal: true
+  }, []);
+  assert(decision && decision.hudText === 'Confirm Forfeit', '3AC-6: Open Confirmation modal must take highest action priority over Continue/Attack');
+  decision.action();
+  assert.strictEqual(executedHostActions.length, 1, '3AC-6: Confirm Forfeit action must dispatch once');
+  assert.strictEqual(executedHostActions[0].act, 'forfeit-battle', '3AC-6: Confirm Forfeit action must dispatch forfeit-battle');
+  assert.strictEqual(executedHostActions[0].payload && executedHostActions[0].payload.confirmOnly, true, '3AC-6: Confirm Forfeit action must dispatch { confirmOnly: true }');
+
+  assert(preloadCode.includes("':ffc=' + hasForfeitConfirmModal"), '3AC-6: activeBattleSig must track hasForfeitConfirmModal changes');
+  assert(appCode.includes('pendingForfeitConfirmUntil'), '3AC-6: app.js must track pendingForfeitConfirmUntil with TTL expiration');
+
+  const pruneStart = appCode.indexOf('function pruneExpiredTransientFlags(');
+  const pruneEnd = appCode.indexOf('\nfunction markCurrentTeamMaxedInCollection', pruneStart);
+  assert(pruneStart !== -1 && pruneEnd !== -1, '3AC-6: pruneExpiredTransientFlags must exist in app.js');
+  const pruneSandbox = { Date, pendingForfeitConfirmUntil: Date.now() - 1000, isCurrentPageBattle: () => false };
+  vm.runInNewContext(appCode.slice(pruneStart, pruneEnd), pruneSandbox);
+  pruneSandbox.pruneExpiredTransientFlags();
+  assert.strictEqual(pruneSandbox.pendingForfeitConfirmUntil, 0, '3AC-6: pruneExpiredTransientFlags must expire pendingForfeitConfirmUntil');
+
+  console.log('[PASS] Battle Forfeit Confirmation Modal ("Yes I am") Automation verified.');
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [

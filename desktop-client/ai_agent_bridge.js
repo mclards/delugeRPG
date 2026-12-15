@@ -916,6 +916,7 @@ class DelugeAiAssistant {
         hasSwitchBtn: Boolean(battleData.hasSwitchBtn),
         hasBenchRadios: Boolean(battleData.hasBenchRadios),
         hasForfeitBtn: Boolean(battleData.hasForfeitBtn),
+        hasForfeitConfirmModal: Boolean(battleData.hasForfeitConfirmModal),
         shouldForfeitBattle: Boolean(shouldForfeitBattle),
         isCarryDefeated: Boolean(isCarryDefeated),
         postCarryLimitReached: Boolean(postCarryLimitReached),

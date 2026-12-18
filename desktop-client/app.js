@@ -6550,7 +6550,7 @@ async function runAppUpdateCheck(options = {}) {
     if (!isStartup && updateModal) showModal(updateModal);
     return null;
   }
-  let fallbackVer = '1.4.39';
+  let fallbackVer = '1.4.40';
   try {
     const pkg = require('./package.json');
     if (pkg && pkg.version) fallbackVer = pkg.version;
@@ -6645,11 +6645,11 @@ if (typeof ipcRenderer !== 'undefined' && ipcRenderer && typeof ipcRenderer.on =
     if (prog.stage === 'installing') {
       isAppUpdateInstalling = true;
       renderUpdateModalState({
-        statusText: prog.message || 'Installing update & restarting app...',
+        statusText: prog.message || 'Opening updater window...',
         statusColor: '#10b981',
         showProgress: true,
         percent: 100,
-        progressStats: '100% - Installing & restarting...',
+        progressStats: '100% - Handing off to updater window...',
         showConfirm: false,
         hideCancel: true,
         closeDisabled: true

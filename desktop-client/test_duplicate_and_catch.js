@@ -7261,6 +7261,51 @@ console.log('\n--- TEST 3AF: Graceful App Update Checker & Installer Flow ---');
   assert(appCode.includes('function runAppUpdateCheck(') && appCode.includes("ipcRenderer.on('app-update-progress'") && appCode.includes('runAppUpdateCheck({ isStartup: true })'), '3AF-4: app.js must wire startup check, sidebar check, progress UI, and install confirmation');
   assert(pkgJson.build && Array.isArray(pkgJson.build.files) && pkgJson.build.files.includes('app_updater.js'), '3AF-4: package.json build.files must include app_updater.js');
 
+  // 5. Visible WinForms progress UI, UAC elevation, VBS launcher & PowerShell AST syntax validation
+  assert(
+    nsisPs1.includes('System.Windows.Forms') &&
+    nsisPs1.includes('DelugeRPG Stealth Client Updater') &&
+    nsisPs1.includes('Run Installer Manually') &&
+    nsisPs1.includes('$readyFlag') &&
+    nsisPs1.includes('$needsAdmin') &&
+    nsisPs1.includes("$psi.Verb = 'runas'") &&
+    nsisPs1.includes('/allusers /S /D=$installDir') &&
+    nsisPs1.includes('$logFile'),
+    '3AF-5: NSIS updater script must render visible WinForms progress UI, support UAC runas, and emit ready flag/log'
+  );
+  const vbsSrc = appUpdater.buildVbsLauncher('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', 'C:\\Temp\\apply_update.ps1');
+  assert(
+    vbsSrc.includes('CreateObject("WScript.Shell")') &&
+    vbsSrc.includes('-STA') &&
+    vbsSrc.includes('powershell.exe'),
+    '3AF-5: VBS launcher must invoke Windows PowerShell with -STA via WScript.Shell'
+  );
+  for (let i = 0; i < vbsSrc.length; i++) {
+    assert(vbsSrc.charCodeAt(i) <= 127, '3AF-5: VBS launcher script must be 7-bit clean ASCII');
+  }
+  assert(mainCode.includes('await appUpdater.launchUpdateAndQuit('), '3AF-5: main.js must await updater readiness before returning');
+  if (process.platform === 'win32') {
+    const { execFileSync } = require('child_process');
+    const parseCmd = [
+      '$ErrorActionPreference = "Stop"',
+      'foreach ($b64 in @($env:PS1_NSIS_B64, $env:PS1_PORT_B64)) {',
+      '  $txt = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($b64))',
+      '  $errs = $null',
+      '  [void][System.Management.Automation.Language.Parser]::ParseInput($txt, [ref]$null, [ref]$errs)',
+      '  if ($errs -and $errs.Count -gt 0) { throw ("PowerShell parse error: " + ($errs | ForEach-Object { $_.Message } | Out-String)) }',
+      '}',
+      'Write-Output "PS_AST_OK"'
+    ].join('; ');
+    const parseOut = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', parseCmd], {
+      env: Object.assign({}, process.env, {
+        PS1_NSIS_B64: Buffer.from(nsisPs1, 'utf8').toString('base64'),
+        PS1_PORT_B64: Buffer.from(portablePs1, 'utf8').toString('base64')
+      }),
+      encoding: 'utf8'
+    });
+    assert(parseOut.includes('PS_AST_OK'), '3AF-5: PowerShell Parser::ParseInput must succeed with zero syntax errors');
+  }
+
   console.log('[PASS] Graceful App Update Checker, Asset Selection, Script Builder & UI Wiring verified.');
 }
 

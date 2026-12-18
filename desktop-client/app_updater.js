@@ -355,42 +355,245 @@ function escapePsSingleQuotes(str) {
   return String(str || '').replace(/'/g, "''");
 }
 
+function escapeVbsString(str) {
+  return String(str || '').replace(/"/g, '""');
+}
+
+function buildVbsLauncher(psExePath, scriptPath) {
+  const psEsc = escapeVbsString(psExePath);
+  const scriptEsc = escapeVbsString(scriptPath);
+  return [
+    'Set sh = CreateObject("WScript.Shell")',
+    `sh.Run """${psEsc}"" -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File ""${scriptEsc}""", 0, False`
+  ].join('\r\n') + '\r\n';
+}
+
 function buildWindowsUpdateScript(options = {}) {
-  const installerPath = escapePsSingleQuotes(options.installerPath || '');
+  const installerRaw = String(options.installerPath || '');
+  const installerPath = escapePsSingleQuotes(installerRaw);
   const mode = options.mode === 'portable' ? 'portable' : 'nsis';
   const currentPid = parseInt(options.currentPid, 10) || 0;
   const execPath = String(options.execPath || '');
   const installDir = (options.isPackaged && execPath) ? path.dirname(execPath) : '';
   const portableExePath = escapePsSingleQuotes(options.portableExePath || '');
   const isPackaged = Boolean(options.isPackaged);
+  const baseDir = installerRaw ? path.dirname(installerRaw) : path.join(os.tmpdir(), 'DelugeRPG-Update');
+  const readyFlagPath = escapePsSingleQuotes(options.readyFlagPath || path.join(baseDir, 'updater_ready.flag'));
+  const logPath = escapePsSingleQuotes(options.logPath || path.join(baseDir, 'update_install.log'));
+  const launcherVbsPath = escapePsSingleQuotes(options.launcherVbsPath || path.join(baseDir, 'launch_update.vbs'));
+  const curVer = escapePsSingleQuotes(String(options.currentVersion || '').replace(/^v/i, '').trim());
+  const tgtVer = escapePsSingleQuotes(String(options.targetVersion || '').replace(/^v/i, '').trim());
+  const verBadge = (curVer && tgtVer)
+    ? `v${curVer} -> v${tgtVer}`
+    : (tgtVer ? `v${tgtVer}` : 'Installing update package');
 
   const lines = [
     `$installer = '${installerPath}'`,
     `$targetPid = ${currentPid}`,
+    `$readyFlag = '${readyFlagPath}'`,
+    `$logFile = '${logPath}'`,
+    `$launcherVbs = '${launcherVbsPath}'`,
+    `$uiReady = $false`,
+    `$script:userDismissed = $false`,
+    `$form = $null`,
+    `$lblStatus = $null`,
+    `$pb = $null`,
+    `$btnManual = $null`,
+    `$btnClose = $null`,
+    `function Write-UpdateLog([string]$line) {`,
+    `  try {`,
+    `    $ts = (Get-Date).ToString('HH:mm:ss.fff')`,
+    `    Add-Content -LiteralPath $logFile -Value "[$ts] $line" -Encoding Ascii -ErrorAction SilentlyContinue`,
+    `  } catch {}`,
+    `}`,
+    `Write-UpdateLog "Updater script started (PID=$PID mode=${mode} targetPid=$targetPid)"`,
+    `try {`,
+    `  Add-Type -AssemblyName System.Windows.Forms`,
+    `  Add-Type -AssemblyName System.Drawing`,
+    `  [System.Windows.Forms.Application]::EnableVisualStyles()`,
+    `  $form = New-Object System.Windows.Forms.Form`,
+    `  $form.Text = 'DelugeRPG Stealth Client Updater'`,
+    `  $form.StartPosition = 'CenterScreen'`,
+    `  $form.Size = New-Object System.Drawing.Size(440, 215)`,
+    `  $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog`,
+    `  $form.MaximizeBox = $false`,
+    `  $form.MinimizeBox = $false`,
+    `  $form.TopMost = $true`,
+    `  $form.BackColor = [System.Drawing.ColorTranslator]::FromHtml('#0b1220')`,
+    `  $form.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#e0ecfa')`,
+    `  $lblTitle = New-Object System.Windows.Forms.Label`,
+    `  $lblTitle.Text = 'Updating DelugeRPG Stealth Client'`,
+    `  $lblTitle.Font = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)`,
+    `  $lblTitle.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#e0ecfa')`,
+    `  $lblTitle.Location = New-Object System.Drawing.Point(20, 16)`,
+    `  $lblTitle.Size = New-Object System.Drawing.Size(385, 22)`,
+    `  $form.Controls.Add($lblTitle)`,
+    `  $lblVer = New-Object System.Windows.Forms.Label`,
+    `  $lblVer.Text = '${verBadge}'`,
+    `  $lblVer.Font = New-Object System.Drawing.Font('Segoe UI', 9)`,
+    `  $lblVer.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#8eaad0')`,
+    `  $lblVer.Location = New-Object System.Drawing.Point(20, 40)`,
+    `  $lblVer.Size = New-Object System.Drawing.Size(385, 18)`,
+    `  $form.Controls.Add($lblVer)`,
+    `  $lblStatus = New-Object System.Windows.Forms.Label`,
+    `  $lblStatus.Text = 'Closing running client and preparing installer...'`,
+    `  $lblStatus.Font = New-Object System.Drawing.Font('Segoe UI', 9.5)`,
+    `  $lblStatus.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#e0ecfa')`,
+    `  $lblStatus.Location = New-Object System.Drawing.Point(20, 64)`,
+    `  $lblStatus.Size = New-Object System.Drawing.Size(385, 34)`,
+    `  $form.Controls.Add($lblStatus)`,
+    `  $pb = New-Object System.Windows.Forms.ProgressBar`,
+    `  $pb.Style = [System.Windows.Forms.ProgressBarStyle]::Continuous`,
+    `  $pb.Minimum = 0`,
+    `  $pb.Maximum = 100`,
+    `  $pb.Value = 10`,
+    `  $pb.Location = New-Object System.Drawing.Point(20, 104)`,
+    `  $pb.Size = New-Object System.Drawing.Size(385, 18)`,
+    `  $form.Controls.Add($pb)`,
+    `  $btnManual = New-Object System.Windows.Forms.Button`,
+    `  $btnManual.Text = 'Run Installer Manually'`,
+    `  $btnManual.Font = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold)`,
+    `  $btnManual.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat`,
+    `  $btnManual.FlatAppearance.BorderSize = 0`,
+    `  $btnManual.BackColor = [System.Drawing.ColorTranslator]::FromHtml('#2f80ed')`,
+    `  $btnManual.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#ffffff')`,
+    `  $btnManual.Location = New-Object System.Drawing.Point(20, 134)`,
+    `  $btnManual.Size = New-Object System.Drawing.Size(175, 28)`,
+    `  $btnManual.Visible = $false`,
+    `  $btnManual.Add_Click({`,
+    `    try {`,
+    `      if (Test-Path -LiteralPath $installer) { Start-Process -FilePath $installer }`,
+    `    } catch {}`,
+    `    $script:userDismissed = $true`,
+    `    try { $form.Close() } catch {}`,
+    `  })`,
+    `  $form.Controls.Add($btnManual)`,
+    `  $btnClose = New-Object System.Windows.Forms.Button`,
+    `  $btnClose.Text = 'Close'`,
+    `  $btnClose.Font = New-Object System.Drawing.Font('Segoe UI', 9)`,
+    `  $btnClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat`,
+    `  $btnClose.FlatAppearance.BorderSize = 1`,
+    `  $btnClose.FlatAppearance.BorderColor = [System.Drawing.ColorTranslator]::FromHtml('#1a283e')`,
+    `  $btnClose.BackColor = [System.Drawing.ColorTranslator]::FromHtml('#121c2f')`,
+    `  $btnClose.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#e0ecfa')`,
+    `  $btnClose.Location = New-Object System.Drawing.Point(315, 134)`,
+    `  $btnClose.Size = New-Object System.Drawing.Size(90, 28)`,
+    `  $btnClose.Visible = $false`,
+    `  $btnClose.Add_Click({`,
+    `    $script:userDismissed = $true`,
+    `    try { $form.Close() } catch {}`,
+    `  })`,
+    `  $form.Controls.Add($btnClose)`,
+    `  $form.Add_FormClosing({ $script:userDismissed = $true })`,
+    `  $form.Show()`,
+    `  $form.Activate()`,
+    `  $form.Refresh()`,
+    `  [System.Windows.Forms.Application]::DoEvents()`,
+    `  $uiReady = $true`,
+    `} catch {`,
+    `  Write-UpdateLog ("UI init failed: " + $_.Exception.Message)`,
+    `}`,
+    `function Pump-Ui {`,
+    `  if ($uiReady -and $form -ne $null -and -not $form.IsDisposed) {`,
+    `    try { [System.Windows.Forms.Application]::DoEvents() } catch {}`,
+    `  }`,
+    `}`,
+    `function Set-UiState([string]$msg, [int]$pct, [bool]$isErr) {`,
+    `  Write-UpdateLog "STATE ($pct%): $msg"`,
+    `  if (-not $uiReady -or $form -eq $null -or $form.IsDisposed) { return }`,
+    `  try {`,
+    `    $lblStatus.Text = $msg`,
+    `    if ($isErr) {`,
+    `      $lblStatus.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#f87171')`,
+    `    } else {`,
+    `      $lblStatus.ForeColor = [System.Drawing.ColorTranslator]::FromHtml('#e0ecfa')`,
+    `    }`,
+    `    $clamped = [Math]::Max(0, [Math]::Min(100, $pct))`,
+    `    $pb.Value = $clamped`,
+    `    $form.Refresh()`,
+    `    [System.Windows.Forms.Application]::DoEvents()`,
+    `  } catch {}`,
+    `}`,
+    `function Show-UpdateError([string]$msg) {`,
+    `  Write-UpdateLog "ERROR: $msg"`,
+    `  Set-UiState $msg 100 $true`,
+    `  if ($uiReady -and $form -ne $null -and -not $form.IsDisposed) {`,
+    `    try {`,
+    `      $btnManual.Visible = $true`,
+    `      $btnClose.Visible = $true`,
+    `      $form.TopMost = $true`,
+    `      $form.Activate()`,
+    `      $form.Refresh()`,
+    `      while (-not $script:userDismissed -and -not $form.IsDisposed -and $form.Visible) {`,
+    `        [System.Windows.Forms.Application]::DoEvents()`,
+    `        Start-Sleep -Milliseconds 50`,
+    `      }`,
+    `      if (-not $form.IsDisposed) { $form.Dispose() }`,
+    `    } catch {}`,
+    `  }`,
+    `}`,
+    `try { Set-Content -LiteralPath $readyFlag -Value "READY:$PID" -Encoding Ascii -ErrorAction SilentlyContinue } catch {}`,
+    `Write-UpdateLog "Ready flag written: $readyFlag"`,
     `if ($targetPid -gt 0) {`,
-    `  for ($i = 0; $i -lt 66; $i++) {`,
+    `  for ($i = 0; $i -lt 100; $i++) {`,
     `    $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue`,
     `    if (-not $proc) { break }`,
-    `    Start-Sleep -Milliseconds 300`,
+    `    Pump-Ui`,
+    `    Start-Sleep -Milliseconds 200`,
     `  }`,
-    `}`
+    `}`,
+    `for ($w = 0; $w -lt 6; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`
   ];
+
+  if (isPackaged && installDir) {
+    const safeWaitDir = escapePsSingleQuotes(installDir);
+    lines.push(
+      `$waitDir = '${safeWaitDir}'`,
+      `for ($i = 0; $i -lt 40; $i++) {`,
+      `  $rem = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($waitDir, 'CurrentCultureIgnoreCase') })`,
+      `  if ($rem.Count -eq 0) { break }`,
+      `  Pump-Ui`,
+      `  Start-Sleep -Milliseconds 200`,
+      `}`,
+      `for ($w = 0; $w -lt 4; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`
+    );
+  }
+
+  lines.push(
+    `if (-not (Test-Path -LiteralPath $installer)) {`,
+    `  Show-UpdateError "Update installer file was not found."`,
+    `  exit 1`,
+    `}`
+  );
 
   if (mode === 'portable' && isPackaged && portableExePath) {
     lines.push(
+      `Set-UiState 'Replacing portable executable...' 55 $false`,
       `$portableTarget = '${portableExePath}'`,
       `$copied = $false`,
-      `for ($attempt = 0; $attempt -lt 10; $attempt++) {`,
+      `$copyErr = ''`,
+      `for ($attempt = 0; $attempt -lt 15; $attempt++) {`,
       `  try {`,
       `    Copy-Item -LiteralPath $installer -Destination $portableTarget -Force -ErrorAction Stop`,
       `    $copied = $true`,
       `    break`,
       `  } catch {`,
-      `    Start-Sleep -Milliseconds 500`,
+      `    $copyErr = $_.Exception.Message`,
+      `    $pct = 55 + [Math]::Min(35, ($attempt * 2))`,
+      `    Set-UiState 'Waiting for portable binary unlock...' $pct $false`,
+      `    for ($w = 0; $w -lt 5; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`,
       `  }`,
       `}`,
       `if ($copied -and (Test-Path -LiteralPath $portableTarget)) {`,
+      `  Set-UiState 'Update installed! Relaunching DelugeRPG Stealth Client...' 100 $false`,
       `  Start-Process -FilePath $portableTarget`,
+      `  for ($w = 0; $w -lt 12; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`,
+      `  if ($uiReady -and $form -ne $null -and -not $form.IsDisposed) {`,
+      `    try { $form.Close(); $form.Dispose() } catch {}`,
+      `  }`,
+      `} else {`,
+      `  Show-UpdateError ("Failed to replace portable app: " + $copyErr)`,
+      `  exit 1`,
       `}`
     );
   } else {
@@ -400,27 +603,97 @@ function buildWindowsUpdateScript(options = {}) {
       lines.push(
         `$installDir = '${safeInstallDir}'`,
         `$relaunchExe = '${safeExecPath}'`,
+        `$needsAdmin = $false`,
+        `try {`,
+        `  $probe = Join-Path $installDir ('.update_write_test_' + $PID)`,
+        `  [System.IO.File]::WriteAllText($probe, 'ok')`,
+        `  Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue`,
+        `} catch {`,
+        `  $needsAdmin = $true`,
+        `}`,
         `$psi = New-Object System.Diagnostics.ProcessStartInfo`,
         `$psi.FileName = $installer`,
-        `$psi.Arguments = "/S /D=$installDir"`,
         `$psi.UseShellExecute = $true`,
-        `$instProc = [System.Diagnostics.Process]::Start($psi)`,
-        `if ($instProc) { $instProc.WaitForExit() }`,
+        `if ($needsAdmin) {`,
+        `  $psi.Verb = 'runas'`,
+        `  $psi.Arguments = "/allusers /S /D=$installDir"`,
+        `  Set-UiState 'Installing update (approve UAC prompt if shown)...' 45 $false`,
+        `} else {`,
+        `  $psi.Arguments = "/S /D=$installDir"`,
+        `  Set-UiState 'Installing update...' 45 $false`,
+        `}`,
+        `$instProc = $null`,
+        `try {`,
+        `  $instProc = [System.Diagnostics.Process]::Start($psi)`,
+        `} catch {`,
+        `  Show-UpdateError ("Installer cancelled or failed to start: " + $_.Exception.Message)`,
+        `  exit 1`,
+        `}`,
+        `if (-not $instProc) {`,
+        `  Show-UpdateError 'Installer failed to launch.'`,
+        `  exit 1`,
+        `}`,
+        `$pct = 50`,
+        `while (-not $instProc.HasExited) {`,
+        `  if ($pct -lt 90) { $pct += 2 }`,
+        `  Set-UiState 'Installing latest DelugeRPG Stealth Client...' $pct $false`,
+        `  for ($w = 0; $w -lt 4; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`,
+        `}`,
+        `$exitCode = $instProc.ExitCode`,
+        `Write-UpdateLog "Installer finished with exit code $exitCode"`,
+        `if ($exitCode -ne 0) {`,
+        `  Show-UpdateError ("Installer exited with code " + $exitCode + ".")`,
+        `  exit $exitCode`,
+        `}`,
+        `Set-UiState 'Update installed! Relaunching DelugeRPG Stealth Client...' 100 $false`,
         `if (Test-Path -LiteralPath $relaunchExe) {`,
         `  Start-Process -FilePath $relaunchExe`,
+        `} else {`,
+        `  Write-UpdateLog "WARN: Relaunch exe not found at $relaunchExe"`,
+        `}`,
+        `for ($w = 0; $w -lt 12; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`,
+        `if ($uiReady -and $form -ne $null -and -not $form.IsDisposed) {`,
+        `  try { $form.Close(); $form.Dispose() } catch {}`,
         `}`
       );
     } else {
       lines.push(
+        `Set-UiState 'Installing update...' 45 $false`,
         `$psi = New-Object System.Diagnostics.ProcessStartInfo`,
         `$psi.FileName = $installer`,
         `$psi.Arguments = '/S'`,
         `$psi.UseShellExecute = $true`,
-        `$instProc = [System.Diagnostics.Process]::Start($psi)`,
-        `if ($instProc) { $instProc.WaitForExit() }`,
+        `$instProc = $null`,
+        `try {`,
+        `  $instProc = [System.Diagnostics.Process]::Start($psi)`,
+        `} catch {`,
+        `  Show-UpdateError ("Installer cancelled or failed to start: " + $_.Exception.Message)`,
+        `  exit 1`,
+        `}`,
+        `if (-not $instProc) {`,
+        `  Show-UpdateError 'Installer failed to launch.'`,
+        `  exit 1`,
+        `}`,
+        `$pct = 50`,
+        `while (-not $instProc.HasExited) {`,
+        `  if ($pct -lt 90) { $pct += 2 }`,
+        `  Set-UiState 'Installing latest DelugeRPG Stealth Client...' $pct $false`,
+        `  for ($w = 0; $w -lt 4; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`,
+        `}`,
+        `$exitCode = $instProc.ExitCode`,
+        `Write-UpdateLog "Installer finished with exit code $exitCode"`,
+        `if ($exitCode -ne 0) {`,
+        `  Show-UpdateError ("Installer exited with code " + $exitCode + ".")`,
+        `  exit $exitCode`,
+        `}`,
+        `Set-UiState 'Update installed! Relaunching DelugeRPG Stealth Client...' 100 $false`,
         `$defaultExe = Join-Path $env:LOCALAPPDATA 'Programs\\delugerpg-desktop-client\\DelugeRPG Stealth Client.exe'`,
         `if (Test-Path -LiteralPath $defaultExe) {`,
         `  Start-Process -FilePath $defaultExe`,
+        `}`,
+        `for ($w = 0; $w -lt 12; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`,
+        `if ($uiReady -and $form -ne $null -and -not $form.IsDisposed) {`,
+        `  try { $form.Close(); $form.Dispose() } catch {}`,
         `}`
       );
     }
@@ -428,43 +701,98 @@ function buildWindowsUpdateScript(options = {}) {
 
   lines.push(
     `Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue`,
+    `Remove-Item -LiteralPath $readyFlag -Force -ErrorAction SilentlyContinue`,
+    `Remove-Item -LiteralPath $launcherVbs -Force -ErrorAction SilentlyContinue`,
     `if ($PSCommandPath) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue }`
   );
 
   return lines.join('\r\n') + '\r\n';
 }
 
-function launchUpdateAndQuit(options = {}) {
+function waitForFileExists(filePath, timeoutMs = 3000, pollMs = 100) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const tick = () => {
+      try {
+        if (fs.existsSync(filePath)) return resolve(true);
+      } catch (_) {}
+      if ((Date.now() - start) >= timeoutMs) return resolve(false);
+      setTimeout(tick, pollMs);
+    };
+    tick();
+  });
+}
+
+async function launchUpdateAndQuit(options = {}) {
   if (process.platform !== 'win32') {
     throw new Error('Automatic in-app install is only supported on Windows');
   }
-  const scriptContent = buildWindowsUpdateScript(options);
   const tempDir = path.join(os.tmpdir(), 'DelugeRPG-Update');
   if (!fs.existsSync(tempDir)) {
     fs.mkdirSync(tempDir, { recursive: true });
   }
   const scriptPath = path.join(tempDir, 'apply_update.ps1');
+  const vbsPath = path.join(tempDir, 'launch_update.vbs');
+  const readyFlagPath = path.join(tempDir, 'updater_ready.flag');
+  const logPath = path.join(tempDir, 'update_install.log');
+
+  try {
+    if (fs.existsSync(readyFlagPath)) fs.unlinkSync(readyFlagPath);
+  } catch (_) {}
+
+  const scriptContent = buildWindowsUpdateScript({
+    ...options,
+    readyFlagPath,
+    logPath,
+    launcherVbsPath: vbsPath
+  });
   fs.writeFileSync(scriptPath, scriptContent, 'utf8');
 
-  const child = spawn('powershell.exe', [
-    '-NoProfile',
-    '-NonInteractive',
-    '-WindowStyle', 'Hidden',
-    '-ExecutionPolicy', 'Bypass',
-    '-File', scriptPath
-  ], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true
-  });
-  child.unref();
+  const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+  const psExe = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const wscriptExe = path.join(systemRoot, 'System32', 'wscript.exe');
+
+  const vbsContent = buildVbsLauncher(psExe, scriptPath);
+  fs.writeFileSync(vbsPath, vbsContent, 'utf8');
+
+  let launchedVia = 'wscript';
+  try {
+    const child = spawn(wscriptExe, [vbsPath], {
+      detached: true,
+      stdio: 'ignore'
+    });
+    child.on('error', () => {});
+    child.unref();
+  } catch (_) {}
+
+  let ready = await waitForFileExists(readyFlagPath, 3000, 100);
+  if (!ready) {
+    launchedVia = 'powershell-direct';
+    const fallbackChild = spawn(psExe, [
+      '-NoProfile',
+      '-STA',
+      '-WindowStyle', 'Hidden',
+      '-ExecutionPolicy', 'Bypass',
+      '-File', scriptPath
+    ], {
+      detached: true,
+      stdio: 'ignore'
+    });
+    fallbackChild.on('error', () => {});
+    fallbackChild.unref();
+    ready = await waitForFileExists(readyFlagPath, 5000, 100);
+  }
+
+  if (!ready) {
+    throw new Error(`Updater process did not confirm startup (check ${logPath} or run ${options.installerPath || 'installer'} manually)`);
+  }
 
   if (typeof options.appQuitFn === 'function') {
     setTimeout(() => {
       options.appQuitFn();
     }, 250);
   }
-  return scriptPath;
+  return { scriptPath, vbsPath, readyFlagPath, logPath, launchedVia };
 }
 
 module.exports = {
@@ -476,6 +804,7 @@ module.exports = {
   selectReleaseAsset,
   checkForUpdates,
   downloadUpdateAsset,
+  buildVbsLauncher,
   buildWindowsUpdateScript,
   launchUpdateAndQuit
 };

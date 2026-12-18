@@ -748,21 +748,25 @@ if (!gotTheLock) {
         total: updateInfo.asset.size || 0,
         speedBps: 0,
         fileName: updateInfo.asset.name,
-        message: 'Installing update and restarting...'
+        message: 'Opening updater window & closing client...'
       });
 
       const tsInst = new Date().toISOString().substring(11, 23);
-      appendSystemLog(`[${tsInst}] [APP_UPDATER] Launching silent installer & restarting app (${updateInfo.mode || (isPortable ? 'portable' : 'nsis')})\n`);
+      appendSystemLog(`[${tsInst}] [APP_UPDATER] Handing off to visible updater (${updateInfo.mode || (isPortable ? 'portable' : 'nsis')})\n`);
 
-      appUpdater.launchUpdateAndQuit({
+      const launchInfo = await appUpdater.launchUpdateAndQuit({
         installerPath,
         mode: updateInfo.mode || (isPortable ? 'portable' : 'nsis'),
         currentPid: process.pid,
         execPath: process.execPath,
         portableExePath: process.env.PORTABLE_EXECUTABLE_FILE || '',
         isPackaged: app.isPackaged,
+        currentVersion: app.getVersion(),
+        targetVersion: updateInfo.latestVersion || '',
         appQuitFn: () => app.quit()
       });
+      const tsLaunched = new Date().toISOString().substring(11, 23);
+      appendSystemLog(`[${tsLaunched}] [APP_UPDATER] Updater confirmed active via ${launchInfo.launchedVia} (log: ${launchInfo.logPath})\n`);
       return { success: true };
     } catch (err) {
       activeUpdateDownload = null;

@@ -1103,13 +1103,34 @@ function handleEvolveCardDetectedImpl(card) {
       selectedEvoPoke && selectedEvoPoke.id &&
       (!fromLower || String(selectedEvoPoke.name || '').toLowerCase().trim() === fromLower)
     );
+    let gmaxMarkedByHost = false;
+    if (card.isGmax && typeof markGmaxTargetEvolvedInCollection === 'function') {
+      const gmaxTargetId =
+        (typeof pendingGmaxLoopRotation !== 'undefined' && pendingGmaxLoopRotation && pendingGmaxLoopRotation.completedTargetId) ||
+        (typeof lastRecommendedTeam !== 'undefined' && Array.isArray(lastRecommendedTeam) && lastRecommendedTeam[0] &&
+          (lastRecommendedTeam[0].role === 'G-MAX TARGET' || lastRecommendedTeam[0].targetName === 'G-Max Evolution Target') &&
+          lastRecommendedTeam[0].id) ||
+        (selMatchesFrom ? selectedEvoPoke.id : '') ||
+        '';
+      gmaxMarkedByHost = Boolean(markGmaxTargetEvolvedInCollection(gmaxTargetId, fromNameClean, evolvedName));
+    }
     let pIdx = -1;
     if (Array.isArray(currentCollection)) {
       if (selMatchesFrom) {
         pIdx = currentCollection.findIndex(p => p && p.id && String(p.id) === String(selectedEvoPoke.id));
       }
+      if (pIdx === -1 && card.isGmax && fromLower) {
+        pIdx = currentCollection.findIndex(p => p && (p.name || '').toLowerCase().trim() === fromLower && (p.level || 0) >= 100 && p.inTeam === true);
+        if (pIdx === -1) {
+          pIdx = currentCollection.findIndex(p => p && (p.name || '').toLowerCase().trim() === fromLower && (p.level || 0) >= 100);
+        }
+      }
       if (pIdx === -1 && fromLower) {
         pIdx = currentCollection.findIndex(p => p && (p.name || '').toLowerCase().trim() === fromLower);
+      }
+      if (pIdx === -1 && card.isGmax && evolvedName) {
+        const evLow = evolvedName.toLowerCase().trim();
+        pIdx = currentCollection.findIndex(p => p && (p.name || '').toLowerCase().trim() === evLow && (p.level || 0) >= 100);
       }
     }
     let evolvedLevel = (pIdx !== -1 && typeof currentCollection[pIdx].level === 'number')
@@ -1119,12 +1140,13 @@ function handleEvolveCardDetectedImpl(card) {
       ? currentCollection[pIdx].id
       : (selMatchesFrom ? selectedEvoPoke.id : null);
 
-    if (pIdx !== -1 && evolvedName) {
+    if (pIdx !== -1 && evolvedName && !gmaxMarkedByHost) {
       currentCollection[pIdx].name = evolvedName;
       if (evolutionEngine && typeof evolutionEngine.resolvePokemonTypes === 'function') {
         currentCollection[pIdx].types = evolutionEngine.resolvePokemonTypes(evolvedName, currentCollection);
       }
-      currentCollection[pIdx].canEvolve = undefined;
+      currentCollection[pIdx].canEvolve = card.isGmax ? false : undefined;
+      if (card.isGmax) currentCollection[pIdx].evolveUrl = null;
       try {
         fs.writeFileSync(getWritableDataPath('user_collection.json'), JSON.stringify(currentCollection, null, 2), 'utf8');
       } catch (_) {}
@@ -1133,6 +1155,16 @@ function handleEvolveCardDetectedImpl(card) {
         refreshCandidateListsCache({ resetCursors: false });
       }
       candidateListsCache.gmaxLastDisplayedId = null;
+      if (typeof updateRosterModeUI === 'function') {
+        updateRosterModeUI();
+      }
+    } else if (card.isGmax) {
+      if (typeof refreshCandidateListsCache === 'function') {
+        refreshCandidateListsCache({ resetCursors: false });
+      }
+      if (typeof candidateListsCache !== 'undefined' && candidateListsCache) {
+        candidateListsCache.gmaxLastDisplayedId = null;
+      }
       if (typeof updateRosterModeUI === 'function') {
         updateRosterModeUI();
       }

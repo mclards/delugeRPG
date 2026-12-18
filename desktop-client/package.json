@@ -1,6 +1,6 @@
 {
   "name": "delugerpg-desktop-client",
-  "version": "1.4.37",
+  "version": "1.4.38",
   "description": "Standalone Stealth Desktop Client for DelugeRPG",
   "main": "main.js",
   "scripts": {
@@ -48,6 +48,7 @@
     ],
     "files": [
       "main.js",
+      "app_updater.js",
       "app.html",
       "app.js",
       "roaming_telemetry_ui.js",

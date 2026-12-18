@@ -380,6 +380,8 @@ class DelugeAiAssistant {
             opponentLevel: opp.level || 100,
             isFainted: isFainted,
             isActive: isActive,
+            counterId: cPoke.id,
+            counterSlotIndex: cPoke.slotIndex,
             counterName: fullName,
             counterTypes: cPoke.types || ['Normal'],
             counterLevel: cPoke.level || 100,
@@ -885,6 +887,65 @@ class DelugeAiAssistant {
         }
       }
 
+      const nextAliveRoadmap = Array.isArray(counterRoadmap)
+        ? counterRoadmap.find(r => !r.isFainted)
+        : null;
+      const nextOpponentName = nextAliveRoadmap ? nextAliveRoadmap.opponentName : null;
+      const nextOpponentCounterName = nextAliveRoadmap ? nextAliveRoadmap.counterName : null;
+      let willReuseActiveBattlerForNext = false;
+
+      if (!isActiveBattlerFainted && activeBattlerHp > 0 && nextAliveRoadmap && nextAliveRoadmap.isCounterAlive && teamCandidates.length >= 2) {
+        const normFull = (v, n) => formatPokemonFullName(v, n).toLowerCase().replace(/^your\s+/i, '').replace(/\s+/g, ' ').trim();
+        const normCompact = (s) => String(s || '').toLowerCase().replace(/^your\s+/i, '').replace(/[^a-z0-9]/g, '');
+        const actFull = normFull(activeBattler.variant, activeBattler.name);
+        const actCompact = normCompact(actFull);
+        const actBaseCompact = normCompact(activeBattler.name);
+        const nextFull = String(nextAliveRoadmap.counterName || '').toLowerCase().replace(/^your\s+/i, '').replace(/\s+/g, ' ').trim();
+        const nextCompact = normCompact(nextFull);
+
+        let matchedActiveCand = teamCandidates.find(c => {
+          const cFull = normFull(c.variant, c.name);
+          return (cFull === actFull || normCompact(cFull) === actCompact) &&
+            (!activeBattler.level || c.level === activeBattler.level) &&
+            c.checked;
+        }) || teamCandidates.find(c => {
+          const cFull = normFull(c.variant, c.name);
+          return (cFull === actFull || normCompact(cFull) === actCompact) &&
+            (!activeBattler.level || c.level === activeBattler.level);
+        }) || teamCandidates.find(c => {
+          const cFull = normFull(c.variant, c.name);
+          return cFull === actFull || normCompact(cFull) === actCompact;
+        }) || null;
+
+        if (!matchedActiveCand && activeBattler.variant === 'Normal' && actBaseCompact) {
+          const baseMatches = teamCandidates.filter(c => normCompact(c.name) === actBaseCompact && !c.isFainted && (c.hp === undefined || c.hp > 0));
+          if (baseMatches.length === 1) matchedActiveCand = baseMatches[0];
+        }
+
+        if (matchedActiveCand && nextAliveRoadmap.counterSlotIndex !== undefined && nextAliveRoadmap.counterSlotIndex !== null) {
+          willReuseActiveBattlerForNext = Boolean(
+            matchedActiveCand.slotIndex === nextAliveRoadmap.counterSlotIndex &&
+            (!nextAliveRoadmap.counterId || matchedActiveCand.id === nextAliveRoadmap.counterId)
+          );
+        } else if (actCompact && nextCompact) {
+          willReuseActiveBattlerForNext = Boolean(actFull === nextFull || actCompact === nextCompact);
+        }
+      }
+
+      const isSoleAliveMember = Boolean(
+        teamCandidates.length >= 2 &&
+        aliveUserMembers.length === 1 &&
+        !isActiveBattlerFainted &&
+        activeBattlerHp > 0
+      );
+      const shouldSkipPokemonSelection = Boolean(
+        !isActiveBattlerFainted &&
+        activeBattlerHp > 0 &&
+        battleData.hasSkipSelectionBtn &&
+        !shouldForfeitBattle &&
+        (willReuseActiveBattlerForNext || isSoleAliveMember)
+      );
+
       return {
         status: 'ACTIVE_BATTLE',
         trainerName: trainerName,
@@ -945,6 +1006,10 @@ class DelugeAiAssistant {
         weaknesses: defProfile.weaknesses,
         quadWeaknesses: defProfile.quadWeaknesses,
         counterRoadmap: counterRoadmap,
+        willReuseActiveBattlerForNext: Boolean(willReuseActiveBattlerForNext),
+        shouldSkipPokemonSelection: Boolean(shouldSkipPokemonSelection),
+        nextOpponentName: nextOpponentName,
+        nextOpponentCounterName: nextOpponentCounterName,
         callout: tacticalCallout
       };
     }

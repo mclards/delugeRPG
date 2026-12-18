@@ -1390,6 +1390,9 @@ function pruneExpiredGuestSessionFlags() {
         if (typeof GMAX_ENTRY_STORAGE_KEY !== 'undefined' && typeof readGmaxEntryState === 'function') {
             readGmaxEntryState();
         }
+        if (typeof GMAX_EVOLVE_STORAGE_KEY !== 'undefined' && typeof readGmaxEvolveState === 'function') {
+            readGmaxEvolveState();
+        }
         const anchorUrl = sessionStorage.getItem('deluge_anchor_map_url');
         if (anchorUrl) {
             const anchorAtRaw = sessionStorage.getItem('deluge_anchor_map_at');
@@ -1430,6 +1433,9 @@ ipcRenderer.on('purge-stale-transient-flags', (event, data) => {
     } catch (_) {}
     if (typeof clearGmaxEntryFlow === 'function') {
         clearGmaxEntryFlow();
+    }
+    if (typeof clearGmaxEvolveFlow === 'function') {
+        clearGmaxEvolveFlow(null, false);
     }
 });
 
@@ -10289,8 +10295,14 @@ function detectEvolveCard() {
         // CASE 0.2: G-Max Evolution Confirmation Screen (/gmax/evolve/confirm/<token>)
         if (path.indexOf('/gmax/evolve/confirm') !== -1) {
             let evolvedPokeName = '';
-            const docText = document.body ? (document.body.textContent || '') : '';
-            const gmaxMatch = docText.match(/([A-Za-z0-9\s\(\)\-]+?)\s+(?:has evolved into|evolved into|Gigantamax evolved into)\s+([A-Za-z0-9\s\(\)\-]+)/i);
+            const docText = document.body ? (document.body.innerText || document.body.textContent || '') : '';
+            const gmaxMatch = docText.match(/your\s+([^\r\n!]+?)\s+(?:has\s+evolved\s+into|evolved\s+into|gigantamax\s+evolved\s+into)\s+([^\r\n!]+)/i);
+            const gmaxSuccessMatch = docText.match(/successfully\s+g-?max\s+evolved\s+([^\r\n!]+)/i);
+            const parsedFromName = (gmaxMatch && gmaxMatch[1])
+                ? gmaxMatch[1].trim()
+                : ((gmaxSuccessMatch && gmaxSuccessMatch[1])
+                    ? gmaxSuccessMatch[1].trim()
+                    : ((lastClickedPokemonInfo && lastClickedPokemonInfo.name) || ''));
             if (gmaxMatch && gmaxMatch[2]) {
                 evolvedPokeName = gmaxMatch[2].trim();
             }
@@ -10301,16 +10313,16 @@ function detectEvolveCard() {
                     if (alt && alt.length > 2 && !/logo|icon|button/i.test(alt)) evolvedPokeName = alt.trim();
                 }
             }
-            if (!evolvedPokeName && lastClickedPokemonInfo && lastClickedPokemonInfo.name) {
-                evolvedPokeName = lastClickedPokemonInfo.name;
+            if (!evolvedPokeName && parsedFromName) {
+                evolvedPokeName = parsedFromName;
             }
-            const hasEvolutionText = /(?:has evolved into|evolved into|Gigantamax evolved into)/i.test(docText);
+            const hasEvolutionText = /(?:has\s+evolved\s+into|evolved\s+into|gigantamax\s+evolved\s+into|successfully\s+g-?max\s+evolved)/i.test(docText);
             if (evolvedPokeName || hasEvolutionText) {
                 return {
                     isOpen: true,
                     isComplete: true,
                     isGmax: true,
-                    fromPokemon: (lastClickedPokemonInfo && lastClickedPokemonInfo.name) || '',
+                    fromPokemon: parsedFromName,
                     toPokemon: evolvedPokeName || 'Gigantamax Pokemon',
                     fullName: evolvedPokeName || 'Gigantamax Pokemon',
                     message: evolvedPokeName ? `Gigantamax evolution complete: ${evolvedPokeName}` : 'Gigantamax evolution complete!'
@@ -11583,10 +11595,41 @@ function evaluateGmaxEntryStepOnPage(state, currentPath, controls) {
 
 function checkGmaxEntryIdleState(state, path, elapsedMs) {
     const clicked = state.clickedSteps || {};
+    const bodyTxt = (document.body && (document.body.innerText || document.body.textContent) || '').toLowerCase();
     if (clicked.battle && path.indexOf('/battle') !== -1 && elapsedMs >= 1500) {
         const hasAttackControls = document.querySelectorAll('input[type="radio"][name*="attack" i], input[type="submit"][value*="attack" i]').length > 0;
         if (hasAttackControls) {
             clearGmaxEntryFlow('G-Max Challenge Battle ready!', false);
+            return true;
+        }
+    }
+
+    if (clicked.battle && (path === '/battle/challenge' || path === '/battle/challenge/') && elapsedMs >= 2200) {
+        const hasLeadRadios = document.querySelectorAll('input[type="radio"][name*="pokeselect" i], input[type="radio"][name*="spoke" i]').length > 0;
+        const hasActiveBattleDom = Boolean(
+            document.getElementById('opponent') ||
+            document.querySelector('input[type="submit"][value*="attack" i], input[type="submit"][value*="continue" i], input[type="submit"][value*="skip" i], input[type="submit"][value*="switch" i], input[type="submit"][value*="next battle" i]')
+        );
+        const hasTeamLeft = document.querySelectorAll('#teamleft .battlelistitem').length > 0;
+        const hasCompleteBanner = /well\s+done|g-?max\s+evolution|proceed\s+with\s+g-?max/i.test(bodyTxt);
+        if (!hasLeadRadios && !hasActiveBattleDom && !hasTeamLeft && !hasCompleteBanner) {
+            if ((state.blankBattleRetries || 0) < 2) {
+                state.blankBattleRetries = (state.blankBattleRetries || 0) + 1;
+                if (state.clickedSteps) {
+                    delete state.clickedSteps.battle;
+                    delete state.clickedSteps.continue;
+                }
+                writeGmaxEntryState(state);
+                try {
+                    ipcRenderer.sendToHost('gmax-challenge-flow-status', {
+                        step: 'recovering-blank-challenge',
+                        message: 'Blank /battle/challenge detected - retrying via /gmax...'
+                    });
+                } catch (_) {}
+                window.location.href = 'https://www.delugerpg.com/gmax';
+                return true;
+            }
+            clearGmaxEntryFlow('Blank /battle/challenge persisted after retries.', true);
             return true;
         }
     }
@@ -11596,7 +11639,6 @@ function checkGmaxEntryIdleState(state, path, elapsedMs) {
         return true;
     }
 
-    const bodyTxt = (document.body && (document.body.innerText || document.body.textContent) || '').toLowerCase();
     if ((path === '/gmax' || path === '/gmax/') && !clicked.choose && !clicked.challengePage && elapsedMs >= 1200) {
         if (/you have 0 pokemon|no pokemon.*eligible|not eligible/i.test(bodyTxt) || document.querySelector('.notify_error, .alert-danger')) {
             clearGmaxEntryFlow('No eligible Lv 100 G-Max Pokemon found on /gmax (use Change Team first).', true);
@@ -11633,6 +11675,7 @@ function scheduleGmaxEntryStepCheck(delayMs) {
 }
 
 function processGmaxChallengeEntryStep() {
+    if (typeof readGmaxEvolveState === 'function' && readGmaxEvolveState()) return;
     const state = readGmaxEntryState();
     if (!state) return;
 
@@ -11667,8 +11710,15 @@ function processGmaxChallengeEntryStep() {
 
     if (state.clickedSteps && state.clickedSteps.battle && path.indexOf('/battle') !== -1) {
         const hasLeadRadios = document.querySelectorAll('input[type="radio"][name*="pokeselect" i], input[type="radio"][name*="spoke" i]').length > 0;
-        if (hasLeadRadios) {
+        const hasActiveOrPostBattleDom = Boolean(
+            document.getElementById('opponent') ||
+            document.querySelector('input[type="submit"][value*="attack" i], input[type="submit"][value*="continue" i], input[type="submit"][value*="skip" i], input[type="submit"][value*="switch" i]')
+        );
+        if (hasLeadRadios || hasActiveOrPostBattleDom) {
             clearGmaxEntryFlow('G-Max Challenge Battle ready! Deploying optimal lead...', false);
+            setTimeout(() => {
+                try { detectBattleOpponents(); } catch (_) {}
+            }, 250);
             return;
         }
     }
@@ -11745,6 +11795,9 @@ function processGmaxChallengeEntryStep() {
 
 ipcRenderer.on('start-gmax-challenge-flow', (event, data) => {
     try {
+        if (typeof clearGmaxEvolveFlow === 'function') {
+            clearGmaxEvolveFlow(null, false);
+        }
         const incomingId = (data && data.startedAt) || Date.now();
         const existing = readGmaxEntryState();
         if (existing && existing.id === incomingId) {
@@ -11770,15 +11823,368 @@ ipcRenderer.on('abort-gmax-challenge-flow', () => {
     clearGmaxEntryFlow(null, false);
 });
 
+// --- 7C. G-MAX POST-CHALLENGE AUTO-EVOLVE STATE MACHINE (4-STEP SEQUENCE) ---
+const GMAX_EVOLVE_STORAGE_KEY = 'deluge_gmax_evolve_flow';
+const GMAX_EVOLVE_TTL_MS = 120000;
+let gmaxEvolveClickInFlight = false;
+let gmaxEvolveTimer = null;
+let gmaxEvolveCurrentHref = '';
+let gmaxEvolvePageLoadedAt = Date.now();
+
+function readGmaxEvolveState() {
+    try {
+        const raw = sessionStorage.getItem(GMAX_EVOLVE_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.active || !parsed.startedAt) {
+            sessionStorage.removeItem(GMAX_EVOLVE_STORAGE_KEY);
+            return null;
+        }
+        if ((Date.now() - parsed.startedAt) > GMAX_EVOLVE_TTL_MS) {
+            sessionStorage.removeItem(GMAX_EVOLVE_STORAGE_KEY);
+            return null;
+        }
+        return parsed;
+    } catch (_) {
+        return null;
+    }
+}
+
+function writeGmaxEvolveState(state) {
+    try {
+        if (!state) {
+            sessionStorage.removeItem(GMAX_EVOLVE_STORAGE_KEY);
+        } else {
+            sessionStorage.setItem(GMAX_EVOLVE_STORAGE_KEY, JSON.stringify(state));
+        }
+    } catch (_) {}
+}
+
+function clearGmaxEvolveFlow(reason, isError, extraPayload = null) {
+    gmaxEvolveClickInFlight = false;
+    if (gmaxEvolveTimer) {
+        clearTimeout(gmaxEvolveTimer);
+        gmaxEvolveTimer = null;
+    }
+    writeGmaxEvolveState(null);
+    const hasStep = Boolean(extraPayload && extraPayload.step);
+    if (reason || hasStep) {
+        try {
+            const payload = Object.assign({
+                step: isError ? 'error' : 'completed',
+                message: reason || ''
+            }, extraPayload || {});
+            ipcRenderer.sendToHost('gmax-evolve-flow-status', payload);
+        } catch (_) {}
+    }
+}
+
+function findGmaxPostBattleVisitControl(controls) {
+    for (let i = 0; i < controls.length; i++) {
+        const el = controls[i];
+        const txt = getNormalizedControlText(el).toLowerCase();
+        const rawHref = (el.getAttribute && el.getAttribute('href')) || el.href || '';
+        const href = String(rawHref).toLowerCase();
+        if (!txt || txt.length > 60) continue;
+        if (/abandon|forfeit|cancel|no\b|back|home|login/.test(txt)) continue;
+        if (/^g-?max\s+challenge$/i.test(txt)) {
+            return el;
+        }
+        if (el.tagName && el.tagName.toLowerCase() === 'a') {
+            try {
+                const parsedHref = href ? new URL(href, 'https://www.delugerpg.com').pathname.toLowerCase().replace(/\/+$/, '') : '';
+                if (parsedHref === '/gmax' && txt.indexOf('gmax challenge') !== -1) {
+                    return el;
+                }
+            } catch (_) {}
+        }
+    }
+    return null;
+}
+
+function findGmaxEvolveStartControl(controls) {
+    for (let i = 0; i < controls.length; i++) {
+        const el = controls[i];
+        const txt = getNormalizedControlText(el).toLowerCase();
+        const rawHref = (el.getAttribute && el.getAttribute('href')) || el.href || '';
+        const href = String(rawHref).toLowerCase();
+        if (!txt || txt.length > 90) continue;
+        if (/abandon|forfeit|cancel|no\b|back|home|login/.test(txt)) continue;
+        if (/g-?max\s+evolve\s+your/i.test(txt)) {
+            return el;
+        }
+        if (el.tagName && el.tagName.toLowerCase() === 'a') {
+            try {
+                const parsedHref = href ? new URL(href, 'https://www.delugerpg.com').pathname.toLowerCase().replace(/\/+$/, '') : '';
+                if (parsedHref === '/gmax/evolve') {
+                    return el;
+                }
+            } catch (_) {}
+        }
+    }
+    return null;
+}
+
+function findGmaxEvolveConfirmControl(controls) {
+    for (let i = 0; i < controls.length; i++) {
+        const el = controls[i];
+        const txt = getNormalizedControlText(el).toLowerCase();
+        const rawHref = (el.getAttribute && el.getAttribute('href')) || el.href || '';
+        const href = String(rawHref).toLowerCase();
+        if (!txt || txt.length > 60) continue;
+        if (/^(no|cancel|back|close|stay)$/i.test(txt)) continue;
+        if (/\b(?:abandon|forfeit|cancel)\b/.test(txt)) continue;
+        if (/^yes,?\s*g-?max\s+evolve$/i.test(txt) || /\byes\b.*\bg-?max\s+evolve\b/i.test(txt)) {
+            return el;
+        }
+        if (href && href.indexOf('/gmax/evolve/confirm') !== -1) {
+            return el;
+        }
+    }
+    return null;
+}
+
+function findGmaxReturnToHubControl(controls) {
+    for (let i = 0; i < controls.length; i++) {
+        const el = controls[i];
+        const txt = getNormalizedControlText(el).toLowerCase();
+        const rawHref = (el.getAttribute && el.getAttribute('href')) || el.href || '';
+        const href = String(rawHref).toLowerCase();
+        if (!txt || txt.length > 70) continue;
+        if (/abandon|forfeit|cancel|no\b|home|login/.test(txt)) continue;
+        if (/return\s+to\s+(?:the\s+)?g-?max\s+challenge/i.test(txt)) {
+            return el;
+        }
+        if (el.tagName && el.tagName.toLowerCase() === 'a') {
+            try {
+                const parsedHref = href ? new URL(href, 'https://www.delugerpg.com').pathname.toLowerCase().replace(/\/+$/, '') : '';
+                if (parsedHref === '/gmax') {
+                    return el;
+                }
+            } catch (_) {}
+        }
+    }
+    return null;
+}
+
+function evaluateGmaxEvolveStepOnPage(state, currentPath, controls) {
+    if (!state || !state.active) return null;
+    const clicked = state.clickedSteps || {};
+    const path = String(currentPath || '').toLowerCase().replace(/\/+$/, '') || '/';
+
+    if (path.indexOf('/battle/challenge') === 0 || path.indexOf('/challenge/gmax') === 0) {
+        const visitBtn = findGmaxPostBattleVisitControl(controls);
+        if (visitBtn && !isGmaxStageDone(clicked, 'visitGmax')) {
+            return { stage: 'visitGmax', el: visitBtn, message: 'Visiting G-Max Challenge page to evolve...' };
+        }
+        return null;
+    }
+
+    if (path === '/gmax') {
+        if (clicked.confirmEvolve || clicked.returnToGmax || state.notifiedEvolved) {
+            return { done: true, step: 'returned-to-gmax', message: 'Returned to G-Max Challenge hub!' };
+        }
+        const evolveStartBtn = findGmaxEvolveStartControl(controls);
+        if (evolveStartBtn && !isGmaxStageDone(clicked, 'startEvolve')) {
+            return { stage: 'startEvolve', el: evolveStartBtn, message: 'Opening G-Max Evolution confirmation...' };
+        }
+        return null;
+    }
+
+    if (path === '/gmax/evolve') {
+        const confirmBtn = findGmaxEvolveConfirmControl(controls);
+        if (confirmBtn && !isGmaxStageDone(clicked, 'confirmEvolve')) {
+            return { stage: 'confirmEvolve', el: confirmBtn, message: 'Confirming G-Max Evolution...' };
+        }
+        return null;
+    }
+
+    if (path.indexOf('/gmax/evolve/confirm') === 0) {
+        const returnBtn = findGmaxReturnToHubControl(controls);
+        if (returnBtn && !isGmaxStageDone(clicked, 'returnToGmax')) {
+            return { stage: 'returnToGmax', el: returnBtn, message: 'Returning to G-Max Challenge hub...' };
+        }
+        return null;
+    }
+
+    return null;
+}
+
+function scheduleGmaxEvolveStepCheck(delayMs) {
+    if (gmaxEvolveTimer) {
+        clearTimeout(gmaxEvolveTimer);
+        gmaxEvolveTimer = null;
+    }
+    gmaxEvolveTimer = setTimeout(() => {
+        gmaxEvolveTimer = null;
+        processGmaxEvolveStep();
+    }, typeof delayMs === 'number' ? delayMs : 150);
+}
+
+function processGmaxEvolveStep() {
+    if (typeof readGmaxEntryState === 'function' && readGmaxEntryState()) return;
+    const state = readGmaxEvolveState();
+    if (!state) return;
+
+    const hrefNow = window.location.href || '';
+    if (hrefNow !== gmaxEvolveCurrentHref) {
+        gmaxEvolveCurrentHref = hrefNow;
+        gmaxEvolvePageLoadedAt = Date.now();
+    }
+
+    const path = (window.location.pathname || '').toLowerCase();
+    if (path.indexOf('/login') !== -1) {
+        clearGmaxEvolveFlow('G-Max evolution stopped on login page.', false);
+        return;
+    }
+    if (path.indexOf('/battle/trainer') !== -1 || path.indexOf('/battle/gym') !== -1 || path.indexOf('/npc/') !== -1) {
+        clearGmaxEvolveFlow(null, false);
+        return;
+    }
+    if (path.indexOf('/map') !== -1 || isWildCatchContext()) {
+        clearGmaxEvolveFlow(null, false);
+        return;
+    }
+    if (path.indexOf('/unlock') !== -1 || (typeof checkHasCaptchaElement === 'function' && checkHasCaptchaElement())) {
+        clearGmaxEvolveFlow('Paused: Captcha/Unlock detected during G-Max evolution.', true);
+        return;
+    }
+
+    if (path.indexOf('/gmax/evolve/confirm') !== -1 && !state.notifiedEvolved) {
+        const docText = document.body ? (document.body.innerText || document.body.textContent || '') : '';
+        const gmaxMatch = docText.match(/your\s+([^\r\n!]+?)\s+(?:has\s+evolved\s+into|evolved\s+into|gigantamax\s+evolved\s+into)\s+([^\r\n!]+)/i);
+        const gmaxSuccessMatch = docText.match(/successfully\s+g-?max\s+evolved\s+([^\r\n!]+)/i);
+        const parsedFrom = (gmaxMatch && gmaxMatch[1])
+            ? gmaxMatch[1].trim()
+            : ((gmaxSuccessMatch && gmaxSuccessMatch[1]) ? gmaxSuccessMatch[1].trim() : (state.targetName || ''));
+        const parsedTo = (gmaxMatch && gmaxMatch[2]) ? gmaxMatch[2].trim() : '';
+        if (parsedFrom || parsedTo || /(?:evolved\s+into|successfully\s+g-?max\s+evolved)/i.test(docText)) {
+            state.notifiedEvolved = true;
+            state.fromName = parsedFrom || state.fromName || '';
+            state.toName = parsedTo || state.toName || '';
+            writeGmaxEvolveState(state);
+            try {
+                ipcRenderer.sendToHost('gmax-evolve-flow-status', {
+                    step: 'evolved',
+                    targetId: state.targetId || null,
+                    fromName: state.fromName,
+                    toName: state.toName,
+                    message: state.toName ? `Evolved into ${state.toName}!` : 'G-Max Evolution confirmed!'
+                });
+            } catch (_) {}
+        }
+    }
+
+    if (gmaxEvolveClickInFlight) return;
+
+    const controls = queryGmaxControls(document);
+    const match = evaluateGmaxEvolveStepOnPage(state, path, controls);
+    if (!match) return;
+
+    if (match.done) {
+        clearGmaxEvolveFlow(match.message || 'Returned to G-Max Challenge hub!', false, {
+            step: match.step || 'returned-to-gmax',
+            targetId: state.targetId || null,
+            fromName: state.fromName || '',
+            toName: state.toName || ''
+        });
+        return;
+    }
+
+    if (!match.el) return;
+
+    gmaxEvolveClickInFlight = true;
+    const stepDelay = (typeof getGaussianDelay === 'function') ? getGaussianDelay(1050, 260, 720) : 950;
+    setTimeout(async () => {
+        try {
+            const freshState = readGmaxEvolveState();
+            if (!freshState || isGmaxStageDone(freshState.clickedSteps || {}, match.stage)) {
+                return;
+            }
+            const latestPath = (window.location.pathname || '').toLowerCase();
+            if (latestPath.indexOf('/unlock') !== -1 || (typeof checkHasCaptchaElement === 'function' && checkHasCaptchaElement())) {
+                clearGmaxEvolveFlow('Paused: Captcha/Unlock detected during G-Max evolution.', true);
+                return;
+            }
+            if (!isClickableGmaxControl(match.el)) {
+                return;
+            }
+            if (match.el.tagName && match.el.tagName.toLowerCase() === 'a') {
+                if (match.el.target === '_blank') match.el.target = '_self';
+                try {
+                    match.el.style.setProperty('pointer-events', 'auto', 'important');
+                    match.el.style.setProperty('cursor', 'pointer', 'important');
+                } catch (_) {}
+            }
+
+            const prevCount = getGmaxStageAttemptCount(freshState.clickedSteps || {}, match.stage);
+            if (!freshState.clickedSteps) freshState.clickedSteps = {};
+            freshState.clickedSteps[match.stage] = { ts: Date.now(), count: prevCount + 1 };
+            writeGmaxEvolveState(freshState);
+
+            try {
+                ipcRenderer.sendToHost('gmax-evolve-flow-status', {
+                    step: 'progress',
+                    stage: match.stage,
+                    targetId: freshState.targetId || null,
+                    message: match.message
+                });
+            } catch (_) {}
+
+            await humanClickElementVerified(match.el);
+            scheduleGmaxEvolveStepCheck(650 + Math.floor(Math.random() * 350));
+        } catch (err) {
+            console.warn('[PokePreload] [G-Max Evolve] Step click error:', err && err.message ? err.message : err);
+        } finally {
+            gmaxEvolveClickInFlight = false;
+        }
+    }, stepDelay);
+}
+
+ipcRenderer.on('start-gmax-evolve-flow', (event, data) => {
+    try {
+        if (typeof clearGmaxEntryFlow === 'function') {
+            clearGmaxEntryFlow(null, false);
+        }
+        const incomingId = (data && data.startedAt) || Date.now();
+        const existing = readGmaxEvolveState();
+        if (existing && existing.id === incomingId) {
+            scheduleGmaxEvolveStepCheck(100);
+            return;
+        }
+        writeGmaxEvolveState({
+            active: true,
+            id: incomingId,
+            startedAt: Date.now(),
+            targetId: (data && data.targetId) ? String(data.targetId).trim() : '',
+            targetName: (data && data.targetName) ? String(data.targetName).trim() : '',
+            fromName: (data && data.targetName) ? String(data.targetName).trim() : '',
+            toName: '',
+            notifiedEvolved: false,
+            clickedSteps: {}
+        });
+        gmaxEvolveClickInFlight = false;
+        gmaxEvolveCurrentHref = window.location.href || '';
+        gmaxEvolvePageLoadedAt = Date.now();
+        scheduleGmaxEvolveStepCheck(120);
+    } catch (_) {}
+});
+
+ipcRenderer.on('abort-gmax-evolve-flow', () => {
+    clearGmaxEvolveFlow(null, false);
+});
+
 setInterval(() => {
     syncEvolveCardState(false);
     autoSyncCurrentPokemonPage();
     checkPendingAutoEvolve();
     processGmaxChallengeEntryStep();
+    processGmaxEvolveStep();
 }, 500);
 
 setTimeout(() => checkPendingAutoEvolve(), 200);
 setTimeout(() => processGmaxChallengeEntryStep(), 220);
+setTimeout(() => processGmaxEvolveStep(), 240);
 
 window.addEventListener('click', () => {
     const path = (window.location.pathname || '').toLowerCase();

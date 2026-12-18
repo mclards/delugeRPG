@@ -4,6 +4,7 @@
 const { app, BrowserWindow, globalShortcut, Menu, session, ipcMain, webContents } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const appUpdater = require('./app_updater.js');
 
 // Ensure unified application name so userData path is canonical across dev, portable, and installer updates
 app.setName('delugerpg-desktop-client');
@@ -678,6 +679,113 @@ if (!gotTheLock) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.focus();
     }
+  });
+
+  // App Update Checker & Installer IPC Handlers
+  let activeUpdateDownload = null;
+  let isAppUpdating = false;
+
+  ipcMain.handle('get-app-version-info', () => ({
+    version: app.getVersion(),
+    isPackaged: app.isPackaged,
+    isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE)
+  }));
+
+  ipcMain.handle('check-for-updates', async () => {
+    const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+    const result = await appUpdater.checkForUpdates({
+      currentVersion: app.getVersion(),
+      isPortable
+    });
+    const ts = new Date().toISOString().substring(11, 23);
+    if (result && result.success) {
+      appendSystemLog(`[${ts}] [APP_UPDATER] Checked v${result.currentVersion} -> latest v${result.latestVersion} (updateAvailable=${result.updateAvailable}, mode=${result.mode})\n`);
+    } else {
+      appendSystemLog(`[${ts}] [APP_UPDATER] Check failed: ${(result && result.error) || 'unknown'}\n`);
+    }
+    return result;
+  });
+
+  ipcMain.handle('start-app-update', async (event, payload) => {
+    if (isAppUpdating) {
+      return { success: false, error: 'Update already in progress' };
+    }
+    const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+    let updateInfo = payload && payload.asset ? payload : null;
+    if (!updateInfo || !updateInfo.asset || !updateInfo.asset.downloadUrl) {
+      const checked = await appUpdater.checkForUpdates({
+        currentVersion: app.getVersion(),
+        isPortable
+      });
+      if (!checked || !checked.success || !checked.updateAvailable || !checked.asset) {
+        return {
+          success: false,
+          error: (checked && checked.error) || 'No valid update installer found for this release'
+        };
+      }
+      updateInfo = checked;
+    }
+
+    isAppUpdating = true;
+    const sendProgress = (prog) => {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+        mainWindow.webContents.send('app-update-progress', prog);
+      }
+    };
+
+    const tsStart = new Date().toISOString().substring(11, 23);
+    appendSystemLog(`[${tsStart}] [APP_UPDATER] Downloading ${updateInfo.asset.name} (${updateInfo.asset.size || 0} bytes)\n`);
+
+    try {
+      activeUpdateDownload = appUpdater.downloadUpdateAsset(updateInfo.asset, sendProgress);
+      const installerPath = await activeUpdateDownload.promise;
+      activeUpdateDownload = null;
+
+      sendProgress({
+        stage: 'installing',
+        percent: 100,
+        transferred: updateInfo.asset.size || 0,
+        total: updateInfo.asset.size || 0,
+        speedBps: 0,
+        fileName: updateInfo.asset.name,
+        message: 'Installing update and restarting...'
+      });
+
+      const tsInst = new Date().toISOString().substring(11, 23);
+      appendSystemLog(`[${tsInst}] [APP_UPDATER] Launching silent installer & restarting app (${updateInfo.mode || (isPortable ? 'portable' : 'nsis')})\n`);
+
+      appUpdater.launchUpdateAndQuit({
+        installerPath,
+        mode: updateInfo.mode || (isPortable ? 'portable' : 'nsis'),
+        currentPid: process.pid,
+        execPath: process.execPath,
+        portableExePath: process.env.PORTABLE_EXECUTABLE_FILE || '',
+        isPackaged: app.isPackaged,
+        appQuitFn: () => app.quit()
+      });
+      return { success: true };
+    } catch (err) {
+      activeUpdateDownload = null;
+      isAppUpdating = false;
+      const tsErr = new Date().toISOString().substring(11, 23);
+      const msg = (err && err.message) ? err.message : 'Failed to install update';
+      appendSystemLog(`[${tsErr}] [APP_UPDATER] Update aborted: ${msg}\n`);
+      return {
+        success: false,
+        cancelled: Boolean(err && err.cancelled),
+        error: msg
+      };
+    }
+  });
+
+  ipcMain.handle('cancel-app-update', async () => {
+    if (activeUpdateDownload && typeof activeUpdateDownload.cancel === 'function') {
+      activeUpdateDownload.cancel();
+      activeUpdateDownload = null;
+      isAppUpdating = false;
+      return { success: true };
+    }
+    return { success: false };
   });
 
   // Register zoom shortcuts and security policies across all window frames, iframes and webviews

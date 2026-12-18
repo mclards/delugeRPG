@@ -6430,10 +6430,987 @@ console.log('\n--- TEST 3AC: Battle Forfeit Confirmation Modal ("Yes I am") Auto
   console.log('[PASS] Battle Forfeit Confirmation Modal ("Yes I am") Automation verified.');
 }
 
+// 3AD. Widened G-Max Challenge Auto+Loop, Post-CAPTCHA Recovery, and Skip Pokemon Selection Optimization
+console.log('\n--- TEST 3AD: Widened G-Max Auto+Loop, Recovery & Skip Selection Optimization ---');
+{
+  const vm = require('vm');
+  const preloadCode = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+  const appCode = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const roamingCode = fs.readFileSync(path.join(__dirname, 'roaming_telemetry_ui.js'), 'utf8');
+  const aiAssistant = require('./ai_agent_bridge.js');
+
+  // 3AD-1: Guest 4-Screen Post-Challenge Auto-Evolve Flow & TTL Pruning
+  const normCtrlStart = preloadCode.indexOf('function getNormalizedControlText(');
+  const normCtrlEnd = preloadCode.indexOf('\nfunction findGmaxContinueControl(', normCtrlStart);
+  const gmaxStageStart = preloadCode.indexOf('function isGmaxStageDone(');
+  const gmaxStageEnd = preloadCode.indexOf('\nfunction evaluateGmaxEntryStepOnPage(', gmaxStageStart);
+  const sec7cStart = preloadCode.indexOf('// --- 7C. G-MAX POST-CHALLENGE AUTO-EVOLVE STATE MACHINE');
+  const sec7cEnd = preloadCode.indexOf('\nfunction scheduleGmaxEvolveStepCheck(', sec7cStart);
+  assert(normCtrlStart !== -1 && normCtrlEnd !== -1 && gmaxStageStart !== -1 && gmaxStageEnd !== -1 && sec7cStart !== -1 && sec7cEnd !== -1, '3AD-1: G-Max evolve helpers must exist in game-preload.js');
+
+  const store7c = new Map();
+  const gmaxGuestSandbox = {
+    Date, URL, JSON, RegExp, Math,
+    sessionStorage: {
+      getItem: (k) => (store7c.has(k) ? store7c.get(k) : null),
+      setItem: (k, v) => store7c.set(k, String(v)),
+      removeItem: (k) => store7c.delete(k)
+    },
+    ipcRenderer: { sendToHost: () => {} },
+    setTimeout, clearTimeout
+  };
+  vm.runInNewContext(
+    preloadCode.slice(normCtrlStart, normCtrlEnd) + '\n' +
+    preloadCode.slice(gmaxStageStart, gmaxStageEnd) + '\n' +
+    preloadCode.slice(sec7cStart, sec7cEnd),
+    gmaxGuestSandbox
+  );
+
+  const mkCtrl = (tag, text, href) => ({
+    tagName: tag.toUpperCase(),
+    textContent: text,
+    value: tag.toLowerCase() === 'input' ? text : '',
+    href: href || '',
+    getAttribute: (attr) => (attr === 'href' ? (href || '') : null)
+  });
+
+  const evolveState = { active: true, startedAt: Date.now(), targetId: 'gm_1', targetName: 'Negative Machamp', clickedSteps: {} };
+
+  // Screen 1: /battle/challenge banner -> click "GMax Challenge"
+  const step1 = gmaxGuestSandbox.evaluateGmaxEvolveStepOnPage(evolveState, '/battle/challenge', [
+    mkCtrl('a', 'Back to Map', '/map/overworld1'),
+    mkCtrl('a', 'GMax Challenge', '/gmax')
+  ]);
+  assert(step1 && step1.stage === 'visitGmax' && step1.el.textContent === 'GMax Challenge', '3AD-1: Screen 1 must click GMax Challenge link');
+
+  // Screen 2: /gmax -> click "GMax Evolve Your Negative Machamp"
+  const step2 = gmaxGuestSandbox.evaluateGmaxEvolveStepOnPage(evolveState, '/gmax', [
+    mkCtrl('a', 'GMax Evolve Your Negative Machamp', '/gmax/evolve')
+  ]);
+  assert(step2 && step2.stage === 'startEvolve' && step2.el.textContent.includes('GMax Evolve Your'), '3AD-1: Screen 2 must click GMax Evolve Your link');
+
+  // Screen 3: /gmax/evolve -> click "Yes, GMax Evolve" (NEVER "No")
+  const step3 = gmaxGuestSandbox.evaluateGmaxEvolveStepOnPage(evolveState, '/gmax/evolve', [
+    mkCtrl('input', 'No', ''),
+    mkCtrl('input', 'Yes, GMax Evolve', '')
+  ]);
+  assert(step3 && step3.stage === 'confirmEvolve' && step3.el.value === 'Yes, GMax Evolve', '3AD-1: Screen 3 must click Yes, GMax Evolve and never No');
+
+  // Screen 4: /gmax/evolve/confirm/<hash> -> click "Return to The GMax Challenge"
+  const step4 = gmaxGuestSandbox.evaluateGmaxEvolveStepOnPage(evolveState, '/gmax/evolve/confirm/abc123', [
+    mkCtrl('a', 'Return to The GMax Challenge', '/gmax')
+  ]);
+  assert(step4 && step4.stage === 'returnToGmax' && step4.el.textContent === 'Return to The GMax Challenge', '3AD-1: Screen 4 must click Return to The GMax Challenge');
+
+  // Returned to /gmax after confirm -> completion signal
+  const doneStep = gmaxGuestSandbox.evaluateGmaxEvolveStepOnPage(
+    { active: true, startedAt: Date.now(), notifiedEvolved: true, clickedSteps: { confirmEvolve: 1, returnToGmax: 1 } },
+    '/gmax',
+    []
+  );
+  assert(doneStep && doneStep.done === true && doneStep.step === 'returned-to-gmax', '3AD-1: Must report returned-to-gmax completion upon landing back on /gmax');
+
+  // TTL expiration in pruneExpiredGuestSessionFlags (strictly getItem/removeItem)
+  const pruneGuestStart = preloadCode.indexOf('function pruneExpiredGuestSessionFlags(');
+  const pruneGuestEnd = preloadCode.indexOf("\nipcRenderer.on('abort-autocatch'", pruneGuestStart);
+  assert(pruneGuestStart !== -1 && pruneGuestEnd !== -1, '3AD-1: pruneExpiredGuestSessionFlags must exist in game-preload.js');
+  const guestSessionMap = new Map([
+    ['deluge_gmax_evolve_flow', JSON.stringify({ active: true, startedAt: Date.now() - 300000 })]
+  ]);
+  const pruneGuestSandbox = {
+    Date, Math, JSON,
+    ANCHOR_MAP_TTL_MS: 3600000,
+    GMAX_EVOLVE_STORAGE_KEY: 'deluge_gmax_evolve_flow',
+    readGmaxEvolveState: gmaxGuestSandbox.readGmaxEvolveState,
+    sessionStorage: {
+      getItem: (k) => (guestSessionMap.has(k) ? guestSessionMap.get(k) : null),
+      removeItem: (k) => guestSessionMap.delete(k)
+    }
+  };
+  gmaxGuestSandbox.writeGmaxEvolveState({ active: true, startedAt: Date.now() - 300000 });
+  vm.runInNewContext(preloadCode.slice(pruneGuestStart, pruneGuestEnd), pruneGuestSandbox);
+  pruneGuestSandbox.pruneExpiredGuestSessionFlags();
+  assert.strictEqual(store7c.has('deluge_gmax_evolve_flow'), false, '3AD-1: pruneExpiredGuestSessionFlags must prune expired deluge_gmax_evolve_flow');
+
+  // 3AD-2: Host Continuous G-Max Rotation & Hung-Renderer Watchdog
+  const rotStart = appCode.indexOf('function clearPendingGmaxLoopRotation(');
+  const rotEnd = appCode.indexOf('\nfunction capturePostCaptchaGmaxContext(', rotStart);
+  assert(rotStart !== -1 && rotEnd !== -1, '3AD-2: Host G-Max rotation helpers must exist in app.js');
+
+  const sampleCollection3AD = [
+    { id: 'gm_1', name: 'Negative Machamp', variant: 'Negative', level: 100, hp: 400, maxHp: 400, types: ['Fighting'], canEvolve: true, moves: ['Close Combat', 'Payback'] },
+    { id: 'gm_2', name: 'Shiny Gengar', variant: 'Shiny', level: 100, hp: 400, maxHp: 400, types: ['Ghost', 'Poison'], canEvolve: true, moves: ['Shadow Ball', 'Sludge Bomb'] },
+    { id: 'carry_1', name: 'Dark Mega Heracross', variant: 'Dark', level: 100, hp: 400, maxHp: 400, types: ['Bug', 'Fighting'], canEvolve: false, moves: ['Megahorn', 'Close Combat'] }
+  ];
+  let gmaxRemainingIds = ['gm_1', 'gm_2'];
+  const sentGuestMessages = [];
+  let buildClicks = 0;
+  let applyClicks = 0;
+  let loopUncheckedOnDone = false;
+  const gmaxHostTimeouts = [];
+  const gmaxHostSandbox = {
+    Date, Math, JSON, URL,
+    pendingGmaxLoopRotation: null,
+    postCaptchaGmaxResumeContext: null,
+    pendingGmaxEntryFlow: null,
+    isBattleLoopRunning: false,
+    isBattleAutoRunning: false,
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    isPendingSessionAutoStop: false,
+    userManuallyPaused: false,
+    battleLoopTimer: null,
+    battleLoopFallbackTimer: null,
+    teamBattleMode: 'NPC',
+    teamRosterMode: 'MAXED',
+    currentCollection: sampleCollection3AD.map(p => Object.assign({}, p)),
+    lastRecommendedTeam: [{ id: 'gm_1', name: 'Negative Machamp', role: 'G-MAX TARGET' }],
+    teamCategorySelect: { value: 'GMAX_CHALLENGE' },
+    teamBattleAutoCheck: { checked: true },
+    teamBattleLoopCheck: { checked: true },
+    teamActionStatus: { textContent: '', style: {} },
+    buildTeamBtn: {
+      disabled: false,
+      click: () => {
+        buildClicks++;
+        const nextId = gmaxRemainingIds[0] || null;
+        if (nextId) {
+          const nextMon = gmaxHostSandbox.currentCollection.find(p => p.id === nextId);
+          gmaxHostSandbox.lastRecommendedTeam = [{ id: nextMon.id, name: nextMon.name, role: 'G-MAX TARGET' }];
+        } else {
+          gmaxHostSandbox.lastRecommendedTeam = [{ id: 'carry_1', name: 'Dark Mega Heracross', role: 'CARRY SWEEPER' }];
+        }
+      }
+    },
+    applyTeamBtn: { disabled: false, click: () => { applyClicks++; } },
+    battleOpponentBtn: { disabled: false },
+    teamEngine: {
+      getRankedGmaxChallengeCandidates: () => gmaxHostSandbox.currentCollection.filter(p => p.canEvolve && !/g-?max/i.test(p.name))
+    },
+    isGMaxChallengeModeActive: () => true,
+    isWildHuntingOrCatchContext: () => false,
+    updateLoopCheckboxVisual: () => {
+      if (!gmaxHostSandbox.teamBattleLoopCheck.checked) loopUncheckedOnDone = true;
+    },
+    syncUserCollectionToGuest: () => {},
+    refreshCandidateListsCache: () => {},
+    updateRosterModeUI: () => {},
+    markActiveAutomationMode: () => {},
+    recoverHungWebviewAndLoad: () => Promise.resolve(),
+    delugeView: {
+      send: (ch, payload) => sentGuestMessages.push({ ch, payload }),
+      loadURL: () => Promise.resolve(),
+      getURL: () => 'https://www.delugerpg.com/gmax'
+    },
+    setTimeout: (fn, ms) => { gmaxHostTimeouts.push(ms); fn(); return 1; },
+    clearTimeout: () => {}
+  };
+  vm.runInNewContext(appCode.slice(rotStart, rotEnd), gmaxHostSandbox);
+
+  // Step through evolution + next team build + apply for gm_2
+  const rotStarted = gmaxHostSandbox.startContinuousGmaxRotation('EVOLVING', { completedTargetId: 'gm_1', completedTargetName: 'Negative Machamp' });
+  assert.strictEqual(rotStarted, true, '3AD-2: startContinuousGmaxRotation must start EVOLVING stage');
+  assert(sentGuestMessages.some(m => m.ch === 'start-gmax-evolve-flow'), '3AD-2: Must dispatch start-gmax-evolve-flow to guest');
+
+  // Evolve gm_1 -> should remove gm_1 eligibility, build & apply gm_2 team
+  const didEvolveGm1 = gmaxHostSandbox.markGmaxTargetEvolvedInCollection('gm_1', 'Negative Machamp', 'Negative G-Max Machamp');
+  assert.strictEqual(didEvolveGm1, true, '3AD-2: markGmaxTargetEvolvedInCollection must rename evolved G-Max target');
+  assert.strictEqual(gmaxHostSandbox.currentCollection[0].name, 'Negative G-Max Machamp', '3AD-2: Evolved entry must keep variant prefix (Negative G-Max Machamp)');
+  assert.strictEqual(gmaxHostSandbox.currentCollection[0].canEvolve, false, '3AD-2: Evolved entry must clear canEvolve');
+  assert.strictEqual(gmaxHostSandbox.currentCollection[0].evolveUrl, null, '3AD-2: Evolved entry must clear evolveUrl');
+  gmaxRemainingIds = ['gm_2'];
+  gmaxHostSandbox.pendingGmaxLoopRotation.completedTargetId = 'gm_1';
+  const builtNext = gmaxHostSandbox.triggerGmaxLoopBuildTeamStep();
+  assert.strictEqual(builtNext, true, '3AD-2: triggerGmaxLoopBuildTeamStep must advance when eligible targets remain');
+  assert.strictEqual(buildClicks, 1, '3AD-2: Must click Build Best Team for next eligible G-Max target');
+  assert.strictEqual(applyClicks, 1, '3AD-2: Must click Change Team after valid next G-Max target is built');
+  assert(gmaxHostTimeouts.some(ms => typeof ms === 'number' && ms >= 45000), '3AD-2: APPLYING_TEAM watchdog timeout must be >= 45000ms to survive DelugeRPG server spikes');
+
+  // Now mark gm_2 evolved -> 0 eligible left -> must cleanly stop and uncheck Loop
+  gmaxHostSandbox.markGmaxTargetEvolvedInCollection('gm_2', 'Shiny Gengar', 'Shiny G-Max Gengar');
+  gmaxRemainingIds = [];
+  const builtWhenEmpty = gmaxHostSandbox.triggerGmaxLoopBuildTeamStep();
+  assert.strictEqual(builtWhenEmpty, false, '3AD-2: Must stop rotation cleanly when 0 eligible G-Max targets remain');
+  assert.strictEqual(gmaxHostSandbox.teamBattleLoopCheck.checked, false, '3AD-2: Must uncheck Loop when all G-Max Pokemon are done');
+  assert.strictEqual(loopUncheckedOnDone, true, '3AD-2: Must refresh loop visual when stopping at 0 targets');
+  assert(appCode.includes("recoverHungWebviewAndLoad('https://www.delugerpg.com/gmax'"), '3AD-2: Hung-renderer watchdog must recover stalled /gmax/evolve/confirm back to /gmax');
+
+  // 3AD-2B: Verify Team Builder Maxed (N) counter accurately tracks eligible G-Max targets and decrements on both Auto+Loop and manual evolution
+  const teamEngine = require('./team_engine.js');
+  const evolutionUiCode = fs.readFileSync(path.join(__dirname, 'evolution_ui.js'), 'utf8');
+  const cacheStart = appCode.indexOf('const CANDIDATE_POOL_KEYS =');
+  const uiEnd = appCode.indexOf('\nlet isApplyingTeamOnDeluge =', cacheStart);
+  assert(cacheStart !== -1 && uiEnd !== -1, '3AD-2B: refreshCandidateListsCache and updateRosterModeUI must exist in app.js');
+
+  const evoStart = evolutionUiCode.indexOf('function handleEvolveCardDetected(');
+  const evoEnd = evolutionUiCode.indexOf('\nfunction handleEvolveCardClosed(', evoStart);
+  assert(evoStart !== -1 && evoEnd !== -1, '3AD-2B: handleEvolveCardDetected must exist in evolution_ui.js');
+
+  const poolAllBtn = { textContent: '' };
+  const poolTrainBtn = { textContent: '' };
+  const trainBadge = { textContent: '', style: {} };
+  const counterCollection = [
+    { id: 'gm_1', name: 'Negative Machamp', variant: 'Negative', level: 100, hp: 400, maxHp: 400, types: ['Fighting'], inTeam: true, canEvolve: true, moves: ['Close Combat'] },
+    { id: 'gm_1_dup', name: 'Negative Machamp', variant: 'Negative', level: 100, hp: 400, maxHp: 400, types: ['Fighting'], inTeam: false, canEvolve: true, moves: ['Close Combat'] },
+    { id: 'gm_2', name: 'Shiny Gengar', variant: 'Shiny', level: 100, hp: 400, maxHp: 400, types: ['Ghost', 'Poison'], inTeam: false, canEvolve: true, moves: ['Shadow Ball'] },
+    { id: 'gm_pre', name: 'Negative Machoke', variant: 'Negative', level: 100, hp: 400, maxHp: 400, types: ['Fighting'], inTeam: false, canEvolve: true, moves: ['Brick Break'] },
+    { id: 'gm_done', name: 'Dark G-Max Snorlax', variant: 'Dark', level: 100, hp: 400, maxHp: 400, types: ['Normal'], inTeam: false, canEvolve: false, moves: ['Body Slam'] }
+  ];
+  const counterSandbox = {
+    Date, Math, JSON, URL, Set,
+    teamEngine: teamEngine,
+    evolutionEngine: null,
+    currentCollection: counterCollection.map(p => Object.assign({}, p)),
+    lastRecommendedTeam: [{ id: 'gm_1', name: 'Negative Machamp', role: 'G-MAX TARGET', targetName: 'G-Max Evolution Target' }],
+    teamPoolFilter: 'GMAX',
+    teamRosterMode: 'MAXED',
+    teamCategorySelect: { value: 'GMAX_CHALLENGE' },
+    teamTrainerSelect: { value: 'GMAX_CHALLENGE' },
+    candidatePoolFilterSelect: { value: 'GMAX' },
+    poolModeAllBtn: poolAllBtn,
+    poolModeTrainingBtn: poolTrainBtn,
+    trainingStatsBadge: trainBadge,
+    selectedEvoPoke: null,
+    cachedEvolveReadyList: [],
+    activeAiBattleData: null,
+    activeEvolveCardData: null,
+    aiInstantActionSlot: null,
+    aiBattleOpponentBadge: null,
+    aiStatusChip: null,
+    aiTacticalBriefing: null,
+    pendingGmaxLoopRotation: null,
+    delugeView: { getURL: () => 'https://www.delugerpg.com/gmax/evolve/confirm/xyz', send: () => {} },
+    document: { getElementById: () => null },
+    syncUserCollectionToGuest: () => {},
+    renderEvolutionDecisionMakerUI: () => {},
+    isEvoAutoEnabled: () => false,
+    stopAutoEvolveCycle: () => {},
+    findAllowableNextEvolutionBranch: () => null,
+    getNextAllowableEvolvePokemon: () => null,
+    escapeHtml: (s) => String(s || '')
+  };
+  vm.runInNewContext(
+    appCode.slice(cacheStart, uiEnd) + '\n' +
+    appCode.slice(rotStart, rotStart + (appCode.indexOf('\nfunction getRemainingGmaxTargetsInActivePool(', rotStart) - rotStart)) + '\n' +
+    evolutionUiCode.slice(evoStart, evoEnd),
+    counterSandbox
+  );
+
+  counterSandbox.refreshCandidateListsCache({ resetCursors: true });
+  counterSandbox.updateRosterModeUI();
+  assert.strictEqual(poolAllBtn.textContent, 'Maxed (3)', '3AD-2B: G-Max counter must include eligible G-Max targets (excluding pre-evolution & already G-Max)');
+
+  // Simulate manual / non-loop G-Max evolution via evolve-card-detected (Loop OFF)
+  counterSandbox.handleEvolveCardDetected({
+    isOpen: true,
+    isComplete: true,
+    isGmax: true,
+    fromPokemon: 'Negative Machamp',
+    toPokemon: 'Negative G-Max Machamp',
+    fullName: 'Negative G-Max Machamp',
+    level: 100
+  });
+  assert.strictEqual(counterSandbox.currentCollection[0].name, 'Negative G-Max Machamp', '3AD-2B: Manual G-Max evolution must update evolved entry name');
+  assert.strictEqual(poolAllBtn.textContent, 'Maxed (1)', '3AD-2B: G-Max counter must decrement from Maxed (2) to Maxed (1) after first evolution (excluding duplicate copy too)');
+
+  // Evolve second target Shiny Gengar -> Maxed (0)
+  counterSandbox.markGmaxTargetEvolvedInCollection('gm_2', 'Shiny Gengar', 'Shiny G-Max Gengar');
+  assert.strictEqual(poolAllBtn.textContent, 'Maxed (0)', '3AD-2B: G-Max counter must decrement to Maxed (0) once all eligible targets are evolved');
+
+  // 3AD-3: Post-CAPTCHA G-Max Recovery, 3-Mode Isolation & Flag TTL Expiration
+  const modeStart = appCode.indexOf('function markActiveAutomationMode(');
+  const modeEnd = appCode.indexOf('\nfunction pruneExpiredTransientFlags(', modeStart);
+  const capStart = appCode.indexOf('function capturePostCaptchaGmaxContext(');
+  const capEnd = appCode.indexOf('\nfunction clearPendingPostCaptchaMapStopover(', capStart);
+  const pruneHostStart = appCode.indexOf('function pruneExpiredTransientFlags(');
+  const pruneHostEnd = appCode.indexOf('\nfunction markCurrentTeamMaxedInCollection', pruneHostStart);
+  assert(modeStart !== -1 && modeEnd !== -1 && capStart !== -1 && capEnd !== -1 && pruneHostStart !== -1 && pruneHostEnd !== -1, '3AD-3: Recovery and 3-mode isolation helpers must exist in app.js');
+
+  let currentViewUrl = 'https://www.delugerpg.com/battle/challengebattle';
+  const loadedUrls3AD = [];
+  const recoverySandbox = {
+    Date, URL, Math, JSON,
+    POST_CAPTCHA_RESUME_TTL_MS: 600000,
+    GMAX_LOOP_ROTATION_TTL_MS: 180000,
+    lastActiveAutomationMode: 'GMAX_CHALLENGE',
+    lastActiveAutomationModeUpdatedAt: Date.now(),
+    pendingGmaxLoopRotation: null,
+    pendingGmaxEntryFlow: { active: true, targetName: 'Negative Machamp', variant: 'Negative', startedAt: Date.now() },
+    postCaptchaGmaxResumeContext: null,
+    postCaptchaGmaxResumeTimer: null,
+    postCaptchaGmaxVerifyTimer: null,
+    pendingTrainingRotation: null,
+    postCaptchaResumeContext: { shouldResume: true },
+    pendingPostCaptchaMapResume: { url: '/map/overworld1' },
+    postCaptchaMapSuppressWildUntil: Date.now() + 60000,
+    wasHuntingBeforeAutoCatch: false,
+    wasHuntingBeforeMapRotation: false,
+    lastTrainingBattleEntryAttempt: Date.now(),
+    consecutiveTrainersBounceCount: 2,
+    teamSwappedAwaitingNewBattle: false,
+    teamSwappedAwaitingNewBattleUntil: 0,
+    lastRecommendedTeam: [{ id: 'gm_1', name: 'Negative Machamp', role: 'G-MAX TARGET' }],
+    isApplyingTeamOnDeluge: false,
+    isBattleAutoRunning: true,
+    isBattleLoopRunning: true,
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    isPendingSessionAutoStop: false,
+    userManuallyPaused: false,
+    isRunning: false,
+    isAutoCatchCountdownActive: false,
+    isEncounterOnScreen: false,
+    targetEncounterActive: false,
+    guestReportsMap: false,
+    autoStartTimer: null,
+    teamBattleMode: 'NPC',
+    teamRosterMode: 'MAXED',
+    teamCategorySelect: { value: 'GMAX_CHALLENGE' },
+    teamBattleAutoCheck: { checked: true },
+    teamBattleLoopCheck: { checked: true, disabled: false },
+    teamActionStatus: { textContent: '', style: {} },
+    activeAiBattleData: null,
+    isGMaxChallengeModeActive: () => recoverySandbox.teamCategorySelect.value === 'GMAX_CHALLENGE',
+    isGmaxFlowUrl: (u) => /\/(?:gmax|battle\/challenge)/i.test(String(u || '')),
+    isUnlockOrCaptchaUrl: (u) => /\/unlock/i.test(String(u || '')),
+    isMapUrl: (u) => /\/map/i.test(String(u || '')),
+    isWildHuntingOrCatchContext: () => false,
+    isCurrentPageBattle: () => false,
+    updateLoopCheckboxVisual: () => {},
+    clearPinnedHuntingMap: () => { recoverySandbox.pinnedCleared = true; },
+    clearPendingTrainingRotation: () => { recoverySandbox.pendingTrainingRotation = null; },
+    clearPendingGmaxLoopRotation: () => { recoverySandbox.pendingGmaxLoopRotation = null; },
+    clearPendingPostCaptchaMapStopover: () => { recoverySandbox.pendingPostCaptchaMapResume = null; recoverySandbox.postCaptchaMapSuppressWildUntil = 0; },
+    backendLog: () => {},
+    delugeView: {
+      getURL: () => currentViewUrl,
+      loadURL: (u) => { loadedUrls3AD.push(u); return Promise.resolve(); },
+      send: () => {}
+    },
+    setTimeout: (fn, ms) => { gmaxHostTimeouts.push(ms); fn(); return 1; },
+    clearTimeout: () => {}
+  };
+  vm.runInNewContext(
+    appCode.slice(modeStart, modeEnd) + '\n' +
+    appCode.slice(pruneHostStart, pruneHostEnd) + '\n' +
+    appCode.slice(capStart, capEnd),
+    recoverySandbox
+  );
+
+  // Verify 3-mode mutual exclusion
+  recoverySandbox.markActiveAutomationMode('GMAX_CHALLENGE');
+  assert.strictEqual(recoverySandbox.pinnedCleared, true, '3AD-3: GMAX_CHALLENGE mode must clear pinned hunting map');
+  assert.strictEqual(recoverySandbox.postCaptchaResumeContext, null, '3AD-3: GMAX_CHALLENGE mode must clear Training postCaptchaResumeContext');
+  assert.strictEqual(recoverySandbox.pendingPostCaptchaMapResume, null, '3AD-3: GMAX_CHALLENGE mode must clear Wild Map stopover resume');
+
+  // Verify capture + recovery from /battle/challengebattle -> /gmax -> Battle!
+  recoverySandbox.pendingGmaxEntryFlow = { active: true, targetName: 'Negative Machamp', variant: 'Negative', startedAt: Date.now() };
+  recoverySandbox.capturePostCaptchaGmaxContext();
+  assert(recoverySandbox.postCaptchaGmaxResumeContext && recoverySandbox.postCaptchaGmaxResumeContext.stage === 'ENTERING_CHALLENGE', '3AD-3: Must capture G-Max entry context before CAPTCHA halt');
+  recoverySandbox.pendingGmaxEntryFlow = null;
+  recoverySandbox.schedulePostCaptchaGmaxResume();
+  assert(loadedUrls3AD.includes('https://www.delugerpg.com/gmax'), '3AD-3: schedulePostCaptchaGmaxResume must recover /battle/challengebattle back to /gmax');
+  assert(recoverySandbox.pendingGmaxEntryFlow && recoverySandbox.pendingGmaxEntryFlow.active === true, '3AD-3: Recovery must re-arm pendingGmaxEntryFlow for Battle! click');
+
+  // Verify switching to HUNTING wipes G-Max recovery contexts
+  recoverySandbox.postCaptchaGmaxResumeContext = { stage: 'IN_CHALLENGE', capturedAt: Date.now() };
+  recoverySandbox.markActiveAutomationMode('HUNTING');
+  assert.strictEqual(recoverySandbox.postCaptchaGmaxResumeContext, null, '3AD-3: Switching to HUNTING must clear postCaptchaGmaxResumeContext');
+  assert.strictEqual(recoverySandbox.pendingGmaxEntryFlow, null, '3AD-3: Switching to HUNTING must clear pendingGmaxEntryFlow');
+
+  // Verify pruneExpiredTransientFlags expires all stale G-Max flags cleanly when idle
+  currentViewUrl = 'https://www.delugerpg.com/home';
+  recoverySandbox.lastActiveAutomationMode = 'GMAX_CHALLENGE';
+  recoverySandbox.lastActiveAutomationModeUpdatedAt = Date.now() - 1300000;
+  recoverySandbox.pendingGmaxLoopRotation = { stage: 'EVOLVING', startedAt: Date.now() - 300000 };
+  recoverySandbox.postCaptchaGmaxResumeContext = { stage: 'IN_CHALLENGE', capturedAt: Date.now() - 700000 };
+  recoverySandbox.pruneExpiredTransientFlags();
+  assert.strictEqual(recoverySandbox.pendingGmaxLoopRotation, null, '3AD-3: pruneExpiredTransientFlags must expire stale pendingGmaxLoopRotation');
+  assert.strictEqual(recoverySandbox.postCaptchaGmaxResumeContext, null, '3AD-3: pruneExpiredTransientFlags must expire stale postCaptchaGmaxResumeContext');
+  assert.strictEqual(recoverySandbox.lastActiveAutomationMode, 'IDLE', '3AD-3: pruneExpiredTransientFlags must reset stale idle GMAX_CHALLENGE mode to IDLE');
+
+  // 3AD-4: "Skip Pokemon Selection" Optimization in Challenge & Battle Modes
+  const actStart3AD = appCode.indexOf('function formatCompactBattleName(');
+  const actEnd3AD = appCode.indexOf('\nfunction updateTeamBuilderBattleAction(', actStart3AD);
+  assert(actStart3AD !== -1 && actEnd3AD !== -1, '3AD-4: computeAiBattleActionConfig must exist in app.js');
+
+  const dispatched3AD = [];
+  const skipSandbox = {
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    aiAssistant: aiAssistant,
+    teamBattleMode: 'NPC',
+    teamRosterMode: 'MAXED',
+    currentMatchParticipants: new Set(),
+    justSwitchedActivePokemon: new Set(),
+    currentMatchSwitchCount: 0,
+    currentMatchItemCount: 0,
+    lastTurnActionType: null,
+    executeAiBattleAction: (act, payload) => dispatched3AD.push({ act, payload }),
+    escapeHtml: (s) => String(s || ''),
+    backendLog: () => {}
+  };
+  vm.runInNewContext(appCode.slice(actStart3AD, actEnd3AD), skipSandbox);
+
+  const challengeCollection = [
+    { id: 'c_hera', name: 'Dark Mega Heracross', variant: 'Dark', level: 100, hp: 400, maxHp: 400, types: ['Bug', 'Fighting'], moves: ['Megahorn', 'Close Combat', 'Night Slash', 'Stone Edge'] },
+    { id: 'c_kyu', name: 'Dark Kyurem (White)', variant: 'Dark', level: 100, hp: 400, maxHp: 400, types: ['Dragon', 'Ice'], moves: ['Ice Beam', 'Fusion Flare', 'Draco Meteor', 'Focus Blast'] }
+  ];
+
+  // Case A: Reuse Same Active Battler on /battle/challenge -> Skip Pokemon Selection
+  const reuseBattleData = {
+    trainerName: 'Mystery Swimmer',
+    battleUrl: '/battle/challenge',
+    isChallengeLocked: true,
+    isGmaxChallenge: true,
+    isInActiveBattle: true,
+    isPreparationScreen: false,
+    hasContinueBtn: true,
+    hasSkipSelectionBtn: true,
+    hasAttackBtn: false,
+    userActivePokemon: { name: 'Dark Mega Heracross', variant: 'Dark', level: 100, hp: 360, maxHp: 400, isFainted: false },
+    userTeam: [
+      { id: 'c_hera', name: 'Dark Mega Heracross', variant: 'Dark', level: 100, hp: 360, maxHp: 400, isFainted: false, index: 0, checked: true },
+      { id: 'c_kyu', name: 'Dark Kyurem (White)', variant: 'Dark', level: 100, hp: 400, maxHp: 400, isFainted: false, index: 1 }
+    ],
+    roster: [
+      { name: 'Dark Tyranitar', types: ['Rock', 'Dark'], level: 100, hp: 0, maxHp: 400, isFainted: true, isCurrentActive: true },
+      { name: 'Metallic Umbreon', types: ['Dark'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCurrentActive: false },
+      { name: 'Shiny Houndoom', types: ['Dark', 'Fire'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCurrentActive: false }
+    ]
+  };
+  const reuseAnalysis = aiAssistant.analyzeBattle(reuseBattleData, challengeCollection);
+  assert.strictEqual(reuseAnalysis.willReuseActiveBattlerForNext, true, '3AD-4A: Must detect active battler reuse for weak-to-Fighting next opponent');
+  assert.strictEqual(reuseAnalysis.shouldSkipPokemonSelection, true, '3AD-4A: shouldSkipPokemonSelection must be true when reusing active Pokemon');
+  const reuseCfg = skipSandbox.computeAiBattleActionConfig(reuseBattleData, challengeCollection);
+  assert.strictEqual(reuseCfg.hudText, 'Skip & Continue', '3AD-4A: Must select Skip Selection & Continue in Challenge mode');
+  dispatched3AD.length = 0;
+  reuseCfg.action();
+  assert.strictEqual(dispatched3AD[0].act, 'click-battle-button', '3AD-4A: Action must be click-battle-button');
+  assert.strictEqual(dispatched3AD[0].payload.preferSkipSelection, true, '3AD-4A: Payload must set preferSkipSelection: true');
+
+  // Case B: Next Opponent Requires Bench Counter Switch -> Continue (do NOT Skip)
+  const switchBattleData = {
+    trainerName: 'Mystery Ace',
+    battleUrl: '/battle/challenge',
+    isChallengeLocked: true,
+    isGmaxChallenge: true,
+    isInActiveBattle: true,
+    isPreparationScreen: false,
+    hasContinueBtn: true,
+    hasSkipSelectionBtn: true,
+    hasAttackBtn: false,
+    userActivePokemon: { name: 'Dark Mega Heracross', variant: 'Dark', level: 100, hp: 360, maxHp: 400, isFainted: false },
+    userTeam: [
+      { id: 'c_hera', name: 'Dark Mega Heracross', variant: 'Dark', level: 100, hp: 360, maxHp: 400, isFainted: false, index: 0, checked: true },
+      { id: 'c_kyu', name: 'Dark Kyurem (White)', variant: 'Dark', level: 100, hp: 400, maxHp: 400, isFainted: false, index: 1 }
+    ],
+    roster: [
+      { name: 'Dark Tyranitar', types: ['Rock', 'Dark'], level: 100, hp: 0, maxHp: 400, isFainted: true, isCurrentActive: true },
+      { name: 'Gengar', types: ['Ghost', 'Poison'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCurrentActive: false }
+    ]
+  };
+  const switchAnalysis = aiAssistant.analyzeBattle(switchBattleData, challengeCollection);
+  assert.strictEqual(switchAnalysis.willReuseActiveBattlerForNext, false, '3AD-4B: Must detect counter switch away from Heracross vs Ghost/Poison Gengar');
+  assert.strictEqual(switchAnalysis.shouldSkipPokemonSelection, false, '3AD-4B: Must NOT set shouldSkipPokemonSelection when a bench counter switch is better');
+  const switchCfg = skipSandbox.computeAiBattleActionConfig(switchBattleData, challengeCollection);
+  assert.strictEqual(switchCfg.hudText, 'Opponent KO - Continue', '3AD-4B: Must click Continue instead of Skip Selection when switching counter');
+  dispatched3AD.length = 0;
+  switchCfg.action();
+  assert.strictEqual(dispatched3AD[0].payload.preferSkipSelection, false, '3AD-4B: Payload must set preferSkipSelection: false');
+
+  // Case C: Guards (Fainted Active Battler, Incomplete Bench Telemetry, Sole Surviving Member)
+  const faintedActiveData = Object.assign({}, reuseBattleData, {
+    userActivePokemon: { name: 'Dark Mega Heracross', variant: 'Dark', level: 100, hp: 0, maxHp: 400, isFainted: true }
+  });
+  assert.strictEqual(aiAssistant.analyzeBattle(faintedActiveData, challengeCollection).shouldSkipPokemonSelection, false, '3AD-4C: Fainted active battler must never Skip Pokemon Selection');
+
+  const incompleteTeamData = Object.assign({}, reuseBattleData, {
+    userTeam: [reuseBattleData.userTeam[0]]
+  });
+  assert.strictEqual(aiAssistant.analyzeBattle(incompleteTeamData, challengeCollection).shouldSkipPokemonSelection, false, '3AD-4C: Single-member incomplete team telemetry must not force Skip Pokemon Selection');
+
+  const soleSurvivorData = Object.assign({}, switchBattleData, {
+    userTeam: [
+      { id: 'c_hera', name: 'Dark Mega Heracross', variant: 'Dark', level: 100, hp: 220, maxHp: 400, isFainted: false, index: 0, checked: true },
+      { id: 'c_kyu', name: 'Dark Kyurem (White)', variant: 'Dark', level: 100, hp: 0, maxHp: 400, isFainted: true, index: 1 }
+    ]
+  });
+  assert.strictEqual(aiAssistant.analyzeBattle(soleSurvivorData, challengeCollection).shouldSkipPokemonSelection, true, '3AD-4C: Sole surviving team member must Skip Pokemon Selection cleanly');
+
+  // Case D: Duplicate Opponent Species Roster Preservation in handleLiveBattleOpponents
+  const dupRosterSandbox = {
+    activeAiBattleData: {
+      trainerName: 'Mystery Twin',
+      battleUrl: '/battle/challenge',
+      roster: [
+        { name: 'Mewtwo', types: ['Psychic'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCurrentActive: true },
+        { name: 'Mewtwo', types: ['Psychic'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCurrentActive: false }
+      ],
+      userTeam: challengeCollection
+    },
+    lastKnownUserTeam: challengeCollection,
+    lastRecommendedTeam: challengeCollection,
+    currentCollection: challengeCollection,
+    teamRosterMode: 'MAXED',
+    isBattleLoopRunning: false,
+    liveBattleOpponent: null,
+    delugeView: null,
+    teamTrainerSelect: null,
+    currentMatchParticipants: new Set(),
+    currentMatchFaintedPokemon: new Set(),
+    justSwitchedActivePokemon: new Set(),
+    currentMatchSwitchCount: 0,
+    currentMatchItemCount: 0,
+    lastSelectedBattleUrl: '',
+    lastLoggedBattleOpponentSig: '',
+    activePvpTargetType: 'NPC',
+    teamBattleMode: 'NPC',
+    pvpStrategy: 'COUNTERS',
+    lastTurnActionType: null,
+    battleLoopTimer: null,
+    battleLoopFallbackTimer: null,
+    gymLeadersData: null,
+    candidateListsCache: { trainingByPool: {} },
+    backendLog: () => {},
+    updateLiveAiAssistantUI: () => {},
+    aiAssistant: { setLiveBattle: () => {} },
+    aiAssistantModal: null,
+    renderAiAssistantUI: () => {},
+    updateTeamBuilderBattleAction: () => {},
+    updateLiveBattleHUD: () => {},
+    syncTeamSelectorsWithLiveOpponent: () => {},
+    renderTeamLineup: () => {},
+    refreshCandidateListsCache: () => {},
+    updateRosterModeUI: () => {},
+    updateTrainerIntelStats: () => {},
+    isWildHuntingOrCatchContext: () => false,
+    stopAllBattleAutomation: () => {},
+    syncUserCollectionToGuest: () => {},
+    document: { getElementById: () => null }
+  };
+  vm.runInNewContext(roamingCode.slice(roamingCode.indexOf('function matchesTeamEntryName')), dupRosterSandbox);
+  dupRosterSandbox.handleLiveBattleOpponents({
+    trainerName: 'Challenger',
+    battleUrl: '/battle/challenge',
+    isInActiveBattle: true,
+    roster: [{ name: 'Mewtwo', types: ['Psychic'], level: 100, hp: 0, maxHp: 400, isFainted: true }],
+    userTeam: challengeCollection
+  });
+  assert.strictEqual(dupRosterSandbox.activeAiBattleData.roster[0].isFainted, true, '3AD-4D: First Mewtwo must be marked fainted');
+  assert.strictEqual(dupRosterSandbox.activeAiBattleData.roster[1].isFainted, false, '3AD-4D: Second duplicate Mewtwo must stay alive');
+  dupRosterSandbox.handleLiveBattleOpponents({
+    trainerName: 'Challenger',
+    battleUrl: '/battle/challenge',
+    isInActiveBattle: true,
+    roster: [{ name: 'Mewtwo', types: ['Psychic'], level: 100, hp: 400, maxHp: 400, isFainted: false }],
+    userTeam: challengeCollection
+  });
+  assert.strictEqual(dupRosterSandbox.activeAiBattleData.roster[0].isCurrentActive, false, '3AD-4D: Fainted Mewtwo #1 must not become active');
+  assert.strictEqual(dupRosterSandbox.activeAiBattleData.roster[1].isCurrentActive, true, '3AD-4D: Alive Mewtwo #2 must become active');
+
+  // 3AD-5: Blank /battle/challenge Auto-Recovery (Guest + Host Watchdog + TTL)
+  const idleStart = preloadCode.indexOf('function checkGmaxEntryIdleState(');
+  const idleEnd = preloadCode.indexOf('\nfunction scheduleGmaxEntryStepCheck(', idleStart);
+  assert(idleStart !== -1 && idleEnd !== -1, '3AD-5: checkGmaxEntryIdleState must exist in game-preload.js');
+
+  let hasLiveOppDom = false;
+  let storedEntryState = null;
+  let clearedEntryReason = null;
+  let clearedEntryErr = false;
+  const blankHostMsgs = [];
+  const blankGuestSandbox = {
+    window: { location: { href: 'https://www.delugerpg.com/battle/challenge' } },
+    document: {
+      body: { innerText: 'GMax Challenge\nOnly one Z-Move is allowed per side in battle.' },
+      getElementById: (id) => (id === 'opponent' && hasLiveOppDom ? { id: 'opponent' } : null),
+      querySelector: () => null,
+      querySelectorAll: () => []
+    },
+    ipcRenderer: { sendToHost: (ch, payload) => blankHostMsgs.push({ ch, payload }) },
+    writeGmaxEntryState: (s) => { storedEntryState = s; },
+    clearGmaxEntryFlow: (reason, isErr) => { clearedEntryReason = reason; clearedEntryErr = Boolean(isErr); }
+  };
+  vm.runInNewContext(preloadCode.slice(idleStart, idleEnd), blankGuestSandbox);
+
+  // Live DOM present -> must NOT redirect away
+  hasLiveOppDom = true;
+  const resWithOpp = blankGuestSandbox.checkGmaxEntryIdleState({ active: true, clickedSteps: { battle: { ts: 1, count: 1 } } }, '/battle/challenge', 2500);
+  assert.strictEqual(resWithOpp, false, '3AD-5: Must not trigger blank recovery when #opponent is present');
+  assert.strictEqual(blankGuestSandbox.window.location.href, 'https://www.delugerpg.com/battle/challenge', '3AD-5: Must stay on /battle/challenge when battle DOM exists');
+
+  // Attempt 1 & 2 on blank /battle/challenge -> redirect back to /gmax
+  hasLiveOppDom = false;
+  const stateBlank1 = { active: true, clickedSteps: { battle: { ts: 1, count: 1 }, continue: { ts: 1, count: 1 } } };
+  assert.strictEqual(blankGuestSandbox.checkGmaxEntryIdleState(stateBlank1, '/battle/challenge', 2500), true, '3AD-5: Attempt 1 on blank /battle/challenge must trigger recovery');
+  assert.strictEqual(stateBlank1.blankBattleRetries, 1, '3AD-5: Attempt 1 must increment blankBattleRetries to 1');
+  assert.strictEqual(stateBlank1.clickedSteps.battle, undefined, '3AD-5: Recovery must clear clickedSteps.battle before returning to /gmax');
+  assert.strictEqual(blankGuestSandbox.window.location.href, 'https://www.delugerpg.com/gmax', '3AD-5: Recovery must redirect to https://www.delugerpg.com/gmax');
+  assert(blankHostMsgs.some(m => m.payload && m.payload.step === 'recovering-blank-challenge'), '3AD-5: Recovery must notify host of recovering-blank-challenge');
+
+  blankGuestSandbox.window.location.href = 'https://www.delugerpg.com/battle/challenge';
+  stateBlank1.clickedSteps.battle = { ts: 2, count: 1 };
+  assert.strictEqual(blankGuestSandbox.checkGmaxEntryIdleState(stateBlank1, '/battle/challenge', 2500), true, '3AD-5: Attempt 2 must also retry via /gmax');
+  assert.strictEqual(stateBlank1.blankBattleRetries, 2, '3AD-5: Attempt 2 must increment blankBattleRetries to 2');
+
+  // Attempt 3 (>= 2 retries) -> must stop cleanly instead of looping infinitely
+  blankGuestSandbox.window.location.href = 'https://www.delugerpg.com/battle/challenge';
+  stateBlank1.clickedSteps.battle = { ts: 3, count: 1 };
+  assert.strictEqual(blankGuestSandbox.checkGmaxEntryIdleState(stateBlank1, '/battle/challenge', 2500), true, '3AD-5: Exceeding max blank retries must stop flow cleanly');
+  assert.strictEqual(clearedEntryErr, true, '3AD-5: Exceeding max blank retries must report error');
+  assert.strictEqual(blankGuestSandbox.window.location.href, 'https://www.delugerpg.com/battle/challenge', '3AD-5: Must not navigate to /gmax after max retries exhausted');
+
+  // Verify host watchdog + pruneExpiredTransientFlags reset for blankChallengeRetryResetAt
+  assert(appCode.includes("backendLog('GMAX_RECOVERY'"), '3AD-5: Host app.js must include did-finish-load blank /battle/challenge GMAX_RECOVERY watchdog');
+  const blankPruneSandbox = {
+    Date,
+    blankChallengeRetryCount: 2,
+    blankChallengeRetryResetAt: Date.now() - 1000,
+    isCurrentPageBattle: () => false
+  };
+  vm.runInNewContext(appCode.slice(pruneHostStart, pruneHostEnd), blankPruneSandbox);
+  blankPruneSandbox.pruneExpiredTransientFlags();
+  assert.strictEqual(blankPruneSandbox.blankChallengeRetryCount, 0, '3AD-5: pruneExpiredTransientFlags must reset expired blankChallengeRetryCount');
+  assert.strictEqual(blankPruneSandbox.blankChallengeRetryResetAt, 0, '3AD-5: pruneExpiredTransientFlags must reset expired blankChallengeRetryResetAt');
+
+  console.log('[PASS] Widened G-Max Auto+Loop, Post-CAPTCHA Recovery, and Skip Pokemon Selection Optimization verified.');
+}
+
+// 3AE. Training & Arena Battle Liveness Heartbeat, Post-AJAX Recovery & Startup G-Max Counter Sync
+console.log('\n--- TEST 3AE: Training & Arena Battle Liveness Heartbeat & Post-AJAX Recovery ---');
+{
+  const vm = require('vm');
+  const appCode = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const hbStart = appCode.indexOf('function runBattleAutoLivenessCheck(');
+  const hbEnd = appCode.indexOf('\nlet aiActionTimeoutTimer = null;', hbStart);
+  assert(hbStart !== -1 && hbEnd !== -1, '3AE: runBattleAutoLivenessCheck must exist in app.js');
+
+  let rematchScheduled = 0;
+  let gmaxRotStarted = 0;
+  const recoveredReasons = [];
+  const sentGuestMsgs = [];
+  const hbSandbox = {
+    Date, Math, URL,
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    isPendingSessionAutoStop: false,
+    userManuallyPaused: false,
+    teamBattleAutoCheck: { checked: true },
+    teamBattleLoopCheck: { checked: true },
+    isWildHuntingOrCatchContext: () => false,
+    isCurrentPageBattle: () => true,
+    battleAutoStepTimer: null,
+    battleLoopTimer: null,
+    battleLoopFallbackTimer: null,
+    aiActionTimeoutTimer: null,
+    battleTurnWatchdogTimer: null,
+    blankChallengeRecoveryTimer: null,
+    postAjaxDomVerifyTimer: null,
+    pendingTrainingRotation: null,
+    pendingGmaxLoopRotation: null,
+    pendingGmaxEntryFlow: null,
+    isApplyingTeamOnDeluge: false,
+    battleActionInFlightUntil: 0,
+    delugeView: {
+      isLoading: () => false,
+      getURL: () => 'https://www.delugerpg.com/battle/trainer/753',
+      send: (ch) => sentGuestMsgs.push(ch),
+      loadURL: () => Promise.resolve()
+    },
+    activeAiBattleData: { isInActiveBattle: true },
+    lastBattleActivityAt: Date.now() - 10000,
+    isBattleAutoRunning: false,
+    battleHeartbeatIdleChecks: 0,
+    battleHeartbeatIdleResetAt: 0,
+    consecutiveStuckBattleActions: 0,
+    lastRecommendedTeam: [],
+    isGMaxChallengeModeActive: () => false,
+    startContinuousGmaxRotation: () => { gmaxRotStarted++; return true; },
+    scheduleNextLoopBattle: () => { rematchScheduled++; },
+    maybeRecoverStuckBattlePage: (r) => { recoveredReasons.push(r); return true; },
+    backendLog: () => {}
+  };
+  vm.runInNewContext(appCode.slice(hbStart, hbEnd), hbSandbox);
+
+  // 1. Safety gates must block heartbeat when CAPTCHA active, paused, on map, busy timer, or < 9s idle
+  hbSandbox.isUnlockChallengeActive = true;
+  assert.strictEqual(hbSandbox.runBattleAutoLivenessCheck(), false, '3AE-1: Must abort during CAPTCHA');
+  hbSandbox.isUnlockChallengeActive = false;
+
+  hbSandbox.userManuallyPaused = true;
+  assert.strictEqual(hbSandbox.runBattleAutoLivenessCheck(), false, '3AE-1: Must abort when manually paused');
+  hbSandbox.userManuallyPaused = false;
+
+  hbSandbox.isWildHuntingOrCatchContext = () => true;
+  assert.strictEqual(hbSandbox.runBattleAutoLivenessCheck(), false, '3AE-1: Must abort during wild map hunting/catching');
+  hbSandbox.isWildHuntingOrCatchContext = () => false;
+
+  hbSandbox.battleAutoStepTimer = 123;
+  assert.strictEqual(hbSandbox.runBattleAutoLivenessCheck(), false, '3AE-1: Must stand down when battleAutoStepTimer is armed');
+  hbSandbox.battleAutoStepTimer = null;
+
+  hbSandbox.lastBattleActivityAt = Date.now() - 3000;
+  assert.strictEqual(hbSandbox.runBattleAutoLivenessCheck(), false, '3AE-1: Must wait until idleMs >= 9000ms');
+
+  // Victory screen with Loop OFF must NOT auto-rematch
+  hbSandbox.lastBattleActivityAt = Date.now() - 12000;
+  hbSandbox.activeAiBattleData = { isVictoryScreen: true };
+  hbSandbox.teamBattleLoopCheck.checked = false;
+  assert.strictEqual(hbSandbox.runBattleAutoLivenessCheck(), false, '3AE-1: Must stay idle on post-battle victory when Loop is OFF');
+  assert.strictEqual(rematchScheduled, 0, '3AE-1: Must not schedule rematch with Loop OFF');
+
+  // 2. Stalled post-battle Training Victory screen with Auto [x] Loop [x] -> schedules rematch
+  hbSandbox.teamBattleLoopCheck.checked = true;
+  assert.strictEqual(hbSandbox.runBattleAutoLivenessCheck(), true, '3AE-2: Must recover stalled post-battle Training Victory screen');
+  assert.strictEqual(rematchScheduled, 1, '3AE-2: Must invoke scheduleNextLoopBattle() on stalled post-battle Loop');
+
+  // 3. Stalled mid-battle Training screen: Check #1 re-scans DOM, Check #2 reloads arena via maybeRecoverStuckBattlePage
+  hbSandbox.activeAiBattleData = { isInActiveBattle: true };
+  hbSandbox.lastBattleActivityAt = Date.now() - 11000;
+  hbSandbox.battleHeartbeatIdleChecks = 0;
+  sentGuestMsgs.length = 0;
+  assert.strictEqual(hbSandbox.runBattleAutoLivenessCheck(), true, '3AE-3: Check #1 must run telemetry rescan on stalled mid-battle screen');
+  assert.strictEqual(hbSandbox.isBattleAutoRunning, true, '3AE-3: Check #1 must re-arm isBattleAutoRunning');
+  assert.strictEqual(sentGuestMsgs.includes('check-battle-opponents'), true, '3AE-3: Check #1 must send check-battle-opponents');
+  assert.strictEqual(recoveredReasons.length, 0, '3AE-3: Check #1 must try fresh telemetry scan before reloading');
+
+  hbSandbox.lastBattleActivityAt = Date.now() - 10000;
+  assert.strictEqual(hbSandbox.runBattleAutoLivenessCheck(), true, '3AE-3: Check #2 must escalate when battle stays stalled after rescan');
+  assert.strictEqual(hbSandbox.consecutiveStuckBattleActions >= 4, true, '3AE-3: Check #2 must elevate consecutiveStuckBattleActions >= 4');
+  assert.strictEqual(recoveredReasons.length, 1, '3AE-3: Check #2 must invoke maybeRecoverStuckBattlePage reload recovery');
+
+  // 4. pruneExpiredTransientFlags must reset expired battleHeartbeatIdleChecks/ResetAt
+  const pruneStart3AE = appCode.indexOf('function pruneExpiredTransientFlags(');
+  const pruneEnd3AE = appCode.indexOf('\nfunction markCurrentTeamMaxedInCollection', pruneStart3AE);
+  const pruneSandbox3AE = {
+    Date,
+    battleHeartbeatIdleChecks: 2,
+    battleHeartbeatIdleResetAt: Date.now() - 1000,
+    isCurrentPageBattle: () => false
+  };
+  vm.runInNewContext(appCode.slice(pruneStart3AE, pruneEnd3AE), pruneSandbox3AE);
+  pruneSandbox3AE.pruneExpiredTransientFlags();
+  assert.strictEqual(pruneSandbox3AE.battleHeartbeatIdleChecks, 0, '3AE-4: pruneExpiredTransientFlags must reset expired battleHeartbeatIdleChecks');
+  assert.strictEqual(pruneSandbox3AE.battleHeartbeatIdleResetAt, 0, '3AE-4: pruneExpiredTransientFlags must reset expired battleHeartbeatIdleResetAt');
+
+  // 5. Structural wiring: setInterval(runBattleAutoLivenessCheck, 4000), postAjaxDomVerifyTimer, and startup/filter updateRosterModeUI() sync
+  assert(appCode.includes('setInterval(runBattleAutoLivenessCheck, 4000)'), '3AE-5: app.js must register 4s battle liveness interval');
+  assert(appCode.includes('postAjaxDomVerifyTimer = setTimeout('), '3AE-5: app.js must arm postAjaxDomVerifyTimer on /ajax/battle/ success');
+  const startInitIdx = appCode.indexOf('populateGymTrainerSelect(activeCategory);');
+  assert(startInitIdx !== -1 && appCode.slice(startInitIdx, startInitIdx + 160).includes('updateRosterModeUI();'), '3AE-5: Startup must refresh updateRosterModeUI() after restoring savedCategory');
+
+  console.log('[PASS] Training & Arena Battle Liveness Heartbeat & Startup Counter Sync verified.');
+}
+
+// 3AF. Graceful App Update Checker, Asset Selection, Script Builder & UI Modal Wiring
+console.log('\n--- TEST 3AF: Graceful App Update Checker & Installer Flow ---');
+{
+  const appUpdater = require('./app_updater.js');
+  const htmlCode = fs.readFileSync(path.join(__dirname, 'app.html'), 'utf8');
+  const mainCode = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const appCode = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+
+  // 1. Semver comparison & trusted GitHub host checks
+  assert.strictEqual(appUpdater.compareVersions('1.4.38', '1.4.37'), 1, '3AF-1: 1.4.38 > 1.4.37');
+  assert.strictEqual(appUpdater.compareVersions('v1.4.37', '1.4.37'), 0, '3AF-1: v1.4.37 == 1.4.37');
+  assert.strictEqual(appUpdater.compareVersions('1.4.36', '1.4.37'), -1, '3AF-1: 1.4.36 < 1.4.37');
+  assert.strictEqual(appUpdater.compareVersions('1.10.0', '1.9.9'), 1, '3AF-1: 1.10.0 > 1.9.9');
+  assert.strictEqual(appUpdater.isTrustedReleaseHost('https://api.github.com/repos/mclards/delugeRPG/releases/latest'), true, '3AF-1: GitHub API HTTPS must be trusted');
+  assert.strictEqual(appUpdater.isTrustedReleaseHost('https://objects.githubusercontent.com/github-production-release-asset/test.exe'), true, '3AF-1: GitHub release CDN must be trusted');
+  assert.strictEqual(appUpdater.isTrustedReleaseHost('http://github.com/mclards/delugeRPG/releases'), false, '3AF-1: Non-HTTPS release URL must be rejected');
+  assert.strictEqual(appUpdater.isTrustedReleaseHost('https://evil.example.com/setup.exe'), false, '3AF-1: Untrusted domain must be rejected');
+
+  // 2. Release asset selection for NSIS vs Portable
+  const sampleAssets = [
+    { name: 'DelugeRPG.Stealth.Client.1.4.38.exe', size: 108238869, browser_download_url: 'https://github.com/mclards/delugeRPG/releases/download/v1.4.38/DelugeRPG.Stealth.Client.1.4.38.exe' },
+    { name: 'DelugeRPG.Stealth.Client.Setup.1.4.38.exe', size: 108604689, browser_download_url: 'https://github.com/mclards/delugeRPG/releases/download/v1.4.38/DelugeRPG.Stealth.Client.Setup.1.4.38.exe' }
+  ];
+  const nsisAsset = appUpdater.selectReleaseAsset(sampleAssets, 'nsis');
+  const portableAsset = appUpdater.selectReleaseAsset(sampleAssets, 'portable');
+  assert(nsisAsset && nsisAsset.name === 'DelugeRPG.Stealth.Client.Setup.1.4.38.exe', '3AF-2: nsis mode must pick Setup.exe');
+  assert(portableAsset && portableAsset.name === 'DelugeRPG.Stealth.Client.1.4.38.exe', '3AF-2: portable mode must pick non-Setup portable .exe');
+
+  // 3. Windows PowerShell silent install & relaunch script generation (7-bit ASCII)
+  const nsisPs1 = appUpdater.buildWindowsUpdateScript({
+    installerPath: 'C:\\Temp\\DelugeRPG.Setup.1.4.38.exe',
+    mode: 'nsis',
+    currentPid: 4321,
+    execPath: 'C:\\Users\\User\\AppData\\Local\\Programs\\delugerpg-desktop-client\\DelugeRPG Stealth Client.exe',
+    isPackaged: true
+  });
+  assert(nsisPs1.includes('$targetPid = 4321') && nsisPs1.includes("$installDir = 'C:\\Users\\User\\AppData\\Local\\Programs\\delugerpg-desktop-client'") && nsisPs1.includes('/S /D=$installDir'), '3AF-3: NSIS update script must wait for PID and pass /S /D=<dir>');
+  assert(nsisPs1.includes('Start-Process -FilePath $relaunchExe'), '3AF-3: NSIS update script must relaunch client after silent install');
+
+  const portablePs1 = appUpdater.buildWindowsUpdateScript({
+    installerPath: 'C:\\Temp\\DelugeRPG.1.4.38.exe',
+    mode: 'portable',
+    currentPid: 9876,
+    execPath: 'C:\\Temp\\extracted\\DelugeRPG.exe',
+    portableExePath: 'D:\\Apps\\DelugeRPG.Portable.exe',
+    isPackaged: true
+  });
+  assert(portablePs1.includes("Copy-Item -LiteralPath $installer -Destination $portableTarget -Force") && portablePs1.includes('Start-Process -FilePath $portableTarget'), '3AF-3: Portable update script must overwrite portable exe and relaunch');
+  for (let i = 0; i < nsisPs1.length; i++) {
+    assert(nsisPs1.charCodeAt(i) <= 127, '3AF-3: NSIS PowerShell script must be 7-bit clean ASCII');
+  }
+
+  // 4. Structural UI, IPC & packaging checks
+  assert(htmlCode.includes('id="checkUpdatesBtn"') && htmlCode.includes('id="updateModal"') && htmlCode.includes('id="updateProgressBar"') && htmlCode.includes('id="confirmUpdateBtn"'), '3AF-4: app.html must contain sidebar Check for Updates button and update progress modal');
+  assert(mainCode.includes("ipcMain.handle('check-for-updates'") && mainCode.includes("ipcMain.handle('start-app-update'") && mainCode.includes("ipcMain.handle('cancel-app-update'"), '3AF-4: main.js must register updater IPC handlers');
+  assert(appCode.includes('function runAppUpdateCheck(') && appCode.includes("ipcRenderer.on('app-update-progress'") && appCode.includes('runAppUpdateCheck({ isStartup: true })'), '3AF-4: app.js must wire startup check, sidebar check, progress UI, and install confirmation');
+  assert(pkgJson.build && Array.isArray(pkgJson.build.files) && pkgJson.build.files.includes('app_updater.js'), '3AF-4: package.json build.files must include app_updater.js');
+
+  console.log('[PASS] Graceful App Update Checker, Asset Selection, Script Builder & UI Wiring verified.');
+}
+
+// 3AG. Full Top-to-Bottom Headless Renderer Startup Smoke Test (Zero SyntaxError / Zero TDZ)
+console.log('\n--- TEST 3AG: Full Renderer Top-to-Bottom Startup Boot Smoke Test ---');
+{
+  const vm = require('vm');
+  const scriptNames = ['app.js', 'roaming_telemetry_ui.js', 'evolution_ui.js'];
+  const scriptSources = {};
+  for (const name of scriptNames) {
+    const src = fs.readFileSync(path.join(__dirname, name), 'utf8');
+    assert(!src.includes('[truncated'), `3AG: ${name} must not contain truncation markers`);
+    new vm.Script(src, { filename: name });
+    scriptSources[name] = src;
+  }
+
+  const makeMockEl = (id) => ({
+    id: id || '',
+    tagName: 'DIV',
+    style: {},
+    className: '',
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    title: '',
+    dataset: {},
+    options: [],
+    children: [],
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    addEventListener() {},
+    removeEventListener() {},
+    querySelector: () => makeMockEl(''),
+    querySelectorAll: () => [],
+    closest: () => null,
+    appendChild() {},
+    removeChild() {},
+    insertBefore() {},
+    setAttribute() {},
+    getAttribute: () => '',
+    focus() {},
+    blur() {},
+    click() {},
+    getBoundingClientRect: () => ({ top: 0, left: 0, width: 100, height: 30, right: 100, bottom: 30 }),
+    getURL: () => 'https://www.delugerpg.com/map',
+    isLoading: () => false,
+    send() {},
+    loadURL: () => Promise.resolve(),
+    setZoomFactor() {},
+    getZoomFactor: () => 1,
+    getWebContentsId: () => 1,
+    reload() {}
+  });
+  const elMap = new Map();
+  const getMockEl = (id) => {
+    if (!elMap.has(id)) elMap.set(id, makeMockEl(id));
+    return elMap.get(id);
+  };
+  const readOnlyFs = Object.assign({}, fs, {
+    writeFileSync() {},
+    mkdirSync() {},
+    appendFileSync() {},
+    promises: Object.assign({}, fs.promises, {
+      writeFile: async () => {},
+      mkdir: async () => {},
+      appendFile: async () => {}
+    })
+  });
+  const bootRequire = (mod) => {
+    if (mod === 'electron') {
+      return {
+        ipcRenderer: {
+          sendSync: (ch) => (ch === 'get-config-path-sync' ? path.join(__dirname, 'config.json') : null),
+          invoke: () => Promise.resolve({ success: true }),
+          on() {},
+          send() {},
+          once() {}
+        }
+      };
+    }
+    if (mod === 'fs') return readOnlyFs;
+    if (mod.startsWith('./')) return require(path.join(__dirname, mod));
+    return require(mod);
+  };
+
+  const bootSandbox = {
+    require: bootRequire,
+    __dirname,
+    console: { log() {}, warn() {}, error() {}, info() {} },
+    process, Buffer, URL, URLSearchParams, Date, Math, JSON, RegExp, Set, Map,
+    Promise, Error, Array, Object, Number, String, Boolean,
+    parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    AudioContext: function() {
+      return {
+        createOscillator: () => ({ connect() {}, start() {}, stop() {}, frequency: {} }),
+        createGain: () => ({ connect() {}, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} } }),
+        destination: {}, currentTime: 0, state: 'running',
+        resume: () => Promise.resolve()
+      };
+    },
+    navigator: { clipboard: { writeText: () => Promise.resolve() } },
+    window: { addEventListener() {}, focus() {}, innerWidth: 1280, innerHeight: 800 },
+    document: {
+      body: makeMockEl('body'),
+      head: makeMockEl('head'),
+      documentElement: makeMockEl('html'),
+      getElementById: getMockEl,
+      querySelector: () => makeMockEl('q'),
+      querySelectorAll: () => [],
+      createElement: (tag) => Object.assign(makeMockEl(''), { tagName: String(tag || 'DIV').toUpperCase() }),
+      createTextNode: (t) => ({ nodeType: 3, textContent: String(t || '') }),
+      addEventListener() {}
+    }
+  };
+  bootSandbox.window.document = bootSandbox.document;
+  bootSandbox.globalThis = bootSandbox;
+
+  const bootCtx = vm.createContext(bootSandbox);
+  for (const name of scriptNames) {
+    vm.runInContext(scriptSources[name], bootCtx, { filename: name });
+  }
+
+  for (const fnName of [
+    'closeAllModals',
+    'updateRosterModeUI',
+    'runBattleAutoLivenessCheck',
+    'runAppUpdateCheck',
+    'handleLiveBattleOpponents',
+    'handleEvolveCardDetected'
+  ]) {
+    assert.strictEqual(typeof bootSandbox[fnName], 'function', `3AG: ${fnName} must be initialized after full renderer boot`);
+  }
+
+  console.log('[PASS] Full top-to-bottom renderer boot verified (app.js + roaming_telemetry_ui.js + evolution_ui.js, 0 TDZ/Syntax errors).');
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [
   'main.js',
+  'app_updater.js',
   'app.js',
   'roaming_telemetry_ui.js',
   'ai_agent_bridge.js',

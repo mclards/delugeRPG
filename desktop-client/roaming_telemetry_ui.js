@@ -654,14 +654,38 @@ function handleLiveBattleOpponents(data) {
     const cleanLiveBase = stripVar(liveOppName);
 
     // 1. Check if previous activeAiBattleData had full roster for this trainer
-    if (activeAiBattleData && activeAiBattleData.trainerName &&
-        activeAiBattleData.trainerName.toLowerCase() === (data.trainerName || '').toLowerCase() &&
-        Array.isArray(activeAiBattleData.roster) && activeAiBattleData.roster.length > 1) {
-      const prevRoster = activeAiBattleData.roster;
-      const matchIdx = prevRoster.findIndex(p => {
+    const incomingTrainerLower = (data.trainerName || '').toLowerCase();
+    const prevTrainerLower = (activeAiBattleData && activeAiBattleData.trainerName ? activeAiBattleData.trainerName : '').toLowerCase();
+    const matchesPrevRosterFallback = Boolean(
+      activeAiBattleData &&
+      Array.isArray(activeAiBattleData.roster) &&
+      activeAiBattleData.roster.length > 1 &&
+      (incomingTrainerLower === 'opponent' || incomingTrainerLower === 'challenger') &&
+      (!data.battleUrl || !activeAiBattleData.battleUrl || data.battleUrl === activeAiBattleData.battleUrl) &&
+      activeAiBattleData.roster.some(p => {
         const pClean = (p.name || '').toLowerCase().trim();
         return pClean === liveOppName || stripVar(pClean) === cleanLiveBase;
-      });
+      })
+    );
+    if (activeAiBattleData && activeAiBattleData.trainerName &&
+        (prevTrainerLower === incomingTrainerLower || matchesPrevRosterFallback) &&
+        Array.isArray(activeAiBattleData.roster) && activeAiBattleData.roster.length > 1) {
+      const prevRoster = activeAiBattleData.roster;
+      const matchesOpp = (p) => {
+        const pClean = (p.name || '').toLowerCase().trim();
+        return pClean === liveOppName || stripVar(pClean) === cleanLiveBase;
+      };
+      const isLiveFainted = (liveOpp.hp !== undefined && liveOpp.hp <= 0) || Boolean(liveOpp.isFainted);
+      let matchIdx = -1;
+      if (isLiveFainted) {
+        matchIdx = prevRoster.findIndex(p => p.isCurrentActive && matchesOpp(p));
+        if (matchIdx === -1) matchIdx = prevRoster.findIndex(p => !p.isFainted && matchesOpp(p));
+        if (matchIdx === -1) matchIdx = prevRoster.findIndex(matchesOpp);
+      } else {
+        matchIdx = prevRoster.findIndex(p => p.isCurrentActive && !p.isFainted && matchesOpp(p));
+        if (matchIdx === -1) matchIdx = prevRoster.findIndex(p => !p.isFainted && matchesOpp(p));
+        if (matchIdx === -1) matchIdx = prevRoster.findIndex(matchesOpp);
+      }
       if (matchIdx !== -1) {
         const prevActiveIdx = prevRoster.findIndex(p => p.isCurrentActive);
         if (prevActiveIdx !== -1 && prevActiveIdx !== matchIdx) {

@@ -31,4 +31,5 @@
   node test_deep_verification.js
   ```
 * All 115+ tests across all 9 verification pipelines (including sub-suites) must pass with zero failures.
+* **Zero Startup TDZ & Full Renderer Boot Integrity:** Never reference a top-level `let`/`const` declared later in `app.js` during startup execution (`typeof x` does NOT guard against Temporal Dead Zone `ReferenceError` for hoisted `let`/`const`). Always declare shared host `let` state variables in the top state-declarations block (`app.js` `L600-660`). Every change must pass V8 `vm.Script` compilation AND the full top-to-bottom headless renderer boot smoke test (`TEST 3AG` in `test_duplicate_and_catch.js`, also run inside `test_deep_verification.js`) before completing a turn.
 * **No Unsolicited Installer Builds:** Never run `electron-builder` or build `.exe` installers unless the user explicitly commands to build/publish a release.

@@ -1532,7 +1532,7 @@ function isPreloadNonGmaxSpecialPikachu(text) {
 function isPreloadLegendaryOrSpecial(name) {
     if (!name) return false;
     const strLower = String(name).toLowerCase();
-    if (strLower.indexOf('mythical') !== -1 || strLower.indexOf('legendary') !== -1 ||
+    if (strLower.indexOf('mythical') !== -1 || (strLower.indexOf('legendary') !== -1 && strLower.indexOf('pseudo') === -1) ||
         strLower.indexOf('ultrabeast') !== -1 || strLower.indexOf('ultra beast') !== -1 ||
         strLower.indexOf('paradox') !== -1) {
         return true;
@@ -4341,7 +4341,7 @@ function triggerTargetFound(targetName, category, variant) {
     const isDupe = checkEncounterIsDuplicate(encContainer, false, explicitVariant, targetName);
 
     const hasFormeTarget = (typeof checkEncounterHasFormeIndicator === 'function') && checkEncounterHasFormeIndicator(encContainer, targetName);
-    const isLegendarySpecial = isPreloadLegendaryOrSpecial(targetName) || (category && /legendary|ultra beast|paradox|mythical/i.test(category)) || hasFormeTarget;
+    const isLegendarySpecial = isPreloadLegendaryOrSpecial(targetName) || (category && !/pseudo/i.test(category) && /legendary|ultra beast|paradox|mythical/i.test(category)) || hasFormeTarget;
     let allowSkip = isDupe;
     if (isLegendarySpecial && isDupe) {
         // Hardened Airgap: High-value targets (Legendaries, Ultra Beasts, Paradox, Mythical, Formes)
@@ -4384,10 +4384,10 @@ function triggerTargetFound(targetName, category, variant) {
         let preferredBall = 'Master Ball';
         if (catchMode === 'smart_routing' && config.ballRouting) {
             const catLow = (category || '').toLowerCase();
-            if ((category === 'Legendaries & Special' || catLow.includes('legendary') || catLow.includes('mythical') || catLow.includes('ultra beast') || catLow.includes('paradox')) && config.ballRouting.legendaries) {
-                preferredBall = config.ballRouting.legendaries;
-            } else if (category === 'Pseudo-Legendary' && config.ballRouting.pseudo) {
+            if ((category === 'Pseudo-Legendary' || catLow.includes('pseudo')) && config.ballRouting.pseudo) {
                 preferredBall = config.ballRouting.pseudo;
+            } else if ((category === 'Legendaries & Special' || (catLow.includes('legendary') && !catLow.includes('pseudo')) || catLow.includes('mythical') || catLow.includes('ultra beast') || catLow.includes('paradox')) && config.ballRouting.legendaries) {
+                preferredBall = config.ballRouting.legendaries;
             } else if ((category === 'Megas & Gigantamax' || catLow.includes('mega') || catLow.includes('g-max') || catLow.includes('gigantamax') || catLow === 'special form' || catLow === 'starter' || catLow === 'rare line') && config.ballRouting.megas) {
                 preferredBall = config.ballRouting.megas;
             } else if ((category === 'Selected Types' || catLow.includes('type match')) && config.ballRouting.types) {

@@ -1581,12 +1581,66 @@ runTest('Strict Mega and Legendary Exclusion Guards & Per-Tier Variant Assignmen
   assert.strictEqual(kindFn({ name: 'DARK Chewtle', category: 'G-Max Line' }), 'G-Max Line');
   assert.strictEqual(kindFn({ name: 'Applin', category: 'Wild Encounter' }), 'G-Max Line');
   assert.strictEqual(kindFn({ name: 'Alolan Meowth', category: 'Wild Encounter' }), 'Common');
+  assert.strictEqual(kindFn({ name: 'Meowth (Alolan)', category: 'Wild Encounter' }), 'Common');
+  assert.strictEqual(kindFn({ name: 'Dark Hoenn Cap Pikachu', category: 'Custom Variants' }), 'Variant');
+
+  // Strict Pseudo-Legendary vs Legendary isolation checks (zero substring collision)
+  assert.strictEqual(kindFn({ name: 'Dratini', category: 'Pseudo-Legendary' }), 'Pseudo-Legendary');
+  assert.strictEqual(kindFn({ name: 'DARK Bagon', category: 'Pseudo-Legendary' }), 'Pseudo-Legendary');
+  assert.strictEqual(kindFn({ name: 'Beldum', category: 'Pseudo-Legendary' }), 'Pseudo-Legendary');
+  assert.strictEqual(kindFn({ name: 'SHINY Gible', category: 'Pseudo-Legendary' }), 'Pseudo-Legendary');
+  assert.strictEqual(kindFn({ name: 'Frigibax', category: 'Pseudo-Legendary' }), 'Pseudo-Legendary');
+  assert.strictEqual(kindFn({ name: 'Pseudo-Legendary: Larvitar (Lv 5)', category: 'Pseudo-Legendary' }), 'Pseudo-Legendary');
+  assert.strictEqual(kindFn({ name: 'Mega Salamence', category: 'Pseudo-Legendary' }), 'Mega');
+  assert.strictEqual(kindFn({ name: 'Rayquaza', category: 'Legendaries & Special' }), 'Legendary');
+  assert.strictEqual(kindFn({ name: 'Mew', category: 'Legendaries & Special' }), 'Mythical');
+  assert.strictEqual(kindFn({ name: 'Nihilego', category: 'Legendaries & Special' }), 'Ultra Beast');
+  assert.strictEqual(kindFn({ name: 'Iron Valiant', category: 'Legendaries & Special' }), 'Paradox');
 
   // Badge HTML formatting checks: Starter badge must be Emerald Green (#34d399) and contain 'Starter'
   const chespinBadge = badgeFn({ name: 'Chespin', category: 'Starter' });
   assert(chespinBadge.includes('Starter'), 'Chespin badge text must be Starter');
   assert(chespinBadge.includes('#34d399'), 'Starter badge color must be #34d399');
   assert(chespinBadge.includes('box-shadow: none !important'), 'Badge must have box-shadow: none !important');
+
+  // Distinct Color Audit: all 19 badge labels must have unique border hex AND unique text color hex
+  const badgeSamples = [
+    ['Legendary', { name: 'Rayquaza', category: 'Legendary' }],
+    ['Pseudo-Legendary', { name: 'Dratini', category: 'Pseudo-Legendary' }],
+    ['Mythical', { name: 'Mew', category: 'Mythical' }],
+    ['Ultra Beast', { name: 'Nihilego', category: 'Ultra Beast' }],
+    ['Paradox', { name: 'Iron Valiant', category: 'Paradox' }],
+    ['G-Max', { name: 'G-Max Butterfree', category: 'G-Max' }],
+    ['G-Max Line', { name: 'Applin', category: 'G-Max Line' }],
+    ['Mega', { name: 'Mega Lopunny', category: 'Mega' }],
+    ['Mega Line', { name: 'Absol', category: 'Mega Line' }],
+    ['Starter', { name: 'Snivy', category: 'Starter' }],
+    ['G-Max/Mega/Starter', { name: 'Charizard', category: 'G-Max/Mega/Starter' }],
+    ['Mega/Starter', { name: 'Treecko', category: 'Mega/Starter' }],
+    ['G-Max/Starter', { name: 'Grookey', category: 'G-Max/Starter' }],
+    ['Mega/G-Max', { name: 'Gengar', category: 'Mega/G-Max' }],
+    ['Rare Line', { name: 'Slowking', category: 'Rare Line' }],
+    ['Variant', { name: 'SHINY Rattata', category: 'Variant' }],
+    ['New Dex', { name: 'Pidgey_Unknown', category: 'Missing Dex' }],
+    ['Type Match', { name: 'Zigzagoon', category: 'Type Match' }],
+    ['Common', { name: 'Bidoof', category: 'Wild Encounter' }]
+  ];
+  const seenBorders = new Map();
+  const seenColors = new Map();
+  for (const [expectedKind, sample] of badgeSamples) {
+    assert.strictEqual(kindFn(sample), expectedKind, `Expected ${expectedKind} for ${sample.name}`);
+    const html = badgeFn(sample);
+    assert(html.includes('box-shadow: none !important'), `Badge ${expectedKind} must forbid glowing box-shadow`);
+    const borderMatch = html.match(/border:\s*1px solid\s*(#[0-9a-fA-F]{6})/);
+    const colorMatch = html.match(/;\s*color:\s*(#[0-9a-fA-F]{6})/);
+    assert(borderMatch && colorMatch, `Badge ${expectedKind} must define explicit hex border and color`);
+    const borderHex = borderMatch[1].toLowerCase();
+    const colorHex = colorMatch[1].toLowerCase();
+    assert(!seenBorders.has(borderHex), `Duplicate border color ${borderHex} shared by ${seenBorders.get(borderHex)} and ${expectedKind}`);
+    assert(!seenColors.has(colorHex), `Duplicate text color ${colorHex} shared by ${seenColors.get(colorHex)} and ${expectedKind}`);
+    seenBorders.set(borderHex, expectedKind);
+    seenColors.set(colorHex, expectedKind);
+  }
 
   // 6. UI Clean Pokemon Name Verification (Zero redundant tier labels in name)
   const formatStart = appJs.indexOf('function formatCleanPokemonName(rawName');

@@ -6550,7 +6550,7 @@ async function runAppUpdateCheck(options = {}) {
     if (!isStartup && updateModal) showModal(updateModal);
     return null;
   }
-  let fallbackVer = '1.4.41';
+  let fallbackVer = '1.4.42';
   try {
     const pkg = require('./package.json');
     if (pkg && pkg.version) fallbackVer = pkg.version;
@@ -11993,6 +11993,11 @@ function loadDailyCatchLog() {
             p.fullName = p.fullName.replace(/Mega Line:\s*/i, 'Rare Line: ');
             needsResave = true;
           }
+        } else if (p.kind === 'Pseudo-Legendary') {
+          if (p.category !== 'Pseudo-Legendary') {
+            p.category = 'Pseudo-Legendary';
+            needsResave = true;
+          }
         }
       });
       if (needsResave) {
@@ -12254,11 +12259,12 @@ function getCaughtPokemonKind(p) {
   const cat = (p && p.category) ? String(p.category).toLowerCase() : '';
   const lower = name.toLowerCase();
 
-  let base = name;
-  for (let iter = 0; iter < 3; iter++) {
+  let base = name.replace(/\s*\(Lv[.:\s]*\d+[^)]*\)\s*/gi, ' ').trim();
+  const prefixTagRegex = /^(?:G-Max\/Mega\/Starter|Mega\/Starter|G-Max\/Starter|Mega\/G-Max|Mega Line|G-Max Line|Rare Line|Special Form|Special Variant|Mega Evolution|Mega|G-Max|Gigantamax|Starter|Ultra Beast|Paradox Pokemon|Paradox|Legendary|Rare\/Legendary|Mythical|Pseudo-Legendary|Pseudo|Dex Missing|Missing Dex|New Dex|New Variant|Dex Completionist|Custom Target|Type Match(?:\s*\([^)]*\))?|Elemental Type Match|Wild Encounter)\s*:\s*/i;
+  for (let iter = 0; iter < 4; iter++) {
     base = base
       .replace(/^(Dark|Shiny|Shadow|Ghostly|Ghost|Metallic|Mirage|Negative|Chrome|Retro)\s+/i, '')
-      .replace(/^(G-Max\/Mega\/Starter|Mega\/Starter|G-Max\/Starter|Mega\/G-Max|Mega Line|Rare Line|Starter|G-Max Line|Special Form|Mega Evolution):\s+/i, '')
+      .replace(prefixTagRegex, '')
       .replace(/^(Mega|Primal|G-Max|Gigantamax)\s+/i, '')
       .replace(/^(Alolan|Galarian|Hisuian|Paldean)\s+/i, '')
       .replace(/\s*\([^)]*\)/g, '')
@@ -12268,25 +12274,32 @@ function getCaughtPokemonKind(p) {
   }
   base = base.toLowerCase();
 
-  const isExplicitGMax = lower.includes('g-max') || lower.includes('gigantamax');
-  const isExplicitMega = lower.includes('mega ') || lower.includes('primal ');
+  const isExplicitGMax = /\bg-?max\b|\bgigantamax\b/i.test(lower);
+  const isExplicitMega = /\bmega\s+|\bprimal\s+/i.test(lower);
+  const isPseudoCat = cat.includes('pseudo');
+  const isTrueLegendaryCat = !isPseudoCat && cat.includes('legendary');
+  const isNonGmaxRegional = /\b(?:alolan|galarian|hisuian|paldean)\b/i.test(lower);
+  const isNonGmaxSpecialPikachu = /\bcap\s+pikachu\b/i.test(lower) || /\bpikachu\s*\(/i.test(lower.replace(/\s*\(lv[.:\s]*\d+[^)]*\)\s*/gi, ' '));
 
-  // 1. Legendary / Mythical / Ultra Beast / Paradox priority
-  if (cat.includes('ultra beast') || cat.includes('ultrabeast') || CATCH_ULTRA_BEASTS.includes(base)) {
+  // 1. Species-first Legendary / Mythical / Ultra Beast / Paradox / Pseudo-Legendary priority
+  if (CATCH_ULTRA_BEASTS.includes(base) || cat.includes('ultra beast') || cat.includes('ultrabeast')) {
     return 'Ultra Beast';
   }
-  if (cat.includes('paradox') || CATCH_PARADOX_SPECIES.includes(base) || lower.startsWith('iron ') || base.startsWith('iron ')) {
+  if (CATCH_PARADOX_SPECIES.includes(base) || lower.startsWith('iron ') || base.startsWith('iron ') || cat.includes('paradox')) {
     return 'Paradox';
   }
-  if (CATCH_MYTHICAL_SPECIES.includes(base)) {
+  if (CATCH_MYTHICAL_SPECIES.includes(base) || cat.includes('mythical')) {
     return 'Mythical';
   }
-  if (cat.includes('legendary') || CATCH_LEGENDARY_SPECIES.includes(base)) {
+  if (CATCH_LEGENDARY_SPECIES.includes(base)) {
     return 'Legendary';
   }
-  if (cat.includes('pseudo') || CATCH_PSEUDO_LEGENDARIES.includes(base)) {
+  if (CATCH_PSEUDO_LEGENDARIES.includes(base) || isPseudoCat) {
     if (isExplicitMega) return 'Mega';
     return 'Pseudo-Legendary';
+  }
+  if (isTrueLegendaryCat) {
+    return 'Legendary';
   }
 
   // 2. Triple Overlap: G-Max / Mega / Starter (Bulbasaur, Charmander, Squirtle lines)
@@ -12310,8 +12323,6 @@ function getCaughtPokemonKind(p) {
   }
 
   // 6. ALL NON-MEGA STARTER LINES (Gen 2, 4, 5, 6, 7, 9)
-  // Chespin, Quilladin, Chesnaught, Froakie, Frogadier, Greninja, Fennekin, Braixen, Delphox, Chikorita, Turtwig, etc.
-  // STRICTLY marked as 'Starter', NEVER 'Mega' or 'Mega Line' because they are not Megas!
   if (CATCH_STARTER_FAMILIES.includes(base)) {
     return 'Starter';
   }
@@ -12334,9 +12345,8 @@ function getCaughtPokemonKind(p) {
     return 'Mega Line';
   }
 
-  // 10. Pure G-Max family lines (exclude non-G-Max regional Meowth forms)
-  const isNonGmaxRegional = /\b(?:alolan|galarian|hisuian|paldean)\b/i.test(lower);
-  if (CATCH_GMAX_SPECIES.includes(base) && !isNonGmaxRegional) {
+  // 10. Pure G-Max family lines (exclude non-G-Max regional Meowth & special Pikachu forms)
+  if (CATCH_GMAX_SPECIES.includes(base) && !isNonGmaxRegional && !isNonGmaxSpecialPikachu) {
     return 'G-Max Line';
   }
 
@@ -12351,16 +12361,16 @@ function getCaughtPokemonKind(p) {
     return 'Mega Line';
   }
   if (cat.includes('gigantamax') || cat.includes('g-max')) {
-    return 'G-Max';
+    return 'G-Max Line';
   }
-
   if (cat.includes('dex')) {
     return 'New Dex';
   }
   if (cat.includes('type')) {
     return 'Type Match';
   }
-  const hasVariant = /^(Dark|Shiny|Shadow|Ghostly|Ghost|Metallic|Mirage|Negative|Chrome|Retro)\s+/i.test(name);
+  const hasVariant = /^(Dark|Shiny|Shadow|Ghostly|Ghost|Metallic|Mirage|Negative|Chrome|Retro)\s+/i.test(name) ||
+    Boolean(p && p.variant && String(p.variant).toLowerCase() !== 'normal');
   if (hasVariant || cat.includes('variant')) {
     return 'Variant';
   }
@@ -12369,82 +12379,82 @@ function getCaughtPokemonKind(p) {
 
 function getCaughtPokemonKindBadge(p) {
   const kind = getCaughtPokemonKind(p);
-  let bg = '#070e1a';
-  let border = '#1a283e';
-  let color = '#8eaad0';
+  let bg = 'rgba(51, 65, 85, 0.16)';
+  let border = '#334155';
+  let color = '#94a3b8';
 
-  if (kind === 'G-Max/Mega/Starter') {
-    bg = 'rgba(168, 85, 247, 0.15)';
-    border = '#a855f7';
-    color = '#c084fc';
-  } else if (kind === 'Mega/Starter') {
-    bg = 'rgba(99, 102, 241, 0.15)';
-    border = '#6366f1';
-    color = '#818cf8';
-  } else if (kind === 'G-Max/Starter') {
-    bg = 'rgba(249, 115, 22, 0.15)';
-    border = '#f97316';
-    color = '#fb923c';
-  } else if (kind === 'Mega/G-Max') {
-    bg = 'rgba(14, 165, 233, 0.15)';
-    border = '#0ea5e9';
-    color = '#38bdf8';
-  } else if (kind === 'Ultra Beast') {
-    bg = 'rgba(63, 185, 80, 0.15)';
-    border = '#3fb950';
-    color = '#3fb950';
-  } else if (kind === 'Paradox') {
-    bg = 'rgba(236, 72, 153, 0.15)';
-    border = '#ec4899';
-    color = '#ec4899';
+  if (kind === 'Legendary') {
+    bg = 'rgba(234, 179, 8, 0.16)';
+    border = '#eab308';
+    color = '#fde047';
+  } else if (kind === 'Pseudo-Legendary') {
+    bg = 'rgba(6, 182, 212, 0.16)';
+    border = '#06b6d4';
+    color = '#22d3ee';
   } else if (kind === 'Mythical') {
-    bg = 'rgba(163, 113, 247, 0.15)';
-    border = '#a371f7';
-    color = '#a371f7';
-  } else if (kind === 'Legendary') {
-    bg = 'rgba(210, 153, 34, 0.15)';
-    border = '#d29922';
-    color = '#d29922';
+    bg = 'rgba(217, 70, 239, 0.16)';
+    border = '#d946ef';
+    color = '#f0abfc';
+  } else if (kind === 'Ultra Beast') {
+    bg = 'rgba(132, 204, 22, 0.16)';
+    border = '#84cc16';
+    color = '#bef264';
+  } else if (kind === 'Paradox') {
+    bg = 'rgba(236, 72, 153, 0.16)';
+    border = '#ec4899';
+    color = '#f472b6';
   } else if (kind === 'Gigantamax' || kind === 'G-Max') {
-    bg = 'rgba(234, 88, 12, 0.15)';
-    border = '#ea580c';
-    color = '#f97316';
+    bg = 'rgba(239, 68, 68, 0.16)';
+    border = '#ef4444';
+    color = '#fca5a5';
   } else if (kind === 'G-Max Line') {
-    bg = 'rgba(245, 158, 11, 0.15)';
-    border = '#f59e0b';
-    color = '#fbbf24';
+    bg = 'rgba(234, 88, 12, 0.16)';
+    border = '#ea580c';
+    color = '#fb923c';
   } else if (kind === 'Mega') {
-    bg = 'rgba(56, 139, 253, 0.15)';
-    border = '#388bfd';
-    color = '#388bfd';
+    bg = 'rgba(37, 99, 235, 0.18)';
+    border = '#2563eb';
+    color = '#60a5fa';
   } else if (kind === 'Mega Line') {
-    bg = 'rgba(56, 189, 248, 0.15)';
-    border = '#38bdf8';
+    bg = 'rgba(2, 132, 199, 0.16)';
+    border = '#0284c7';
     color = '#38bdf8';
   } else if (kind === 'Starter') {
-    bg = 'rgba(16, 185, 129, 0.15)';
+    bg = 'rgba(16, 185, 129, 0.16)';
     border = '#10b981';
     color = '#34d399';
-  } else if (kind === 'Pseudo-Legendary') {
-    bg = 'rgba(45, 212, 191, 0.15)';
-    border = '#2dd4bf';
-    color = '#2dd4bf';
+  } else if (kind === 'G-Max/Mega/Starter') {
+    bg = 'rgba(124, 58, 237, 0.18)';
+    border = '#7c3aed';
+    color = '#a78bfa';
+  } else if (kind === 'Mega/Starter') {
+    bg = 'rgba(79, 70, 229, 0.18)';
+    border = '#4f46e5';
+    color = '#818cf8';
+  } else if (kind === 'G-Max/Starter') {
+    bg = 'rgba(217, 119, 6, 0.16)';
+    border = '#d97706';
+    color = '#fcd34d';
+  } else if (kind === 'Mega/G-Max') {
+    bg = 'rgba(13, 148, 136, 0.16)';
+    border = '#0d9488';
+    color = '#5eead4';
   } else if (kind === 'Rare Line') {
-    bg = 'rgba(168, 85, 247, 0.15)';
-    border = '#a855f7';
-    color = '#c084fc';
+    bg = 'rgba(147, 51, 234, 0.16)';
+    border = '#9333ea';
+    color = '#d8b4fe';
   } else if (kind === 'Variant') {
-    bg = 'rgba(244, 63, 94, 0.15)';
+    bg = 'rgba(244, 63, 94, 0.16)';
     border = '#f43f5e';
     color = '#fb7185';
   } else if (kind === 'New Dex') {
-    bg = 'rgba(34, 197, 94, 0.15)';
+    bg = 'rgba(34, 197, 94, 0.16)';
     border = '#22c55e';
-    color = '#4ade80';
+    color = '#86efac';
   } else if (kind === 'Type Match') {
-    bg = 'rgba(14, 165, 233, 0.15)';
-    border = '#0ea5e9';
-    color = '#38bdf8';
+    bg = 'rgba(100, 116, 139, 0.18)';
+    border = '#64748b';
+    color = '#cbd5e1';
   }
 
   return `<span style="font-size: 9px; padding: 1px 5px; border-radius: 3px; background: ${bg}; border: 1px solid ${border}; color: ${color}; font-weight: 600; box-shadow: none !important;">${kind}</span>`;

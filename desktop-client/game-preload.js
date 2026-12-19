@@ -1517,6 +1517,18 @@ function isPreloadAlreadyGmax(pokeOrName) {
     return lower.includes('g-max') || lower.includes('gigantamax') || /\bgmax\b/.test(lower) || variant.includes('g-max') || variant.includes('gmax');
 }
 
+function isPreloadNonGmaxRegionalMeowth(text) {
+    const t = String(text || '').toLowerCase();
+    return /\b(?:alolan|galarian)\s+meowth\b/i.test(t) || /\bmeowth\s*\(\s*(?:alolan|galarian)\b/i.test(t);
+}
+
+function isPreloadNonGmaxSpecialPikachu(text) {
+    const t = String(text || '')
+        .replace(/\s*\(Lv[.:\s]*\d+[^)]*\)\s*/gi, ' ')
+        .toLowerCase();
+    return /\bcap\s+pikachu\b/i.test(t) || /\bpikachu\s*\(/i.test(t);
+}
+
 function isPreloadLegendaryOrSpecial(name) {
     if (!name) return false;
     const strLower = String(name).toLowerCase();
@@ -1887,6 +1899,166 @@ function evaluateOwnershipAndMegaEquivalence(nameOrText, explicitVariant) {
         alertTitle: '',
         alertMessage: '',
         reason: ''
+    };
+}
+
+const PRELOAD_GMAX_FAMILIES = [
+    { targets: ['venusaur'], members: ['bulbasaur', 'ivysaur', 'venusaur'] },
+    { targets: ['charizard'], members: ['charmander', 'charmeleon', 'charizard'] },
+    { targets: ['blastoise'], members: ['squirtle', 'wartortle', 'blastoise'] },
+    { targets: ['butterfree'], members: ['caterpie', 'metapod', 'butterfree'] },
+    { targets: ['pikachu'], members: ['pichu', 'pikachu'] },
+    { targets: ['meowth'], members: ['meowth'] },
+    { targets: ['machamp'], members: ['machop', 'machoke', 'machamp'] },
+    { targets: ['gengar'], members: ['gastly', 'haunter', 'gengar'] },
+    { targets: ['kingler'], members: ['krabby', 'kingler'] },
+    { targets: ['lapras'], members: ['lapras'] },
+    { targets: ['eevee'], members: ['eevee'] },
+    { targets: ['snorlax'], members: ['munchlax', 'snorlax'] },
+    { targets: ['garbodor'], members: ['trubbish', 'garbodor'] },
+    { targets: ['melmetal'], members: ['meltan', 'melmetal'] },
+    { targets: ['rillaboom'], members: ['grookey', 'thwackey', 'rillaboom'] },
+    { targets: ['cinderace'], members: ['scorbunny', 'raboot', 'cinderace'] },
+    { targets: ['inteleon'], members: ['sobble', 'drizzile', 'inteleon'] },
+    { targets: ['corviknight'], members: ['rookidee', 'corvisquire', 'corviknight'] },
+    { targets: ['orbeetle'], members: ['blipbug', 'dottler', 'orbeetle'] },
+    { targets: ['drednaw'], members: ['chewtle', 'drednaw'] },
+    { targets: ['coalossal'], members: ['rolycoly', 'carkol', 'coalossal'] },
+    { targets: ['flapple', 'appletun'], members: ['applin', 'flapple', 'appletun'] },
+    { targets: ['sandaconda'], members: ['silicobra', 'sandaconda'] },
+    { targets: ['toxtricity'], members: ['toxel', 'toxtricity'] },
+    { targets: ['centiskorch'], members: ['sizzlipede', 'centiskorch'] },
+    { targets: ['hatterene'], members: ['hatenna', 'hattrem', 'hatterene'] },
+    { targets: ['grimmsnarl'], members: ['impidimp', 'morgrem', 'grimmsnarl'] },
+    { targets: ['alcremie'], members: ['milcery', 'alcremie'] },
+    { targets: ['copperajah'], members: ['cufant', 'copperajah'] },
+    { targets: ['duraludon'], members: ['duraludon'] },
+    { targets: ['urshifu'], members: ['kubfu', 'urshifu'] }
+];
+
+const PRELOAD_GMAX_FAMILY_BY_MEMBER = new Map();
+for (let fi = 0; fi < PRELOAD_GMAX_FAMILIES.length; fi++) {
+    const fam = PRELOAD_GMAX_FAMILIES[fi];
+    for (let mi = 0; mi < fam.members.length; mi++) {
+        PRELOAD_GMAX_FAMILY_BY_MEMBER.set(fam.members[mi], fam);
+    }
+}
+
+function shouldOverrideDuplicateForMissingGmax(nameOrText, explicitVariant) {
+    if (!config || !config.findMegasAndGigantamax || config.megaTierGMax === false) {
+        return { shouldOverride: false, reason: '' };
+    }
+    if (!nameOrText || !Array.isArray(ownedUserCollection) || ownedUserCollection.length === 0) {
+        return { shouldOverride: false, reason: '' };
+    }
+
+    let candidate = String(nameOrText).trim();
+    candidate = candidate.replace(/\s*\(Lv[.:\s]*\d+[^)]*\)\s*/gi, ' ');
+    candidate = candidate.replace(PRELOAD_TARGET_TAG_REGEX, '');
+    candidate = candidate.replace(/^(?:ULTRABEAST|ULTRA BEASTS?|PARADOX POKEMON|PARADOX|LEGENDARY POKEMON|LEGENDARY|MEGA EVOLUTION|MEGA POKEMON|G-MAX POKEMON|GIGANTAMAX POKEMON)\s+/i, '');
+    const appearedMatch = candidate.match(/(?:(?:a\s+)?wild\s+|caught\s+)?([A-Za-z0-9\s\(\)\-':.%]+?)\s+appeared/i);
+    if (appearedMatch && appearedMatch[1]) {
+        const lines = appearedMatch[1].split(/[\r\n]+/).map(s => s.trim()).filter(Boolean);
+        candidate = lines.length > 0 ? lines[lines.length - 1] : appearedMatch[1];
+    } else {
+        const nonBannerLines = candidate.split(/[\r\n]+/).map(s => s.trim()).filter(l => l && !/^(?:hp:|level:|lvl:|\d+\/\d+|try to catch|select a pokeball)/i.test(l));
+        if (nonBannerLines.length > 0) {
+            candidate = nonBannerLines[0].replace(/\s*(?:level|lvl|hp)[\s:].*$/i, '').trim();
+        }
+    }
+    candidate = candidate.replace(/^(?:ULTRABEAST|ULTRA BEASTS?|PARADOX POKEMON|PARADOX|LEGENDARY POKEMON|LEGENDARY|MEGA EVOLUTION|MEGA POKEMON|G-MAX POKEMON|GIGANTAMAX POKEMON)\s+/i, '');
+    candidate = candidate.replace(/^(?:a\s+)?wild\s+/i, '');
+    candidate = candidate.replace(/^caught\s+/i, '');
+    candidate = candidate.replace(PRELOAD_TARGET_TAG_REGEX, '').trim();
+
+    if (!candidate) return { shouldOverride: false, reason: '' };
+    if (isPreloadAlreadyGmax(candidate) || isPreloadActualMega(candidate)) {
+        return { shouldOverride: false, reason: '' };
+    }
+    if (isPreloadNonGmaxRegionalMeowth(candidate) || isPreloadNonGmaxSpecialPikachu(candidate)) {
+        return { shouldOverride: false, reason: 'Non-G-Max regional/special form' };
+    }
+
+    const VARIANT_PREFIX_REGEX = /^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i;
+    let candidateVariant = 'normal';
+    if (explicitVariant && typeof explicitVariant === 'string' && explicitVariant.trim()) {
+        candidateVariant = explicitVariant.trim().toLowerCase();
+        if (candidateVariant === 'ghost') candidateVariant = 'ghostly';
+    } else {
+        const vMatch = candidate.match(VARIANT_PREFIX_REGEX);
+        if (vMatch && vMatch[1]) {
+            candidateVariant = vMatch[1].toLowerCase();
+            if (candidateVariant === 'ghost') candidateVariant = 'ghostly';
+        }
+    }
+
+    if (Array.isArray(config.megaVariants) && config.megaVariants.length > 0) {
+        const allowed = config.megaVariants.some(v => String(v || '').toLowerCase() === candidateVariant);
+        if (!allowed) return { shouldOverride: false, reason: 'Variant unchecked for Mega/G-Max tier' };
+    }
+
+    const baseSpecies = getPreloadBaseSpecies(candidate);
+    if (!baseSpecies) return { shouldOverride: false, reason: '' };
+    const family = PRELOAD_GMAX_FAMILY_BY_MEMBER.get(baseSpecies);
+    if (!family) return { shouldOverride: false, reason: '' };
+
+    const capWord = (s) => s ? (s.charAt(0).toUpperCase() + s.slice(1)) : '';
+    const normEntryVariant = (p) => {
+        const pv = (p && p.variant) ? String(p.variant).trim().toLowerCase() : '';
+        if (pv && pv !== 'normal') return pv === 'ghost' ? 'ghostly' : pv;
+        const m = String((p && p.name) || '').trim().match(VARIANT_PREFIX_REGEX);
+        if (m && m[1]) {
+            const v = m[1].toLowerCase();
+            return v === 'ghost' ? 'ghostly' : v;
+        }
+        return 'normal';
+    };
+    const hasGmaxOwned = (targetSp, varLow) => {
+        const list = ownedCollectionByBaseSpecies.get(targetSp) || [];
+        return list.some(p => p && isPreloadAlreadyGmax(p) && normEntryVariant(p) === varLow);
+    };
+    const hasEligibleBaseOwned = (memberList, varLow) => {
+        for (let i = 0; i < memberList.length; i++) {
+            const list = ownedCollectionByBaseSpecies.get(memberList[i]) || [];
+            const found = list.some(p => {
+                if (!p) return false;
+                if (isPreloadAlreadyGmax(p) || isPreloadActualMega(p.name)) return false;
+                if (isPreloadNonGmaxRegionalMeowth(p.name) || isPreloadNonGmaxSpecialPikachu(p.name)) return false;
+                return normEntryVariant(p) === varLow;
+            });
+            if (found) return true;
+        }
+        return false;
+    };
+
+    if (baseSpecies === 'applin') {
+        const needFlapple = !hasGmaxOwned('flapple', candidateVariant) && !hasEligibleBaseOwned(['flapple'], candidateVariant);
+        const needAppletun = !hasGmaxOwned('appletun', candidateVariant) && !hasEligibleBaseOwned(['appletun'], candidateVariant);
+        if ((!needFlapple && !needAppletun) || hasEligibleBaseOwned(['applin'], candidateVariant)) {
+            return { shouldOverride: false, reason: 'G-Max or base Applin already owned' };
+        }
+        const targetSp = needFlapple ? 'flapple' : 'appletun';
+        return {
+            shouldOverride: true,
+            targetGmax: 'G-Max ' + capWord(targetSp),
+            variant: candidateVariant,
+            reason: 'Missing ' + capWord(candidateVariant) + ' G-Max ' + capWord(targetSp) + ' and no base copy in box'
+        };
+    }
+
+    const targetSp = (baseSpecies === 'flapple' || baseSpecies === 'appletun') ? baseSpecies : family.targets[0];
+    if (hasGmaxOwned(targetSp, candidateVariant)) {
+        return { shouldOverride: false, reason: 'G-Max already owned' };
+    }
+    const membersToCheck = (baseSpecies === 'flapple' || baseSpecies === 'appletun') ? [baseSpecies] : family.members;
+    if (hasEligibleBaseOwned(membersToCheck, candidateVariant)) {
+        return { shouldOverride: false, reason: 'Base line copy already in box' };
+    }
+    return {
+        shouldOverride: true,
+        targetGmax: 'G-Max ' + capWord(targetSp),
+        variant: candidateVariant,
+        reason: 'Missing ' + capWord(candidateVariant) + ' G-Max ' + capWord(targetSp) + ' and no base copy in box'
     };
 }
 
@@ -3251,7 +3423,11 @@ function scanForTargets() {
     const gmaxLinesList = gmaxLinesDisplay.map(g => g.toLowerCase());
     const startersList = ((typeof TARGETS !== "undefined" && TARGETS && TARGETS.starters) ? TARGETS.starters.map(s => s.toLowerCase()) : []);
     const rareLinesList = ((typeof TARGETS !== "undefined" && TARGETS && TARGETS.rareLines) ? TARGETS.rareLines.map(r => r.toLowerCase()) : ["slowking", "kleavor", "froslass"]);
-    const isNonGmaxMeowth = (speciesLower) => speciesLower === 'meowth' && /\b(?:alolan|galarian)\s+meowth\b/i.test(textLower);
+    const isNonGmaxMeowth = (speciesLower) => speciesLower === 'meowth' && (
+        typeof isPreloadNonGmaxRegionalMeowth === 'function'
+            ? isPreloadNonGmaxRegionalMeowth(textLower)
+            : (/\b(?:alolan|galarian)\s+meowth\b/i.test(textLower) || /\bmeowth\s*\(\s*(?:alolan|galarian)\b/i.test(textLower))
+    );
 
     // Parse wild encounter level directly from encounter container, then fallback to page
     let currentLevel = extractWildLevel(encounterBoxText);
@@ -3402,6 +3578,15 @@ function scanForTargets() {
         if (!hasExactOwned) {
             if (isNewEncounter) {
                 console.warn('[TargetEngine] PROTECTED ENCOUNTER: High-value target "' + shortName + '" protected from duplicate skip without verified exact ownership. Proceeding to target evaluation!');
+            }
+            allowEncounterSkip = false;
+        }
+    }
+    if (allowEncounterSkip && typeof shouldOverrideDuplicateForMissingGmax === 'function') {
+        const gmaxMissingCheck = shouldOverrideDuplicateForMissingGmax(encounterBoxText || pageText || shortName, detectedVariant);
+        if (gmaxMissingCheck && gmaxMissingCheck.shouldOverride) {
+            if (isNewEncounter) {
+                console.log('[TargetEngine] G-MAX MISSING OVERRIDE: "' + shortName + '" (' + gmaxMissingCheck.reason + '). Allowing catch despite Dex/duplicate indicator.');
             }
             allowEncounterSkip = false;
         }
@@ -4164,6 +4349,13 @@ function triggerTargetFound(targetName, category, variant) {
         const hasExactOwned = ownCheck && ownCheck.hasExactOwned;
         if (!hasExactOwned) {
             console.warn('[TargetEngine] PROTECTED TARGET: High-value target ' + targetName + ' (' + category + ') will NOT be skipped as duplicate without verified exact ownership. Triggering catch!');
+            allowSkip = false;
+        }
+    }
+    if (allowSkip && typeof shouldOverrideDuplicateForMissingGmax === 'function') {
+        const gmaxMissingCheck = shouldOverrideDuplicateForMissingGmax(targetName, explicitVariant);
+        if (gmaxMissingCheck && gmaxMissingCheck.shouldOverride) {
+            console.log('[TargetEngine] G-MAX MISSING OVERRIDE: ' + targetName + ' (' + gmaxMissingCheck.reason + '). Triggering catch!');
             allowSkip = false;
         }
     }
@@ -5595,10 +5787,16 @@ function runAutoCatchLifecycle() {
         const ownCatchCheck = catchTargetName ? evaluateOwnershipAndMegaEquivalence(catchTargetName) : null;
         const isDupeOnCatch = checkEncounterIsDuplicate(null, false, undefined, catchTargetName);
         if (isDupeOnCatch) {
-            clearAutoCatchSession('Uniqueness protection: ' + (ownCatchCheck && ownCatchCheck.alertMessage ? ownCatchCheck.alertMessage : 'duplicate owned'));
-            if (ownCatchCheck) renderUniquenessAlertBanner(ownCatchCheck);
-            if (ownCatchCheck) ipcRenderer.sendToHost('duplicate-owned-alert', ownCatchCheck);
-            return;
+            const gmaxCatchOverride = (typeof shouldOverrideDuplicateForMissingGmax === 'function')
+                ? shouldOverrideDuplicateForMissingGmax(catchTargetName)
+                : null;
+            if (!(gmaxCatchOverride && gmaxCatchOverride.shouldOverride)) {
+                clearAutoCatchSession('Uniqueness protection: ' + (ownCatchCheck && ownCatchCheck.alertMessage ? ownCatchCheck.alertMessage : 'duplicate owned'));
+                if (ownCatchCheck) renderUniquenessAlertBanner(ownCatchCheck);
+                if (ownCatchCheck) ipcRenderer.sendToHost('duplicate-owned-alert', ownCatchCheck);
+                return;
+            }
+            console.log('[PokePreload] G-MAX MISSING OVERRIDE on /catch/: ' + catchTargetName + ' (' + gmaxCatchOverride.reason + ')');
         }
     }
 
@@ -5700,6 +5898,19 @@ function runAutoCatchLifecycle() {
                 sessionStorage.removeItem('deluge_autocatch_target');
                 sessionStorage.removeItem('deluge_autocatch_stock');
                 sessionStorage.removeItem('deluge_autocatch_details');
+            } catch (_) {}
+            try {
+                if (Array.isArray(ownedUserCollection)) {
+                    const caughtEntry = {
+                        id: 'catch_' + Date.now(),
+                        name: caughtData.name || formatCleanPokemonName(targetName) || targetName,
+                        variant: caughtData.variant || 'Normal',
+                        level: parseInt(caughtData.level, 10) || 1
+                    };
+                    ownedUserCollection.push(caughtEntry);
+                    updateUserCollectionIndex(ownedUserCollection);
+                    sessionStorage.setItem('deluge_cached_collection', JSON.stringify(ownedUserCollection));
+                }
             } catch (_) {}
             ipcRenderer.sendToHost('autocatch-status', {
                 step: 'completed',

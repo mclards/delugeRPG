@@ -7451,6 +7451,118 @@ console.log('\n--- TEST 3AG: Full Renderer Top-to-Bottom Startup Boot Smoke Test
   console.log('[PASS] Full top-to-bottom renderer boot verified (app.js + roaming_telemetry_ui.js + evolution_ui.js, 0 TDZ/Syntax errors).');
 }
 
+// 3AH. Regional Meowth Exclusion & G-Max-Missing Duplicate Override
+console.log('\n--- TEST 3AH: Regional Meowth Exclusion & G-Max-Missing Duplicate Override ---');
+{
+  const vm = require('vm');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+
+  const extractBetween = (src, startMarker, endMarker) => {
+    const s = src.indexOf(startMarker);
+    assert(s !== -1, `3AH: missing marker ${startMarker}`);
+    const e = src.indexOf(endMarker, s);
+    assert(e !== -1, `3AH: missing end marker ${endMarker}`);
+    return src.slice(s, e);
+  };
+
+  const sandbox = {
+    Map, Set, Array, String, RegExp, Object, Math, console,
+    config: {
+      findMegasAndGigantamax: true,
+      megaTierGMax: true,
+      megaVariants: ['Normal', 'Shiny', 'Metallic', 'Ghostly', 'Dark', 'Shadow', 'Mirage', 'Chrome', 'Negative', 'Retro']
+    },
+    ownedUserCollection: [],
+    ownedCollectionByBaseSpecies: new Map(),
+    ownedExactNamesSet: new Set(),
+    ownedMegaSpeciesSet: new Set(),
+    LEGENDARY_LOWER: []
+  };
+  const ctx = vm.createContext(sandbox);
+  const helpersCode = [
+    extractBetween(preloadSrc, 'function getPreloadBaseSpecies(name)', 'function isPreloadLegendaryOrSpecial(name)'),
+    extractBetween(preloadSrc, 'function updateUserCollectionIndex(collection)', 'try {\r\n    const cachedCollRaw'),
+    extractBetween(preloadSrc, 'const PRELOAD_GMAX_FAMILIES =', 'function renderUniquenessAlertBanner(ownStatus)')
+  ].join('\n');
+  vm.runInContext(helpersCode, ctx, { filename: 'game-preload-3ah.js' });
+
+  // 1. Regional Meowth exclusion (both prefix & suffix forms)
+  assert.strictEqual(sandbox.isPreloadNonGmaxRegionalMeowth('Alolan Meowth'), true, '3AH-1: Alolan Meowth must be excluded');
+  assert.strictEqual(sandbox.isPreloadNonGmaxRegionalMeowth('Shiny Galarian Meowth'), true, '3AH-1: Shiny Galarian Meowth must be excluded');
+  assert.strictEqual(sandbox.isPreloadNonGmaxRegionalMeowth('Meowth (Alolan)'), true, '3AH-1: Meowth (Alolan) must be excluded');
+  assert.strictEqual(sandbox.isPreloadNonGmaxRegionalMeowth('Dark Meowth (Galarian)'), true, '3AH-1: Dark Meowth (Galarian) must be excluded');
+  assert.strictEqual(sandbox.isPreloadNonGmaxRegionalMeowth('Meowth'), false, '3AH-1: Standard Meowth must remain eligible');
+  assert.strictEqual(sandbox.isPreloadNonGmaxRegionalMeowth('Shiny Meowth'), false, '3AH-1: Shiny Meowth must remain eligible');
+  assert.strictEqual(sandbox.isPreloadNonGmaxRegionalMeowth('Meowth (Lv 42)'), false, '3AH-1: Meowth (Lv 42) must remain eligible');
+  assert.strictEqual(sandbox.isPreloadNonGmaxSpecialPikachu('Pikachu (Lv 42)'), false, '3AH-1: Pikachu (Lv 42) must NOT be treated as special Pikachu');
+  assert.strictEqual(sandbox.isPreloadNonGmaxSpecialPikachu('Dark Hoenn Cap Pikachu'), true, '3AH-1: Cap Pikachu must be excluded');
+  assert.strictEqual(sandbox.isPreloadNonGmaxSpecialPikachu('Pikachu (Pop Star)'), true, '3AH-1: Cosplay Pikachu must be excluded');
+
+  // 2. Empty box must NEVER override blind
+  sandbox.updateUserCollectionIndex([]);
+  assert.strictEqual(sandbox.shouldOverrideDuplicateForMissingGmax('Shiny Caterpie', 'Shiny').shouldOverride, false, '3AH-2: Empty collection must never override duplicate skip');
+
+  // 3. Populated box: missing Shiny G-Max Butterfree & no base in line -> override allowed
+  sandbox.updateUserCollectionIndex([
+    { id: '1', name: 'Normal Caterpie', variant: 'Normal', level: 50 },
+    { id: '2', name: 'Dark Hoenn Cap Pikachu', variant: 'Dark', level: 100 },
+    { id: '3', name: 'Pikachu (Pop Star)', variant: 'Normal', level: 100 },
+    { id: '4', name: 'Shiny G-Max Flapple', variant: 'Shiny', level: 100 }
+  ]);
+  const rMissing = sandbox.shouldOverrideDuplicateForMissingGmax('Shiny Caterpie', 'Shiny');
+  assert.strictEqual(rMissing.shouldOverride, true, '3AH-3: Missing Shiny G-Max Butterfree with no Shiny base should override');
+  assert.strictEqual(rMissing.targetGmax, 'G-Max Butterfree', '3AH-3: Target G-Max must be G-Max Butterfree');
+
+  // 4. Non-G-Max regional/special forms must NEVER override
+  assert.strictEqual(sandbox.shouldOverrideDuplicateForMissingGmax('Meowth (Alolan)', 'Normal').shouldOverride, false, '3AH-4: Meowth (Alolan) must not override');
+  assert.strictEqual(sandbox.shouldOverrideDuplicateForMissingGmax('Galarian Meowth', 'Normal').shouldOverride, false, '3AH-4: Galarian Meowth must not override');
+  assert.strictEqual(sandbox.shouldOverrideDuplicateForMissingGmax('Dark Hoenn Cap Pikachu', 'Dark').shouldOverride, false, '3AH-4: Cap Pikachu must not override');
+  assert.strictEqual(sandbox.shouldOverrideDuplicateForMissingGmax('Pikachu (Pop Star)', 'Normal').shouldOverride, false, '3AH-4: Cosplay Pikachu must not override');
+
+  // 5. Base copy already in box -> anti-infinite-catch guard blocks override
+  sandbox.updateUserCollectionIndex([
+    { id: '1', name: 'Shiny Butterfree', variant: 'Shiny', level: 100 },
+    { id: '2', name: 'Shiny G-Max Flapple', variant: 'Shiny', level: 100 }
+  ]);
+  assert.strictEqual(sandbox.shouldOverrideDuplicateForMissingGmax('Shiny Caterpie', 'Shiny').shouldOverride, false, '3AH-5: Existing Shiny Butterfree in box must prevent re-catching Shiny Caterpie');
+
+  // 6. G-Max already owned -> never override
+  sandbox.updateUserCollectionIndex([
+    { id: '1', name: 'Shiny G-Max Butterfree', variant: 'Shiny', level: 100 }
+  ]);
+  assert.strictEqual(sandbox.shouldOverrideDuplicateForMissingGmax('Shiny Caterpie', 'Shiny').shouldOverride, false, '3AH-6: Existing Shiny G-Max Butterfree must prevent override');
+
+  // 7. Respect megaTierGMax & megaVariants filters
+  sandbox.updateUserCollectionIndex([{ id: '1', name: 'Normal Bulbasaur', variant: 'Normal', level: 100 }]);
+  sandbox.config.megaTierGMax = false;
+  assert.strictEqual(sandbox.shouldOverrideDuplicateForMissingGmax('Shiny Caterpie', 'Shiny').shouldOverride, false, '3AH-7: Disabled megaTierGMax must block override');
+  sandbox.config.megaTierGMax = true;
+  sandbox.config.megaVariants = ['Normal'];
+  assert.strictEqual(sandbox.shouldOverrideDuplicateForMissingGmax('Shiny Caterpie', 'Shiny').shouldOverride, false, '3AH-7: Unchecked variant in megaVariants must block override');
+  sandbox.config.megaVariants = ['Normal', 'Shiny'];
+
+  // 8. Branching Applin (Flapple owned, Appletun missing)
+  sandbox.updateUserCollectionIndex([
+    { id: '1', name: 'Shiny G-Max Flapple', variant: 'Shiny', level: 100 }
+  ]);
+  const rApplin = sandbox.shouldOverrideDuplicateForMissingGmax('Shiny Applin', 'Shiny');
+  assert.strictEqual(rApplin.shouldOverride, true, '3AH-8: Shiny Applin must override when Shiny G-Max Appletun is still missing');
+  assert.strictEqual(rApplin.targetGmax, 'G-Max Appletun', '3AH-8: Applin override target should be G-Max Appletun');
+  sandbox.updateUserCollectionIndex([
+    { id: '1', name: 'Shiny G-Max Flapple', variant: 'Shiny', level: 100 },
+    { id: '2', name: 'Shiny Applin', variant: 'Shiny', level: 20 }
+  ]);
+  assert.strictEqual(sandbox.shouldOverrideDuplicateForMissingGmax('Shiny Applin', 'Shiny').shouldOverride, false, '3AH-8: Existing Shiny Applin must prevent infinite override');
+
+  // 9. Structural wiring across all 3 duplicate gates & immediate guest-side cache append
+  assert(preloadSrc.includes('isPreloadNonGmaxRegionalMeowth(textLower)'), '3AH-9: isNonGmaxMeowth must delegate to isPreloadNonGmaxRegionalMeowth');
+  const overrideCalls = (preloadSrc.match(/shouldOverrideDuplicateForMissingGmax\(/g) || []).length;
+  assert(overrideCalls >= 4, `3AH-9: Expected definition + 3 duplicate gate calls to shouldOverrideDuplicateForMissingGmax, found ${overrideCalls}`);
+  assert(preloadSrc.includes("sessionStorage.setItem('deluge_cached_collection', JSON.stringify(ownedUserCollection))"), '3AH-9: Completed catch must immediately refresh guest cached collection');
+
+  console.log('[PASS] Regional Meowth Exclusion & G-Max-Missing Duplicate Override verified across all 3 gates.');
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [

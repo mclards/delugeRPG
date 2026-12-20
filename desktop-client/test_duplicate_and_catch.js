@@ -7563,6 +7563,107 @@ console.log('\n--- TEST 3AH: Regional Meowth Exclusion & G-Max-Missing Duplicate
   console.log('[PASS] Regional Meowth Exclusion & G-Max-Missing Duplicate Override verified across all 3 gates.');
 }
 
+// 3AI. Team Edit Save CSRF Token (tok) Extraction & Stale-Token Retry
+console.log('\n--- TEST 3AI: Team Edit Save CSRF Token (tok) Extraction & Stale-Token Retry ---');
+{
+  const vm = require('vm');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+  const startIdx = preloadSrc.indexOf('let cachedTeamEditTok = ');
+  const endIdx = preloadSrc.indexOf("ipcRenderer.on('apply-team-slots'");
+  assert(startIdx !== -1 && endIdx !== -1, '3AI: Team save token helper markers must exist in game-preload.js');
+  const blockSrc = preloadSrc.slice(startIdx, endIdx);
+
+  const sampleTok = '080bc7600a3ff5bfc9c97c05246a2697';
+  const freshTok = 'f1e2d3c4b5a697887766554433221100';
+  const emitted = [];
+  const fetchCalls = [];
+  let mockFetchImpl = async () => ({ ok: true, url: 'https://www.delugerpg.com/team/edit', text: async () => '' });
+
+  const sandbox = {
+    console, Date, String, Array, RegExp, JSON, Error, encodeURIComponent, setTimeout,
+    lastKnownUserTeam: [],
+    preloadTeamSwappedAwaitingNewBattle: false,
+    lastBroadcastBattleSig: 'old',
+    checkHasCaptchaElement: () => false,
+    window: { location: { pathname: '/battle/trainer/753', href: 'https://www.delugerpg.com/battle/trainer/753', reload() {} } },
+    document: { querySelector: () => null, documentElement: { innerHTML: '<input name="tok" value="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb">' } },
+    ipcRenderer: { sendToHost: (ch, payload) => emitted.push({ ch, payload }) },
+    fetch: (url, opts) => {
+      fetchCalls.push({ url, opts });
+      return mockFetchImpl(url, opts);
+    }
+  };
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(blockSrc, ctx, { filename: 'game-preload-3ai.js' });
+
+  // 1. Token extraction patterns
+  assert.strictEqual(sandbox.extractTeamEditTokFromHtml(`<input type="hidden" name="tok" value="${sampleTok}">`), sampleTok, '3AI-1: input name=tok value=');
+  assert.strictEqual(sandbox.extractTeamEditTokFromHtml(`<input value="${sampleTok}" name="tok" type="hidden">`), sampleTok, '3AI-1: reversed input value= name=tok');
+  assert.strictEqual(sandbox.extractTeamEditTokFromHtml(`<input id="tok" value="${sampleTok}">`), sampleTok, '3AI-1: input id=tok');
+  assert.strictEqual(sandbox.extractTeamEditTokFromHtml(`<div data-tok="${sampleTok}"></div>`), sampleTok, '3AI-1: data-tok attribute');
+  assert.strictEqual(sandbox.extractTeamEditTokFromHtml(`<script>var tok = '${sampleTok}';</script>`), sampleTok, '3AI-1: JS var tok');
+  assert.strictEqual(sandbox.extractTeamEditTokFromHtml(`$.post('/ajax/team/edit/save', { tok: "${sampleTok}" })`), sampleTok, '3AI-1: JS object tok');
+  assert.strictEqual(sandbox.extractTeamEditTokFromHtml(`/ajax/team/edit/save?tok=${sampleTok}`), sampleTok, '3AI-1: query param tok');
+  assert.strictEqual(sandbox.extractTeamEditTokFromLiveDom(), '', '3AI-1: Must NEVER read tok from battle page DOM');
+
+  // 2. Async end-to-end tests: off-/team/edit fetch, stale-token retry, captcha redirect
+  (async () => {
+    // 2a. Save from /battle/trainer/753 fetches /team/edit tok and sends mem[] + tok
+    emitted.length = 0; fetchCalls.length = 0;
+    mockFetchImpl = async (url, opts) => {
+      if (url === '/team/edit') {
+        return { ok: true, url: 'https://www.delugerpg.com/team/edit', text: async () => `<script>var tok = '${sampleTok}';</script>` };
+      }
+      if (url === '/ajax/team/edit/save') {
+        return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"success"}' };
+      }
+      throw new Error('Unexpected fetch URL: ' + url);
+    };
+    await sandbox.executeSlotAssignment(['yyYDpm', 'fypcSw'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
+    const post1 = fetchCalls.find(c => c.url === '/ajax/team/edit/save');
+    assert(post1 && post1.opts && post1.opts.body === `mem[]=yyYDpm&mem[]=fypcSw&tok=${sampleTok}`, '3AI-2: Must include fetched /team/edit tok in POST body');
+    assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === true), '3AI-2: Must emit team-apply-complete success=true');
+
+    // 2b. Stale cached token returns {"status":"error"} -> forces fresh /team/edit fetch & retries ONCE
+    emitted.length = 0; fetchCalls.length = 0;
+    let saveAttempts = 0;
+    mockFetchImpl = async (url, opts) => {
+      if (url === '/team/edit') {
+        return { ok: true, url: 'https://www.delugerpg.com/team/edit', text: async () => `<input type="hidden" name="tok" value="${freshTok}">` };
+      }
+      if (url === '/ajax/team/edit/save') {
+        saveAttempts++;
+        if (saveAttempts === 1) {
+          assert(opts.body.endsWith(`&tok=${sampleTok}`), '3AI-3: First attempt uses cached tok');
+          return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"error"}' };
+        }
+        assert(opts.body.endsWith(`&tok=${freshTok}`), '3AI-3: Retry attempt uses fresh tok');
+        return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"success"}' };
+      }
+      throw new Error('Unexpected fetch URL: ' + url);
+    };
+    await sandbox.executeSlotAssignment(['yyYDpm'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
+    assert.strictEqual(saveAttempts, 2, '3AI-3: Must retry exactly once with fresh token');
+    assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === true), '3AI-3: Retry must complete with success=true');
+
+    // 2c. Captcha redirect when fetching /team/edit emits unlock-detected + captchaDetected=true
+    emitted.length = 0; fetchCalls.length = 0;
+    vm.runInContext("cachedTeamEditTok = ''; cachedTeamEditTokAt = 0;", ctx);
+    mockFetchImpl = async () => ({
+      ok: true,
+      url: 'https://www.delugerpg.com/unlock',
+      text: async () => '<div class="cf-turnstile"></div>'
+    });
+    await sandbox.executeSlotAssignment(['yyYDpm'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
+    assert(emitted.some(e => e.ch === 'unlock-detected'), '3AI-4: Captcha redirect on /team/edit must emit unlock-detected');
+    assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === false && e.payload.captchaDetected === true), '3AI-4: Must emit team-apply-complete with captchaDetected=true');
+    console.log('[PASS] Team Edit Save CSRF Token (tok) Extraction, Stale-Token Retry & Captcha Guard verified.');
+  })().catch(err => {
+    console.error('[FAIL] TEST 3AI async error:', err);
+    process.exit(1);
+  });
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [

@@ -6550,7 +6550,7 @@ async function runAppUpdateCheck(options = {}) {
     if (!isStartup && updateModal) showModal(updateModal);
     return null;
   }
-  let fallbackVer = '1.4.42';
+  let fallbackVer = '1.4.43';
   try {
     const pkg = require('./package.json');
     if (pkg && pkg.version) fallbackVer = pkg.version;

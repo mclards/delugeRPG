@@ -1,6 +1,6 @@
 {
   "name": "delugerpg-desktop-client",
-  "version": "1.4.45",
+  "version": "1.4.46",
   "description": "Standalone Stealth Desktop Client for DelugeRPG",
   "main": "main.js",
   "scripts": {
@@ -63,7 +63,6 @@
       "gym_leaders.json",
       "skills_database.json",
       "type_chart_database.json",
-      "user_collection.json",
       "daily_catch_log.json",
       "daily_safety_log.json",
       "favorite_trainers.json",

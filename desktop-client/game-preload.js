@@ -1437,6 +1437,10 @@ ipcRenderer.on('purge-stale-transient-flags', (event, data) => {
     if (typeof clearGmaxEvolveFlow === 'function') {
         clearGmaxEvolveFlow(null, false);
     }
+    if (typeof verifiedTeamEditTok !== 'undefined') verifiedTeamEditTok = '';
+    if (typeof verifiedTeamEditTokParam !== 'undefined') verifiedTeamEditTokParam = 'tok';
+    if (typeof verifiedTeamEditEndpoint !== 'undefined') verifiedTeamEditEndpoint = '/ajax/team/edit/save';
+    if (typeof verifiedTeamEditTokAt !== 'undefined') verifiedTeamEditTokAt = 0;
 });
 
 ipcRenderer.on('set-anchor-map', (event, data) => {
@@ -6758,9 +6762,19 @@ ipcRenderer.on('start-scan-trainer-rosters', async (event, data) => {
 });
 
 let verifiedTeamEditTok = '';
+let verifiedTeamEditTokParam = 'tok';
+let verifiedTeamEditEndpoint = '/ajax/team/edit/save';
 let verifiedTeamEditTokAt = 0;
+let lastTeamChangeContract = { endpoint: '/ajax/team/edit/save', paramName: 'tok', varName: 'teammovetok' };
 const VERIFIED_TEAM_TOK_TTL_MS = 15 * 60 * 1000;
 const MAX_TEAM_SAVE_ATTEMPTS = 4;
+const TEAM_TOK_VALUE_RE = /^[a-zA-Z0-9_~./+=-]{4,256}$/;
+const TEAM_TOK_BLOCKLIST = new Set([
+    'true', 'false', 'null', 'undefined', 'none', 'error', 'success', 'function',
+    'return', 'window', 'document', 'tok', 'teammovetok', 'logouttok', 'save',
+    'team', 'edit', 'post', 'ajax', 'json', 'html', 'text', 'utf8', 'button',
+    'submit', 'hidden', 'mismatch', 'atleast1', 'dberror'
+]);
 
 function isTeamResponseCaptcha(url, lowerText) {
     const u = String(url || '').toLowerCase();
@@ -6778,9 +6792,20 @@ function isTeamResponseCaptcha(url, lowerText) {
     );
 }
 
+function escapeRegExpLiteral(str) {
+    return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isValidTeamTok(rawVal) {
+    const val = String(rawVal || '').trim();
+    if (!TEAM_TOK_VALUE_RE.test(val)) return false;
+    if (TEAM_TOK_BLOCKLIST.has(val.toLowerCase())) return false;
+    return true;
+}
+
 function addTeamTokCandidate(list, rawVal) {
     const val = String(rawVal || '').trim();
-    if (!/^[a-zA-Z0-9_-]{12,128}$/.test(val)) return;
+    if (!isValidTeamTok(val)) return;
     if (list.indexOf(val) !== -1) return;
     if (list.length >= 8) return;
     list.push(val);
@@ -6790,6 +6815,44 @@ function sanitizeHtmlForTeamTokScan(html) {
     return String(html || '')
         .replace(/gravatar\.com\/avatar\/[a-f0-9]+/gi, 'gravatar.com/avatar/REDACTED')
         .replace(/window\.__CF\$cv\$params\s*=\s*\{[^}]*\}/gi, '');
+}
+
+function extractTeamChangeScriptUrlFromHtml(html) {
+    const m = String(html || '').match(/<script[^>]+src=["']((?:https:)?\/\/(?:assets|www)\.delugerpg\.com\/[^"']*teamchange\.js(?:\?[^"']*)?|\/[^"']*teamchange\.js(?:\?[^"']*)?)["']/i);
+    if (!m || !m[1]) return '';
+    if (m[1].startsWith('//')) return 'https:' + m[1];
+    if (m[1].startsWith('/')) return 'https://www.delugerpg.com' + m[1];
+    return m[1];
+}
+
+async function resolveTeamChangeContractFromHtml(html) {
+    const scriptUrl = extractTeamChangeScriptUrlFromHtml(html);
+    if (!scriptUrl) return lastTeamChangeContract;
+    try {
+        if (typeof ipcRenderer !== 'undefined' && ipcRenderer && typeof ipcRenderer.invoke === 'function') {
+            const res = await ipcRenderer.invoke('inspect-teamchange-script', scriptUrl);
+            if (res && res.ok && res.contract && res.contract.varName) {
+                lastTeamChangeContract = {
+                    endpoint: res.contract.endpoint || '/ajax/team/edit/save',
+                    paramName: res.contract.paramName || 'tok',
+                    varName: res.contract.varName || 'teammovetok'
+                };
+            }
+        }
+    } catch (_) {}
+    return lastTeamChangeContract;
+}
+
+function buildNamedVarTokPatterns(varName) {
+    const v = escapeRegExpLiteral(varName);
+    if (!v) return [];
+    return [
+        new RegExp('(?:^|[^a-zA-Z0-9_$])(?:(?:var|let|const)\\s+|window\\.)?' + v + '\\s*[:=]\\s*["\'`]([a-zA-Z0-9_~./+=-]{4,256})["\'`]', 'gi'),
+        new RegExp('["\']' + v + '["\']\\s*(?:\\]\\s*=|[:=])\\s*["\'`]([a-zA-Z0-9_~./+=-]{4,256})["\'`]', 'gi'),
+        new RegExp('<input[^>]*\\b(?:name|id)=["\']' + v + '["\'][^>]*\\bvalue=["\']([a-zA-Z0-9_~./+=-]{4,256})["\']', 'gi'),
+        new RegExp('<input[^>]*\\bvalue=["\']([a-zA-Z0-9_~./+=-]{4,256})["\'][^>]*\\b(?:name|id)=["\']' + v + '["\']', 'gi'),
+        new RegExp('\\bdata-' + v + '=["\']([a-zA-Z0-9_~./+=-]{4,256})["\']', 'gi')
+    ];
 }
 
 function collectPatternMatches(slice, patterns, list, anchorOffset) {
@@ -6818,45 +6881,48 @@ function collectPatternMatches(slice, patterns, list, anchorOffset) {
 function collectTeamTokMatchesFromSlice(slice, list, anchorOffset) {
     if (!slice) return;
     const patterns = [
-        /<input[^>]*\bname=["']tok["'][^>]*\bvalue=["']([a-zA-Z0-9_-]{12,128})["']/gi,
-        /<input[^>]*\bvalue=["']([a-zA-Z0-9_-]{12,128})["'][^>]*\bname=["']tok["']/gi,
-        /<input[^>]*\bid=["']tok["'][^>]*\bvalue=["']([a-zA-Z0-9_-]{12,128})["']/gi,
-        /<input[^>]*\bvalue=["']([a-zA-Z0-9_-]{12,128})["'][^>]*\bid=["']tok["']/gi,
-        /\bdata-tok=["']([a-zA-Z0-9_-]{12,128})["']/gi,
-        /(?:var|let|const)\s+tok\s*=\s*["']([a-f0-9]{16,64})["']/gi,
-        /(?:^|[^a-zA-Z0-9_])["']?tok["']?\s*[:=]\s*["']([a-f0-9]{16,64})["']/gi,
-        /[?&]tok=([a-f0-9]{16,64})\b/gi,
-        /\bSaveState\s*\([^)]*["']([a-f0-9]{16,64})["']/gi,
-        /<meta[^>]*\bname=["']csrf-token["'][^>]*\bcontent=["']([a-zA-Z0-9_-]{12,128})["']/gi
+        /<input[^>]*\bname=["']tok["'][^>]*\bvalue=["']([a-zA-Z0-9_~./+=-]{4,256})["']/gi,
+        /<input[^>]*\bvalue=["']([a-zA-Z0-9_~./+=-]{4,256})["'][^>]*\bname=["']tok["']/gi,
+        /<input[^>]*\bid=["']tok["'][^>]*\bvalue=["']([a-zA-Z0-9_~./+=-]{4,256})["']/gi,
+        /<input[^>]*\bvalue=["']([a-zA-Z0-9_~./+=-]{4,256})["'][^>]*\bid=["']tok["']/gi,
+        /\bdata-tok=["']([a-zA-Z0-9_~./+=-]{4,256})["']/gi,
+        /(?:var|let|const)\s+tok\s*=\s*["'`]([a-zA-Z0-9_~./+=-]{4,256})["'`]/gi,
+        /(?:^|[^a-zA-Z0-9_])["']?tok["']?\s*[:=]\s*["'`]([a-zA-Z0-9_~./+=-]{4,256})["'`]/gi,
+        /[?&]tok=([a-zA-Z0-9_~./+=-]{4,256})\b/gi,
+        /\bSaveState\s*\([^)]*["'`]([a-zA-Z0-9_~./+=-]{4,256})["'`]/gi,
+        /<meta[^>]*\bname=["']csrf-token["'][^>]*\bcontent=["']([a-zA-Z0-9_~./+=-]{4,256})["']/gi
     ];
     collectPatternMatches(slice, patterns, list, anchorOffset);
 }
 
-function extractTeamEditTokCandidatesFromHtml(html) {
+function extractTeamEditTokCandidatesFromHtml(html, dynamicSpec) {
     if (!html) return [];
     const cleaned = sanitizeHtmlForTeamTokScan(html);
     const cleanedLower = cleaned.toLowerCase();
     const candidates = [];
 
-    // Tier 0: Exact DelugeRPG teammovetok variable/selector (confirmed from teamchange.js and yourteam.js)
-    const teamMoveTokPatterns = [
-        /\b(?:window\.)?teammovetok\s*[:=]\s*["']([a-zA-Z0-9_-]{12,128})["']/gi,
-        /["']teammovetok["']\s*[:=]\s*["']([a-zA-Z0-9_-]{12,128})["']/gi,
-        /<input[^>]*\b(?:name|id)=["']teammovetok["'][^>]*\bvalue=["']([a-zA-Z0-9_-]{12,128})["']/gi,
-        /<input[^>]*\bvalue=["']([a-zA-Z0-9_-]{12,128})["'][^>]*\b(?:name|id)=["']teammovetok["']/gi,
-        /\bdata-teammovetok=["']([a-zA-Z0-9_-]{12,128})["']/gi,
-        /\/team\/move\/(?:up|down)\/[^/"'&\s]+\/tok\/([a-zA-Z0-9_-]{12,128})/gi
-    ];
+    // Tier 0A: Dynamic variable discovered from live teamchange.js
+    const dynVar = (dynamicSpec && typeof dynamicSpec.varName === 'string' && dynamicSpec.varName.trim())
+        ? dynamicSpec.varName.trim()
+        : '';
+    if (dynVar && dynVar.toLowerCase() !== 'teammovetok' && dynVar.toLowerCase() !== 'logouttok' && /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(dynVar)) {
+        collectPatternMatches(cleaned, buildNamedVarTokPatterns(dynVar), candidates);
+    }
+
+    // Tier 0B: Confirmed DelugeRPG teammovetok variable/selector (teamchange.js and yourteam.js)
+    const teamMoveTokPatterns = buildNamedVarTokPatterns('teammovetok').concat([
+        /\/team\/move\/(?:up|down)\/[^/"'&\s]+\/tok\/([a-zA-Z0-9_~./+=-]{4,256})/gi
+    ]);
     collectPatternMatches(cleaned, teamMoveTokPatterns, candidates);
 
-    // Tier 1: Named team-save token variables (defensive fallback)
+    // Tier 1: Named team-save token variables (excludes logouttok)
     const namedTeamTokPatterns = [
-        /\b(?:window\.)?(?:team[a-z0-9_]*tok[a-z0-9_]*|savetok|save_tok)\s*[:=]\s*["']([a-zA-Z0-9_-]{12,128})["']/gi,
-        /["'](?:team[a-z0-9_]*tok[a-z0-9_]*|savetok|save_tok)["']\s*[:=]\s*["']([a-zA-Z0-9_-]{12,128})["']/gi
+        /(?:^|[^a-zA-Z0-9_$])(?:(?:var|let|const)\s+|window\.)?(?:team[a-z0-9_]*tok[a-z0-9_]*|savetok|save_tok)\s*[:=]\s*["'`]([a-zA-Z0-9_~./+=-]{4,256})["'`]/gi,
+        /["'](?:team[a-z0-9_]*tok[a-z0-9_]*|savetok|save_tok)["']\s*(?:\]\s*=|[:=])\s*["'`]([a-zA-Z0-9_~./+=-]{4,256})["'`]/gi
     ];
     collectPatternMatches(cleaned, namedTeamTokPatterns, candidates);
 
-    // Tier 2: Explicit tok fallback (no generic 32-hex scanning)
+    // Tier 2: Explicit tok fallback (no generic hex scanning, strict boundaries exclude logouttok)
     let contentStart = cleanedLower.indexOf('id="col2"');
     if (contentStart === -1) contentStart = cleanedLower.indexOf("id='col2'");
     if (contentStart === -1) contentStart = cleanedLower.indexOf('change team');
@@ -6884,12 +6950,12 @@ function extractTeamEditTokCandidatesFromHtml(html) {
     return candidates;
 }
 
-function extractTeamEditTokFromHtml(html) {
-    const list = extractTeamEditTokCandidatesFromHtml(html);
+function extractTeamEditTokFromHtml(html, dynamicSpec) {
+    const list = extractTeamEditTokCandidatesFromHtml(html, dynamicSpec);
     return list.length > 0 ? list[0] : '';
 }
 
-function extractTeamEditTokCandidatesFromLiveDom() {
+function extractTeamEditTokCandidatesFromLiveDom(dynamicSpec) {
     const list = [];
     try {
         const curPath = ((window.location && window.location.pathname) || '').toLowerCase();
@@ -6897,11 +6963,15 @@ function extractTeamEditTokCandidatesFromLiveDom() {
         const isTeamEditPage = curPath.indexOf('/team/edit') !== -1;
         if (!isTeamPage && !isTeamEditPage) return list;
 
+        const spec = dynamicSpec || lastTeamChangeContract;
+        if (spec && spec.varName && typeof window !== 'undefined' && window && typeof window[spec.varName] === 'string') {
+            addTeamTokCandidate(list, window[spec.varName]);
+        }
         if (typeof window !== 'undefined' && window && typeof window.teammovetok === 'string') {
             addTeamTokCandidate(list, window.teammovetok);
         }
         if (typeof document !== 'undefined' && document && document.documentElement && document.documentElement.innerHTML) {
-            const htmlCands = extractTeamEditTokCandidatesFromHtml(document.documentElement.innerHTML);
+            const htmlCands = extractTeamEditTokCandidatesFromHtml(document.documentElement.innerHTML, spec);
             for (let i = 0; i < htmlCands.length; i++) addTeamTokCandidate(list, htmlCands[i]);
         }
         if (isTeamEditPage) {
@@ -6916,7 +6986,7 @@ function extractTeamEditTokCandidatesFromLiveDom() {
             if (typeof window !== 'undefined' && window && typeof window.SaveState === 'function') {
                 collectTeamTokMatchesFromSlice(sanitizeHtmlForTeamTokScan(window.SaveState.toString()), list);
             }
-            if (typeof window !== 'undefined' && window && typeof window.tok === 'string' && /^[a-f0-9]{16,64}$/i.test(window.tok.trim())) {
+            if (typeof window !== 'undefined' && window && typeof window.tok === 'string' && isValidTeamTok(window.tok.trim())) {
                 addTeamTokCandidate(list, window.tok.trim());
             }
         }
@@ -6941,32 +7011,86 @@ async function fetchTeamEditPageCandidates(pagePath, isAjaxPartial) {
     if (finalUrl.indexOf('/login') !== -1 || lowerHtml.indexOf('session timed out') !== -1) {
         return { candidates: [], sessionExpired: true };
     }
+    const contract = (pagePath === '/team/edit')
+        ? await resolveTeamChangeContractFromHtml(html)
+        : lastTeamChangeContract;
+    const candidates = extractTeamEditTokCandidatesFromHtml(html, contract);
+    if (candidates.length === 0) {
+        console.warn('[PokePreload] No team token extracted from ' + pagePath + ' (len=' + html.length +
+            ', hasTeammovetok=' + lowerHtml.indexOf('teammovetok') +
+            ', hasSaveState=' + lowerHtml.indexOf('savestate') +
+            ', scriptUrl=' + (extractTeamChangeScriptUrlFromHtml(html) ? 'yes' : 'no') + ')');
+    }
     return {
-        candidates: extractTeamEditTokCandidatesFromHtml(html),
+        candidates: candidates,
+        contract: contract,
         source: 'fetch:' + pagePath
     };
 }
 
 async function fetchTeamEditTokCandidates(forceFresh = false) {
     if (!forceFresh && verifiedTeamEditTok && (Date.now() - verifiedTeamEditTokAt) < VERIFIED_TEAM_TOK_TTL_MS) {
-        return { candidates: [verifiedTeamEditTok], fromVerifiedCache: true, fromLiveDom: false, source: 'verified-cache' };
+        return {
+            candidates: [verifiedTeamEditTok],
+            paramName: verifiedTeamEditTokParam || lastTeamChangeContract.paramName || 'tok',
+            endpoint: verifiedTeamEditEndpoint || lastTeamChangeContract.endpoint || '/ajax/team/edit/save',
+            fromVerifiedCache: true,
+            fromLiveDom: false,
+            source: 'verified-cache'
+        };
     }
 
     if (!forceFresh) {
-        const liveCands = extractTeamEditTokCandidatesFromLiveDom();
+        const liveCands = extractTeamEditTokCandidatesFromLiveDom(lastTeamChangeContract);
         if (liveCands.length > 0) {
             const curPath = ((window.location && window.location.pathname) || '').toLowerCase();
-            return { candidates: liveCands, fromVerifiedCache: false, fromLiveDom: true, source: 'dom:' + curPath };
+            return {
+                candidates: liveCands,
+                paramName: lastTeamChangeContract.paramName || 'tok',
+                endpoint: lastTeamChangeContract.endpoint || '/ajax/team/edit/save',
+                fromVerifiedCache: false,
+                fromLiveDom: true,
+                source: 'dom:' + curPath
+            };
         }
     }
 
     try {
         const primary = await fetchTeamEditPageCandidates('/team/edit', false);
         if (primary.captchaDetected || primary.sessionExpired) return primary;
-        return { candidates: primary.candidates, fromVerifiedCache: false, fromLiveDom: false, source: primary.source || 'fetch:/team/edit' };
+        const primaryContract = primary.contract || lastTeamChangeContract;
+        return {
+            candidates: primary.candidates,
+            paramName: primaryContract.paramName || 'tok',
+            endpoint: primaryContract.endpoint || '/ajax/team/edit/save',
+            fromVerifiedCache: false,
+            fromLiveDom: false,
+            source: primary.source || 'fetch:/team/edit'
+        };
     } catch (err) {
         return { candidates: [], fromVerifiedCache: false, fromLiveDom: false, error: (err && err.message) ? err.message : String(err) };
     }
+}
+
+async function fetchObservedTeamSaveTokens() {
+    try {
+        if (typeof ipcRenderer !== 'undefined' && ipcRenderer && typeof ipcRenderer.invoke === 'function') {
+            const rows = await ipcRenderer.invoke('get-observed-team-tokens');
+            if (Array.isArray(rows)) {
+                return rows.filter(r => r && r.value && isValidTeamTok(r.value));
+            }
+        }
+    } catch (_) {}
+    return [];
+}
+
+function reportTeamTokenResultSafe(token, paramName, valid) {
+    try {
+        if (typeof ipcRenderer !== 'undefined' && ipcRenderer && typeof ipcRenderer.invoke === 'function') {
+            const p = ipcRenderer.invoke('report-team-token-result', { token: token, paramName: paramName || 'tok', valid: Boolean(valid) });
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+    } catch (_) {}
 }
 
 async function fetchTeamPageFallbackCandidates() {
@@ -6993,9 +7117,11 @@ async function executeSlotAssignment(ids, pokes) {
 
     const basePostBody = ids.map(id => 'mem[]=' + encodeURIComponent(id)).join('&');
 
-    const postSave = async (tokVal) => {
-        const body = tokVal ? (basePostBody + '&tok=' + encodeURIComponent(tokVal)) : basePostBody;
-        const res = await fetch('/ajax/team/edit/save', {
+    const postSave = async (tokVal, paramNameOverride, endpointOverride) => {
+        const paramName = paramNameOverride || lastTeamChangeContract.paramName || 'tok';
+        const endpoint = endpointOverride || lastTeamChangeContract.endpoint || '/ajax/team/edit/save';
+        const body = tokVal ? (basePostBody + '&' + encodeURIComponent(paramName) + '=' + encodeURIComponent(tokVal)) : basePostBody;
+        const res = await fetch(endpoint, {
             method: 'POST',
             credentials: 'include',
             headers: {
@@ -7037,18 +7163,24 @@ async function executeSlotAssignment(ids, pokes) {
         let attempts = 0;
         let success = false;
         let lastRespText = '';
+        let lastFatalStatus = '';
 
-        const tryTokenList = async (tokList, sourceLabel) => {
+        const tryTokenList = async (tokList, sourceLabel, paramNameOverride, endpointOverride) => {
+            const activeParam = paramNameOverride || lastTeamChangeContract.paramName || 'tok';
+            const activeEndpoint = endpointOverride || lastTeamChangeContract.endpoint || '/ajax/team/edit/save';
             for (let i = 0; i < tokList.length; i++) {
                 if (attempts >= MAX_TEAM_SAVE_ATTEMPTS) return 'CONTINUE';
-                const tok = tokList[i];
-                if (!tok || triedTokens.has(tok)) continue;
-                triedTokens.add(tok);
-                const masked = tok.slice(0, 6) + '...';
-                triedMasked.push(masked);
+                const item = tokList[i];
+                const tok = (item && typeof item === 'object') ? String(item.value || '') : String(item || '');
+                const itemParam = (item && typeof item === 'object' && item.paramName) ? String(item.paramName) : activeParam;
+                const dedupKey = itemParam + ':' + tok;
+                if (!tok || triedTokens.has(dedupKey)) continue;
+                triedTokens.add(dedupKey);
+                const masked = tok.slice(0, 4) + '...';
+                triedMasked.push(itemParam + '=' + masked);
                 attempts++;
-                console.log('[PokePreload] Team save attempt ' + attempts + ' (' + sourceLabel + '): ' + masked);
-                const resp = await postSave(tok);
+                console.log('[PokePreload] Team save attempt ' + attempts + ' (' + sourceLabel + '): ' + itemParam + '=' + masked);
+                const resp = await postSave(tok, itemParam, activeEndpoint);
                 lastRespText = resp.text;
                 console.log('[PokePreload] Direct team save response:', resp.text);
                 const hitCaptchaRedirect = isTeamResponseCaptcha(resp.url, resp.text);
@@ -7059,13 +7191,23 @@ async function executeSlotAssignment(ids, pokes) {
                 const saveStatus = classifyTeamSaveResponse(resp.text);
                 if (saveStatus === 'SUCCESS') {
                     verifiedTeamEditTok = tok;
+                    verifiedTeamEditTokParam = itemParam;
+                    verifiedTeamEditEndpoint = activeEndpoint;
                     verifiedTeamEditTokAt = Date.now();
+                    reportTeamTokenResultSafe(tok, itemParam, true);
                     success = true;
                     return 'SUCCESS';
                 }
                 if (saveStatus === 'FATAL') {
+                    try {
+                        const parsed = JSON.parse(resp.text);
+                        lastFatalStatus = (parsed && parsed.status) ? String(parsed.status) : 'fatal';
+                    } catch (_) {
+                        lastFatalStatus = 'fatal';
+                    }
                     return 'FATAL';
                 }
+                reportTeamTokenResultSafe(tok, itemParam, false);
                 if (verifiedTeamEditTok === tok) {
                     verifiedTeamEditTok = '';
                     verifiedTeamEditTokAt = 0;
@@ -7074,18 +7216,25 @@ async function executeSlotAssignment(ids, pokes) {
             return 'CONTINUE';
         };
 
-        // 1. Try verified cache, live /team or /team/edit DOM, or fresh /team/edit fetch
+        // 1. Try verified cache, live /team or /team/edit DOM, or fresh /team/edit fetch (with dynamic teamchange.js contract)
         const initial = await fetchTeamEditTokCandidates(false);
         if (initial && initial.captchaDetected) {
             emitCaptchaAbort(initial.url);
             return;
         }
         if (initial && initial.sessionExpired) {
+            verifiedTeamEditTok = '';
+            verifiedTeamEditTokAt = 0;
             ipcRenderer.sendToHost('team-apply-complete', { success: false, error: 'Session timed out - please log in again' });
             return;
         }
 
-        let outcome = await tryTokenList((initial && initial.candidates) || [], (initial && initial.source) || '/team/edit');
+        let outcome = await tryTokenList(
+            (initial && initial.candidates) || [],
+            (initial && initial.source) || '/team/edit',
+            initial && initial.paramName,
+            initial && initial.endpoint
+        );
         if (outcome === 'CAPTCHA') return;
 
         // 2. If verified cache or live DOM token was stale, force-fetch fresh candidates from /team/edit
@@ -7096,14 +7245,30 @@ async function executeSlotAssignment(ids, pokes) {
                 return;
             }
             if (refreshed && refreshed.sessionExpired) {
+                verifiedTeamEditTok = '';
+                verifiedTeamEditTokAt = 0;
                 ipcRenderer.sendToHost('team-apply-complete', { success: false, error: 'Session timed out - please log in again' });
                 return;
             }
-            outcome = await tryTokenList((refreshed && refreshed.candidates) || [], (refreshed && refreshed.source) || 'refresh:/team/edit');
+            outcome = await tryTokenList(
+                (refreshed && refreshed.candidates) || [],
+                (refreshed && refreshed.source) || 'refresh:/team/edit',
+                refreshed && refreshed.paramName,
+                refreshed && refreshed.endpoint
+            );
             if (outcome === 'CAPTCHA') return;
         }
 
-        // 3. Fallback: fetch /team (which also embeds teammovetok for yourteam.js)
+        // 3. Fallback: try passively observed wire token(s) captured by main.js
+        if (!success && outcome !== 'FATAL' && attempts < MAX_TEAM_SAVE_ATTEMPTS) {
+            const observed = await fetchObservedTeamSaveTokens();
+            if (observed.length > 0) {
+                outcome = await tryTokenList(observed, 'observed-wire', lastTeamChangeContract.paramName, lastTeamChangeContract.endpoint);
+                if (outcome === 'CAPTCHA') return;
+            }
+        }
+
+        // 4. Fallback: fetch /team (which also embeds teammovetok for yourteam.js)
         if (!success && outcome !== 'FATAL' && attempts < MAX_TEAM_SAVE_ATTEMPTS) {
             const fallback = await fetchTeamPageFallbackCandidates();
             if (fallback && fallback.captchaDetected) {
@@ -7111,14 +7276,21 @@ async function executeSlotAssignment(ids, pokes) {
                 return;
             }
             if (fallback && fallback.sessionExpired) {
+                verifiedTeamEditTok = '';
+                verifiedTeamEditTokAt = 0;
                 ipcRenderer.sendToHost('team-apply-complete', { success: false, error: 'Session timed out - please log in again' });
                 return;
             }
-            outcome = await tryTokenList((fallback && fallback.candidates) || [], (fallback && fallback.source) || 'fetch:/team');
+            outcome = await tryTokenList(
+                (fallback && fallback.candidates) || [],
+                (fallback && fallback.source) || 'fetch:/team',
+                lastTeamChangeContract.paramName,
+                lastTeamChangeContract.endpoint
+            );
             if (outcome === 'CAPTCHA') return;
         }
 
-        // 4. Last-resort tokenless attempt only if zero token candidates were found anywhere
+        // 5. Last-resort tokenless attempt only if zero token candidates were found anywhere
         if (!success && outcome !== 'FATAL' && attempts === 0) {
             attempts++;
             const resp = await postSave('');
@@ -7161,15 +7333,70 @@ async function executeSlotAssignment(ids, pokes) {
                     try { window.location.reload(); } catch (_) {}
                 }, 350);
             }
+        } else if (outcome === 'FATAL') {
+            console.warn('[PokePreload] Team save fatal status (' + lastFatalStatus + '):', lastRespText);
+            ipcRenderer.sendToHost('team-apply-complete', {
+                success: false,
+                allowNativeFallback: false,
+                fatalStatus: lastFatalStatus,
+                error: 'Save failed: ' + lastRespText
+            });
         } else {
             console.warn('[PokePreload] All team save token candidates failed:', triedMasked.join(', '));
-            ipcRenderer.sendToHost('team-apply-complete', { success: false, error: 'Save failed: ' + lastRespText });
+            ipcRenderer.sendToHost('team-apply-complete', {
+                success: false,
+                allowNativeFallback: true,
+                error: 'Save failed: ' + lastRespText
+            });
         }
     } catch (err) {
         console.error('[PokePreload] Team save error:', err);
-        ipcRenderer.sendToHost('team-apply-complete', { success: false, error: err.message });
+        ipcRenderer.sendToHost('team-apply-complete', {
+            success: false,
+            allowNativeFallback: true,
+            error: err.message
+        });
     }
 }
+
+ipcRenderer.on('sync-verified-team-token', (event, data) => {
+    try {
+        const tok = data && typeof data.token === 'string' ? data.token.trim() : '';
+        if (tok && isValidTeamTok(tok)) {
+            verifiedTeamEditTok = tok;
+            verifiedTeamEditTokParam = (data.paramName && String(data.paramName).trim()) || 'tok';
+            verifiedTeamEditEndpoint = (data.endpoint && String(data.endpoint).trim()) || '/ajax/team/edit/save';
+            verifiedTeamEditTokAt = Date.now();
+        }
+    } catch (_) {}
+});
+
+ipcRenderer.on('sync-native-team-saved', (event, data) => {
+    try {
+        const pokes = (data && Array.isArray(data.pokemons)) ? data.pokemons : [];
+        if (pokes.length > 0) {
+            lastKnownUserTeam = pokes.map((p, idx) => {
+                const hasNumLvl = Boolean(p && typeof p.level === 'number' && !isNaN(p.level) && p.level > 0);
+                const lvl = hasNumLvl ? p.level : 100;
+                const maxHp = lvl * 4;
+                return {
+                    id: p ? p.id : undefined,
+                    name: p ? p.name : '',
+                    variant: (p && p.variant) ? p.variant : 'Normal',
+                    types: (p && Array.isArray(p.types) && p.types.length > 0) ? p.types.slice() : ['Normal'],
+                    level: lvl,
+                    levelKnown: hasNumLvl,
+                    hp: maxHp,
+                    maxHp: maxHp,
+                    isFainted: false,
+                    index: idx
+                };
+            });
+        }
+        preloadTeamSwappedAwaitingNewBattle = true;
+        lastBroadcastBattleSig = null;
+    } catch (_) {}
+});
 
 ipcRenderer.on('apply-team-slots', (event, data) => {
     const ids = (data && data.pokemonIds) || [];

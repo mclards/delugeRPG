@@ -3,6 +3,7 @@
 // Strictly 100% 7-bit clean ASCII.
 
 const https = require('https');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -84,8 +85,94 @@ function selectReleaseAsset(assets, mode = 'nsis') {
   return {
     name: String(chosen.name).trim(),
     size: typeof chosen.size === 'number' ? chosen.size : 0,
-    downloadUrl: String(chosen.browser_download_url).trim()
+    downloadUrl: String(chosen.browser_download_url).trim(),
+    digest: typeof chosen.digest === 'string' ? chosen.digest.trim() : ''
   };
+}
+
+function verifyDownloadedExecutable(filePath, expectedSize = 0, expectedDigest = '') {
+  return new Promise((resolve, reject) => {
+    let st;
+    try {
+      st = fs.statSync(filePath);
+    } catch (err) {
+      return reject(new Error('Downloaded update file missing: ' + err.message));
+    }
+    if (!st.isFile() || st.size < 1024 * 1024) {
+      return reject(new Error(`Downloaded update file is too small or invalid (${st.size} bytes)`));
+    }
+    if (expectedSize > 0 && st.size !== expectedSize) {
+      return reject(new Error(`Downloaded size mismatch (${st.size} vs ${expectedSize} bytes)`));
+    }
+    let fd = null;
+    try {
+      const hdr = Buffer.alloc(2);
+      fd = fs.openSync(filePath, 'r');
+      const readBytes = fs.readSync(fd, hdr, 0, 2, 0);
+      fs.closeSync(fd);
+      fd = null;
+      if (readBytes !== 2 || hdr[0] !== 0x4d || hdr[1] !== 0x5a) {
+        return reject(new Error('Downloaded update is not a valid Windows PE executable (missing MZ header)'));
+      }
+    } catch (err) {
+      if (fd !== null) {
+        try { fs.closeSync(fd); } catch (_) {}
+      }
+      return reject(new Error('Failed to inspect downloaded executable header: ' + err.message));
+    }
+
+    const digestMatch = String(expectedDigest || '').trim().match(/^sha256:([a-f0-9]{64})$/i);
+    if (!digestMatch) {
+      return resolve({ ok: true, size: st.size, sha256: '' });
+    }
+    const expectedHex = digestMatch[1].toLowerCase();
+    const hash = crypto.createHash('sha256');
+    const rs = fs.createReadStream(filePath);
+    rs.on('error', err => reject(new Error('Failed to hash downloaded update: ' + err.message)));
+    rs.on('data', chunk => hash.update(chunk));
+    rs.on('end', () => {
+      const actualHex = hash.digest('hex').toLowerCase();
+      if (actualHex !== expectedHex) {
+        return reject(new Error('Downloaded update failed SHA-256 integrity verification'));
+      }
+      resolve({ ok: true, size: st.size, sha256: actualHex });
+    });
+  });
+}
+
+function cleanupStaleUpdateFiles(tempDirOverride = '', maxAgeMs = 5 * 60 * 1000) {
+  const tempDir = tempDirOverride || path.join(os.tmpdir(), 'DelugeRPG-Update');
+  let removed = 0;
+  try {
+    if (!fs.existsSync(tempDir)) return { removed: 0 };
+    const now = Date.now();
+    const entries = fs.readdirSync(tempDir);
+    for (const name of entries) {
+      const fullPath = path.join(tempDir, name);
+      let st;
+      try {
+        st = fs.statSync(fullPath);
+      } catch (_) {
+        continue;
+      }
+      if (!st.isFile()) continue;
+      if (name.toLowerCase() === 'update_install.log' && st.size > 256 * 1024) {
+        try {
+          const buf = fs.readFileSync(fullPath);
+          const trimmed = buf.slice(Math.max(0, buf.length - 128 * 1024));
+          fs.writeFileSync(fullPath, trimmed);
+        } catch (_) {}
+        continue;
+      }
+      if (/\.(exe|part|ps1|vbs|flag|old)$/i.test(name) && (now - st.mtimeMs) >= maxAgeMs) {
+        try {
+          fs.unlinkSync(fullPath);
+          removed++;
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  return { removed };
 }
 
 function fetchGitHubJson(urlStr, userAgent, timeoutMs = 12000, redirectsLeft = 3) {
@@ -297,27 +384,38 @@ function downloadUpdateAsset(asset, onProgress) {
               cleanupPart();
               return reject(new Error(`Downloaded size mismatch (${transferred} vs ${asset.size} bytes)`));
             }
-            try {
-              if (fs.existsSync(finalPath)) {
-                fs.unlinkSync(finalPath);
+            verifyDownloadedExecutable(partPath, asset.size || 0, asset.digest || '').then(() => {
+              if (aborted) {
+                cleanupPart();
+                const cancelErr = new Error('Update download cancelled');
+                cancelErr.cancelled = true;
+                return reject(cancelErr);
               }
-              fs.renameSync(partPath, finalPath);
-            } catch (err) {
+              try {
+                if (fs.existsSync(finalPath)) {
+                  fs.unlinkSync(finalPath);
+                }
+                fs.renameSync(partPath, finalPath);
+              } catch (err) {
+                cleanupPart();
+                return reject(new Error('Failed to finalize downloaded installer: ' + err.message));
+              }
+              if (typeof onProgress === 'function') {
+                const elapsedSec = Math.max(0.1, (Date.now() - startTime) / 1000);
+                onProgress({
+                  stage: 'downloading',
+                  percent: 100,
+                  transferred,
+                  total: total || transferred,
+                  speedBps: Math.round(transferred / elapsedSec),
+                  fileName: safeFileName
+                });
+              }
+              resolve(finalPath);
+            }).catch((verifyErr) => {
               cleanupPart();
-              return reject(new Error('Failed to finalize downloaded installer: ' + err.message));
-            }
-            if (typeof onProgress === 'function') {
-              const elapsedSec = Math.max(0.1, (Date.now() - startTime) / 1000);
-              onProgress({
-                stage: 'downloading',
-                percent: 100,
-                transferred,
-                total: total || transferred,
-                speedBps: Math.round(transferred / elapsedSec),
-                fileName: safeFileName
-              });
-            }
-            resolve(finalPath);
+              reject(verifyErr);
+            });
           });
         });
       });
@@ -549,11 +647,19 @@ function buildWindowsUpdateScript(options = {}) {
     const safeWaitDir = escapePsSingleQuotes(installDir);
     lines.push(
       `$waitDir = '${safeWaitDir}'`,
-      `for ($i = 0; $i -lt 40; $i++) {`,
-      `  $rem = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($waitDir, 'CurrentCultureIgnoreCase') })`,
+      `$rem = @()`,
+      `for ($i = 0; $i -lt 50; $i++) {`,
+      `  $rem = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and $_.Path -and $_.Path.StartsWith($waitDir, 'CurrentCultureIgnoreCase') })`,
       `  if ($rem.Count -eq 0) { break }`,
       `  Pump-Ui`,
       `  Start-Sleep -Milliseconds 200`,
+      `}`,
+      `if ($rem.Count -gt 0) {`,
+      `  Write-UpdateLog ("WARN: Force-stopping " + $rem.Count + " lingering process(es) under $waitDir")`,
+      `  foreach ($lp in $rem) {`,
+      `    try { Stop-Process -Id $lp.Id -Force -ErrorAction SilentlyContinue } catch {}`,
+      `  }`,
+      `  for ($w = 0; $w -lt 10; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`,
       `}`,
       `for ($w = 0; $w -lt 4; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`
     );
@@ -570,6 +676,17 @@ function buildWindowsUpdateScript(options = {}) {
     lines.push(
       `Set-UiState 'Replacing portable executable...' 55 $false`,
       `$portableTarget = '${portableExePath}'`,
+      `$portableBackup = $portableTarget + '.old'`,
+      `$hadBackup = $false`,
+      `if (Test-Path -LiteralPath $portableTarget) {`,
+      `  try {`,
+      `    if (Test-Path -LiteralPath $portableBackup) { Remove-Item -LiteralPath $portableBackup -Force -ErrorAction SilentlyContinue }`,
+      `    Copy-Item -LiteralPath $portableTarget -Destination $portableBackup -Force -ErrorAction Stop`,
+      `    $hadBackup = $true`,
+      `  } catch {`,
+      `    Write-UpdateLog ("WARN: Portable backup skipped: " + $_.Exception.Message)`,
+      `  }`,
+      `}`,
       `$copied = $false`,
       `$copyErr = ''`,
       `for ($attempt = 0; $attempt -lt 15; $attempt++) {`,
@@ -585,6 +702,7 @@ function buildWindowsUpdateScript(options = {}) {
       `  }`,
       `}`,
       `if ($copied -and (Test-Path -LiteralPath $portableTarget)) {`,
+      `  if ($hadBackup) { Remove-Item -LiteralPath $portableBackup -Force -ErrorAction SilentlyContinue }`,
       `  Set-UiState 'Update installed! Relaunching DelugeRPG Stealth Client...' 100 $false`,
       `  Start-Process -FilePath $portableTarget`,
       `  for ($w = 0; $w -lt 12; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`,
@@ -592,6 +710,11 @@ function buildWindowsUpdateScript(options = {}) {
       `    try { $form.Close(); $form.Dispose() } catch {}`,
       `  }`,
       `} else {`,
+      `  if ($hadBackup -and (Test-Path -LiteralPath $portableBackup)) {`,
+      `    Write-UpdateLog "Rolling back portable executable from backup"`,
+      `    try { Copy-Item -LiteralPath $portableBackup -Destination $portableTarget -Force -ErrorAction SilentlyContinue } catch {}`,
+      `    Remove-Item -LiteralPath $portableBackup -Force -ErrorAction SilentlyContinue`,
+      `  }`,
       `  Show-UpdateError ("Failed to replace portable app: " + $copyErr)`,
       `  exit 1`,
       `}`
@@ -646,9 +769,25 @@ function buildWindowsUpdateScript(options = {}) {
         `  exit $exitCode`,
         `}`,
         `Set-UiState 'Update installed! Relaunching DelugeRPG Stealth Client...' 100 $false`,
-        `if (Test-Path -LiteralPath $relaunchExe) {`,
+        `for ($w = 0; $w -lt 6; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`,
+        `$launched = $false`,
+        `if ($relaunchExe -and (Test-Path -LiteralPath $relaunchExe)) {`,
         `  Start-Process -FilePath $relaunchExe`,
+        `  $launched = $true`,
         `} else {`,
+        `  $fallbackCandidates = @(`,
+        `    (Join-Path $env:LOCALAPPDATA 'Programs\\delugerpg-desktop-client\\DelugeRPG Stealth Client.exe'),`,
+        `    'C:\\Program Files\\DelugeRPG Stealth Client\\DelugeRPG Stealth Client.exe'`,
+        `  )`,
+        `  foreach ($cand in $fallbackCandidates) {`,
+        `    if ($cand -and (Test-Path -LiteralPath $cand)) {`,
+        `      Start-Process -FilePath $cand`,
+        `      $launched = $true`,
+        `      break`,
+        `    }`,
+        `  }`,
+        `}`,
+        `if (-not $launched) {`,
         `  Write-UpdateLog "WARN: Relaunch exe not found at $relaunchExe"`,
         `}`,
         `for ($w = 0; $w -lt 12; $w++) { Pump-Ui; Start-Sleep -Milliseconds 100 }`,
@@ -703,6 +842,7 @@ function buildWindowsUpdateScript(options = {}) {
     `Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue`,
     `Remove-Item -LiteralPath $readyFlag -Force -ErrorAction SilentlyContinue`,
     `Remove-Item -LiteralPath $launcherVbs -Force -ErrorAction SilentlyContinue`,
+    `Remove-Item -Path (Join-Path (Split-Path -Parent $installer) '*.part') -Force -ErrorAction SilentlyContinue`,
     `if ($PSCommandPath) { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue }`
   );
 
@@ -802,6 +942,8 @@ module.exports = {
   compareVersions,
   isTrustedReleaseHost,
   selectReleaseAsset,
+  verifyDownloadedExecutable,
+  cleanupStaleUpdateFiles,
   checkForUpdates,
   downloadUpdateAsset,
   buildVbsLauncher,

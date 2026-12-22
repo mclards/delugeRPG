@@ -3259,10 +3259,10 @@ console.log('\n--- TEST 3P: Continuous Box Training Rotation, Loop Sync & Post-M
   // 3P-3 & 3P-5: Continuous rotation & post-manual-CAPTCHA resume guards
   const rotStart = appCode.indexOf('function clearPendingTrainingRotation(');
   const rotEnd = appCode.indexOf('\nif (teamBattleAutoCheck)', rotStart);
-  const applyEvtStart = appCode.indexOf("if (event.channel === 'team-apply-complete') {");
-  const applyEvtEnd = appCode.indexOf("\n  if (event.channel === 'battle-exp-calibrated')", applyEvtStart);
+  const applyEvtStart = appCode.indexOf('function handleTeamApplyComplete(data) {');
+  const applyEvtEnd = appCode.indexOf('\nlet isApplyingTeamOnDeluge = false;', applyEvtStart);
   assert(rotStart !== -1 && rotEnd !== -1, 'Training rotation helpers must exist in app.js');
-  assert(applyEvtStart !== -1 && applyEvtEnd !== -1, 'team-apply-complete handler must exist in app.js');
+  assert(applyEvtStart !== -1 && applyEvtEnd !== -1, 'handleTeamApplyComplete helper must exist in app.js');
 
   const scheduledTimers = [];
   let timerSeq = 0;
@@ -3392,9 +3392,12 @@ console.log('\n--- TEST 3P: Continuous Box Training Rotation, Loop Sync & Post-M
   vm.runInNewContext(appCode.slice(healStart, healEnd), rotSandbox);
   vm.runInNewContext(appCode.slice(all100Start, all100End), rotSandbox);
   vm.runInNewContext(appCode.slice(rotStart, rotEnd), rotSandbox);
+  rotSandbox.teamApplyWatchdogTimer = null;
+  rotSandbox.lastRequestedTeamIds = [];
+  rotSandbox.isNativeTeamSaveFallbackActive = () => false;
+  rotSandbox.startNativeTeamSaveFallback = () => false;
   vm.runInNewContext(
-    'function dispatchTeamApplyComplete(data) { const event = { channel: "team-apply-complete", args: [data] }; ' +
-    appCode.slice(applyEvtStart, applyEvtEnd) + ' }',
+    appCode.slice(applyEvtStart, applyEvtEnd) + '\nfunction dispatchTeamApplyComplete(data) { handleTeamApplyComplete(data); }',
     rotSandbox
   );
 
@@ -3903,8 +3906,8 @@ console.log('\n--- TEST 3R: Strict User Trainer Selection Preservation During Lo
   ], 'VIP_TRAINERS__2');
   const lockStart = appCode.indexOf('function clearPendingTrainingRotation(');
   const lockEnd = appCode.indexOf('\nif (teamBattleAutoCheck)', lockStart);
-  const applyLockStart = appCode.indexOf("if (event.channel === 'team-apply-complete') {");
-  const applyLockEnd = appCode.indexOf("\n  if (event.channel === 'battle-exp-calibrated')", applyLockStart);
+  const applyLockStart = appCode.indexOf('function handleTeamApplyComplete(data) {');
+  const applyLockEnd = appCode.indexOf('\nlet isApplyingTeamOnDeluge = false;', applyLockStart);
   const rotLockSandbox = {
     Date,
     Math,
@@ -4006,9 +4009,12 @@ console.log('\n--- TEST 3R: Strict User Trainer Selection Preservation During Lo
   vm.runInNewContext(appCode.slice(healLockStart, healLockEnd), rotLockSandbox);
   vm.runInNewContext(appCode.slice(all100LockStart, all100LockEnd), rotLockSandbox);
   vm.runInNewContext(appCode.slice(lockStart, lockEnd), rotLockSandbox);
+  rotLockSandbox.teamApplyWatchdogTimer = null;
+  rotLockSandbox.lastRequestedTeamIds = [];
+  rotLockSandbox.isNativeTeamSaveFallbackActive = () => false;
+  rotLockSandbox.startNativeTeamSaveFallback = () => false;
   vm.runInNewContext(
-    'function dispatchTeamApplyComplete(data) { const event = { channel: "team-apply-complete", args: [data] }; ' +
-    appCode.slice(applyLockStart, applyLockEnd) + ' }',
+    appCode.slice(applyLockStart, applyLockEnd) + '\nfunction dispatchTeamApplyComplete(data) { handleTeamApplyComplete(data); }',
     rotLockSandbox
   );
 
@@ -7221,14 +7227,15 @@ console.log('\n--- TEST 3AF: Graceful App Update Checker & Installer Flow ---');
   assert.strictEqual(appUpdater.isTrustedReleaseHost('http://github.com/mclards/delugeRPG/releases'), false, '3AF-1: Non-HTTPS release URL must be rejected');
   assert.strictEqual(appUpdater.isTrustedReleaseHost('https://evil.example.com/setup.exe'), false, '3AF-1: Untrusted domain must be rejected');
 
-  // 2. Release asset selection for NSIS vs Portable
+  // 2. Release asset selection for NSIS vs Portable (including SHA-256 digest capture)
   const sampleAssets = [
-    { name: 'DelugeRPG.Stealth.Client.1.4.38.exe', size: 108238869, browser_download_url: 'https://github.com/mclards/delugeRPG/releases/download/v1.4.38/DelugeRPG.Stealth.Client.1.4.38.exe' },
-    { name: 'DelugeRPG.Stealth.Client.Setup.1.4.38.exe', size: 108604689, browser_download_url: 'https://github.com/mclards/delugeRPG/releases/download/v1.4.38/DelugeRPG.Stealth.Client.Setup.1.4.38.exe' }
+    { name: 'DelugeRPG.Stealth.Client.1.4.38.exe', size: 108238869, digest: 'sha256:ad16e3a9ab6fd50ce0f791a01ee7cf4b0cb560afa0b5a16115de54e6cbc8d410', browser_download_url: 'https://github.com/mclards/delugeRPG/releases/download/v1.4.38/DelugeRPG.Stealth.Client.1.4.38.exe' },
+    { name: 'DelugeRPG.Stealth.Client.Setup.1.4.38.exe', size: 108604689, digest: 'sha256:d2e9df4a32cf0433eeeae97cbb36e0e0e5c874e793e69cc8d11c118da1c4ef91', browser_download_url: 'https://github.com/mclards/delugeRPG/releases/download/v1.4.38/DelugeRPG.Stealth.Client.Setup.1.4.38.exe' }
   ];
   const nsisAsset = appUpdater.selectReleaseAsset(sampleAssets, 'nsis');
   const portableAsset = appUpdater.selectReleaseAsset(sampleAssets, 'portable');
   assert(nsisAsset && nsisAsset.name === 'DelugeRPG.Stealth.Client.Setup.1.4.38.exe', '3AF-2: nsis mode must pick Setup.exe');
+  assert(nsisAsset.digest === 'sha256:d2e9df4a32cf0433eeeae97cbb36e0e0e5c874e793e69cc8d11c118da1c4ef91', '3AF-2: nsis asset must preserve SHA-256 digest');
   assert(portableAsset && portableAsset.name === 'DelugeRPG.Stealth.Client.1.4.38.exe', '3AF-2: portable mode must pick non-Setup portable .exe');
 
   // 3. Windows PowerShell silent install & relaunch script generation (7-bit ASCII)
@@ -7306,7 +7313,93 @@ console.log('\n--- TEST 3AF: Graceful App Update Checker & Installer Flow ---');
     assert(parseOut.includes('PS_AST_OK'), '3AF-5: PowerShell Parser::ParseInput must succeed with zero syntax errors');
   }
 
-  console.log('[PASS] Graceful App Update Checker, Asset Selection, Script Builder & UI Wiring verified.');
+  // 6. Hardened install/upgrade hygiene checks (main.js, package.json, updater scripts)
+  assert(
+    nsisPs1.includes('Stop-Process -Id $lp.Id -Force') &&
+    nsisPs1.includes('$fallbackCandidates'),
+    '3AF-6: NSIS updater script must force-stop lingering processes and include relaunch fallbacks'
+  );
+  assert(
+    portablePs1.includes('$portableBackup') &&
+    portablePs1.includes('Rolling back portable executable'),
+    '3AF-6: Portable updater script must include .old backup and rollback'
+  );
+  assert(
+    mainCode.includes('function runStartupUpgradeHygiene(') &&
+    mainCode.includes('function ensureHealthyUserJsonFile(') &&
+    mainCode.includes('function resetTeamSaveCaches(') &&
+    mainCode.includes('function maskPostBodyForLog(') &&
+    mainCode.includes('function _flushSystemLogsSync(') &&
+    mainCode.includes('fs.unlinkSync(obsoleteDump)') &&
+    !mainCode.includes("const filePath = path.join(dumpDir, 'team_save_network_post.json');"),
+    '3AF-6: main.js must include upgrade hygiene, corruption recovery, token cache reset, log masking, sync log flush, and drop raw POST dump writes'
+  );
+  assert(
+    !pkgJson.build.files.includes('user_collection.json'),
+    '3AF-6: package.json build.files must NOT bundle dev fixture user_collection.json'
+  );
+
+  // 7. Executable integrity check & stale temp cleanup verification
+  {
+    const os = require('os');
+    const crypto = require('crypto');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deluge-upd-test-'));
+    try {
+      const validExe = path.join(tmpDir, 'valid.exe');
+      const peBuf = Buffer.alloc(1024 * 1024 + 16, 0x41);
+      peBuf[0] = 0x4d;
+      peBuf[1] = 0x5a;
+      fs.writeFileSync(validExe, peBuf);
+      const validDigest = 'sha256:' + crypto.createHash('sha256').update(peBuf).digest('hex');
+
+      const badHeaderExe = path.join(tmpDir, 'badhdr.exe');
+      const nonPeBuf = Buffer.alloc(1024 * 1024 + 16, 0x42);
+      fs.writeFileSync(badHeaderExe, nonPeBuf);
+
+      const smallExe = path.join(tmpDir, 'small.exe');
+      fs.writeFileSync(smallExe, Buffer.from('MZtiny'));
+
+      // Stale vs fresh cleanup test
+      const staleFiles = ['old.exe', 'old.part', 'old.ps1', 'old.vbs', 'old.flag', 'old.old'];
+      const oldDate = new Date(Date.now() - 20 * 60 * 1000);
+      for (const sf of staleFiles) {
+        const sp = path.join(tmpDir, sf);
+        fs.writeFileSync(sp, 'stale');
+        fs.utimesSync(sp, oldDate, oldDate);
+      }
+      const freshFile = path.join(tmpDir, 'fresh.part');
+      fs.writeFileSync(freshFile, 'fresh');
+
+      const cleanRes = appUpdater.cleanupStaleUpdateFiles(tmpDir, 5 * 60 * 1000);
+      assert.strictEqual(cleanRes.removed, staleFiles.length, '3AF-7: cleanupStaleUpdateFiles must remove all stale updater artifacts');
+      assert.strictEqual(fs.existsSync(freshFile), true, '3AF-7: cleanupStaleUpdateFiles must preserve fresh files');
+
+      (async () => {
+        const okRes = await appUpdater.verifyDownloadedExecutable(validExe, peBuf.length, validDigest);
+        assert.strictEqual(okRes.ok, true, '3AF-7: Valid PE with matching size and SHA-256 must pass');
+        let failedBadHash = false;
+        try { await appUpdater.verifyDownloadedExecutable(validExe, peBuf.length, 'sha256:' + '0'.repeat(64)); } catch (_) { failedBadHash = true; }
+        assert.strictEqual(failedBadHash, true, '3AF-7: Mismatched SHA-256 must reject');
+        let failedBadHdr = false;
+        try { await appUpdater.verifyDownloadedExecutable(badHeaderExe, nonPeBuf.length, ''); } catch (_) { failedBadHdr = true; }
+        assert.strictEqual(failedBadHdr, true, '3AF-7: Non-MZ file must reject');
+        let failedSmall = false;
+        try { await appUpdater.verifyDownloadedExecutable(smallExe, 0, ''); } catch (_) { failedSmall = true; }
+        assert.strictEqual(failedSmall, true, '3AF-7: Sub-1MB stub must reject');
+      })().then(() => {
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+      }).catch((err) => {
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+        console.error('[FAIL] TEST 3AF-7 async error:', err);
+        process.exit(1);
+      });
+    } catch (err) {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+      throw err;
+    }
+  }
+
+  console.log('[PASS] Graceful App Update Checker, Asset Selection, Script Builder, Integrity Checks & UI Wiring verified.');
 }
 
 // 3AG. Full Top-to-Bottom Headless Renderer Startup Smoke Test (Zero SyntaxError / Zero TDZ)
@@ -7563,19 +7656,35 @@ console.log('\n--- TEST 3AH: Regional Meowth Exclusion & G-Max-Missing Duplicate
   console.log('[PASS] Regional Meowth Exclusion & G-Max-Missing Duplicate Override verified across all 3 gates.');
 }
 
-// 3AI. Team Edit Save CSRF Token (teammovetok) Extraction & Failover
-console.log('\n--- TEST 3AI: Team Edit Save CSRF Token (teammovetok) Extraction & Failover ---');
+// 3AI. Permanent 3-Layer Team Edit Save Architecture (Short Token, Dynamic Contract, Observed Wire, Native Fallback)
+console.log('\n--- TEST 3AI: Permanent 3-Layer Team Edit Save (8-char tok, Dynamic Contract, Observed Wire & Native Fallback) ---');
 {
   const vm = require('vm');
+  const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
   const preloadSrc = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
   const startIdx = preloadSrc.indexOf('let verifiedTeamEditTok = ');
-  const endIdx = preloadSrc.indexOf("ipcRenderer.on('apply-team-slots'");
+  const endIdx = preloadSrc.indexOf("ipcRenderer.on('sync-verified-team-token'");
   assert(startIdx !== -1 && endIdx !== -1, '3AI: Team save token helper markers must exist in game-preload.js');
   const blockSrc = preloadSrc.slice(startIdx, endIdx);
 
+  // Extract main.js parseTeamChangeSaveContract for direct behavioral verification
+  const contractStart = mainSrc.indexOf('const TEAM_CHANGE_CONTRACT_DEFAULT = ');
+  const contractEnd = mainSrc.indexOf('function setupSessionHardening(');
+  assert(contractStart !== -1 && contractEnd !== -1, '3AI-1c: main.js contract parser markers must exist');
+  const mainSandbox = { Map, Set, Date, String, URLSearchParams, observedTeamSaveTokens: null };
+  vm.runInNewContext(
+    mainSrc.slice(contractStart, contractEnd) + '\nthis.observedTeamSaveTokens = observedTeamSaveTokens;',
+    mainSandbox,
+    { filename: 'main-3ai.js' }
+  );
+
+  const realShortTok = '0d95069b';
   const decoyTok = '827622771bd7d2a3b5eb595d3db89262';
   const realTok = '954cf0f32023e4b5da93f4bc9aec3571';
-  const freshTok = 'f1e2d3c4b5a697887766554433221100';
+  const freshTok = 'f1e2d3c4';
+  const logoutTok = 'deadbeef';
+  const futureTok = 'Z9x8C7v6B5n4';
   const randomHexHashes = [
     '3a1b3e11111111112222222233333333',
     '581d6e44444444445555555566666666',
@@ -7585,6 +7694,9 @@ console.log('\n--- TEST 3AI: Team Edit Save CSRF Token (teammovetok) Extraction 
   const emitted = [];
   const fetchCalls = [];
   let mockFetchImpl = async () => ({ ok: true, url: 'https://www.delugerpg.com/team/edit', text: async () => '' });
+  let mockObservedTokens = [];
+  let mockContractResult = { ok: false, contract: null };
+  const reportedResults = [];
 
   const sandbox = {
     console, Date, String, Array, RegExp, JSON, Error, Set, Math, encodeURIComponent, setTimeout,
@@ -7593,8 +7705,16 @@ console.log('\n--- TEST 3AI: Team Edit Save CSRF Token (teammovetok) Extraction 
     lastBroadcastBattleSig: 'old',
     checkHasCaptchaElement: () => false,
     window: { location: { pathname: '/battle/trainer/753', href: 'https://www.delugerpg.com/battle/trainer/753', reload() {} } },
-    document: { querySelectorAll: () => [], documentElement: { innerHTML: `<script>var teammovetok = '${decoyTok}';</script><input name="tok" value="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb">` } },
-    ipcRenderer: { sendToHost: (ch, payload) => emitted.push({ ch, payload }) },
+    document: { querySelectorAll: () => [], documentElement: { innerHTML: `<script>var teammovetok = '${decoyTok}';</script><input name="tok" value="bbbbbbbb">` } },
+    ipcRenderer: {
+      sendToHost: (ch, payload) => emitted.push({ ch, payload }),
+      invoke: async (ch, payload) => {
+        if (ch === 'inspect-teamchange-script') return mockContractResult;
+        if (ch === 'get-observed-team-tokens') return mockObservedTokens;
+        if (ch === 'report-team-token-result') { reportedResults.push(payload); return { ok: true }; }
+        return null;
+      }
+    },
     fetch: (url, opts) => {
       fetchCalls.push({ url, opts });
       return mockFetchImpl(url, opts);
@@ -7603,8 +7723,9 @@ console.log('\n--- TEST 3AI: Team Edit Save CSRF Token (teammovetok) Extraction 
   const ctx = vm.createContext(sandbox);
   vm.runInContext(blockSrc, ctx, { filename: 'game-preload-3ai.js' });
 
-  // 3AI-1: Exact teammovetok (far from Save Team) ALWAYS ranks FIRST ahead of decoys, #col2 input[name="tok"], Gravatar, and random 32-hex hashes
-  const htmlWithDecoysAndHex = [
+  // 3AI-1: Live 8-char production token (0d95069b) AND 32-char token both extract & rank FIRST ahead of logouttok/decoys/hex hashes
+  const htmlWithShortTok = [
+    `<script>var logouttok = '${logoutTok}';</script>`,
     '<img src="https://secure.gravatar.com/avatar/ff0bbdcc94563f9ac4fa463e3ab1a929?s=80">',
     `<script>var tok = '${decoyTok}';</script>`,
     '<div id="col2">',
@@ -7612,37 +7733,77 @@ console.log('\n--- TEST 3AI: Team Edit Save CSRF Token (teammovetok) Extraction 
     `<button onclick="SaveState()">Save Team</button>`,
     `<script>var a='${randomHexHashes[0]}',b='${randomHexHashes[1]}',c='${randomHexHashes[2]}',d='${randomHexHashes[3]}';</script>`,
     '</div>',
-    '<div class="footer">' + 'x'.repeat(1200) + `<script>var teammovetok = "${realTok}";</script></div>`
+    '<div class="footer">' + 'x'.repeat(1200) + `<script>var teammovetok = "${realShortTok}";</script></div>`
   ].join('\n');
-  const ranked = sandbox.extractTeamEditTokCandidatesFromHtml(htmlWithDecoysAndHex);
-  assert.strictEqual(ranked[0], realTok, '3AI-1: teammovetok must rank FIRST ahead of header/col2 decoys and hex hashes');
-  assert(!ranked.includes('ff0bbdcc94563f9ac4fa463e3ab1a929'), '3AI-1: Gravatar hash must never be extracted as token');
+  const rankedShort = sandbox.extractTeamEditTokCandidatesFromHtml(htmlWithShortTok);
+  assert.strictEqual(rankedShort[0], realShortTok, '3AI-1: 8-char teammovetok (0d95069b) must rank FIRST');
+  assert(!rankedShort.includes(logoutTok), '3AI-1: logouttok must NEVER be extracted as team token');
+  assert(!rankedShort.includes('ff0bbdcc94563f9ac4fa463e3ab1a929'), '3AI-1: Gravatar hash must never be extracted as token');
   for (const h of randomHexHashes) {
-    assert(!ranked.includes(h), `3AI-1: Random 32-hex hash ${h} must NEVER be extracted as token`);
+    assert(!rankedShort.includes(h), `3AI-1: Random 32-hex hash ${h} must NEVER be extracted as token`);
   }
 
-  // 3AI-1b: Live DOM extraction on /team and /team/edit works, and NEVER runs on /battle/*
+  const htmlWindowBracket = `<script>window["teammovetok"] = '${realTok}';</script>`;
+  assert.strictEqual(sandbox.extractTeamEditTokCandidatesFromHtml(htmlWindowBracket)[0], realTok, '3AI-1: window["teammovetok"] must extract');
+
+  // 3AI-1b: Live DOM extraction on /team and /team/edit works with 8-char token, and NEVER runs on /battle/*
   assert.strictEqual(sandbox.extractTeamEditTokCandidatesFromLiveDom().length, 0, '3AI-1b: Must NEVER read tok from battle page DOM');
   sandbox.window.location.pathname = '/team';
-  sandbox.document.documentElement.innerHTML = `<a href="/team/move/up/yyYDpm/tok/${realTok}">Promote</a>`;
-  assert.strictEqual(sandbox.extractTeamEditTokCandidatesFromLiveDom()[0], realTok, '3AI-1b: Must extract teammovetok from /team move links');
+  sandbox.document.documentElement.innerHTML = `<a href="/team/move/up/yyYDpm/tok/${realShortTok}">Promote</a>`;
+  assert.strictEqual(sandbox.extractTeamEditTokCandidatesFromLiveDom()[0], realShortTok, '3AI-1b: Must extract 8-char teammovetok from /team move links');
   sandbox.window.location.pathname = '/team/edit';
   sandbox.document.documentElement.innerHTML = `<script>var teammovetok = '${freshTok}';</script>`;
-  assert.strictEqual(sandbox.extractTeamEditTokCandidatesFromLiveDom()[0], freshTok, '3AI-1b: Must extract teammovetok from /team/edit inline script');
-  // Reset back to battle page for fetch-based tests
+  assert.strictEqual(sandbox.extractTeamEditTokCandidatesFromLiveDom()[0], freshTok, '3AI-1b: Must extract 8-char teammovetok from /team/edit inline script');
   sandbox.window.location.pathname = '/battle/trainer/753';
   sandbox.document.documentElement.innerHTML = `<script>var teammovetok = '${decoyTok}';</script>`;
 
-  // 2. Async end-to-end tests: direct teammovetok hit, multi-candidate failover, verified cache, /team fallback, fatal status, Captcha
+  // 3AI-1c: Dynamic teamchange.js contract parser + log masking + wire observer parameter filtering
+  const actualTeamChangeSnippet = `function SaveState(){waitingDialog.show("Saving Team...");var a=$("#teamlist").sortable("serialize");a+=(a?"&":"")+"tok="+encodeURIComponent(teammovetok);$.post("/ajax/team/edit/save",a,function(c){},"json");}`;
+  const parsedCurrent = mainSandbox.parseTeamChangeSaveContract(actualTeamChangeSnippet);
+  assert.strictEqual(parsedCurrent.endpoint, '/ajax/team/edit/save', '3AI-1c: Must parse current endpoint');
+  assert.strictEqual(parsedCurrent.paramName, 'tok', '3AI-1c: Must parse current paramName');
+  assert.strictEqual(parsedCurrent.varName, 'teammovetok', '3AI-1c: Must parse current varName');
+
+  const futureTeamChangeSnippet = `function SaveState(){var a=$("#teamlist").sortable("serialize");a+=(a?"&":"")+"csrf="+encodeURIComponent(holidayCsrf2027);$.post("/ajax/team/edit/save",a,function(c){},"json");}`;
+  const parsedFuture = mainSandbox.parseTeamChangeSaveContract(futureTeamChangeSnippet);
+  assert.strictEqual(parsedFuture.paramName, 'csrf', '3AI-1c: Must parse renamed csrf paramName');
+  assert.strictEqual(parsedFuture.varName, 'holidayCsrf2027', '3AI-1c: Must parse renamed holidayCsrf2027 varName');
+
+  // 3AI-1d: Log masking & observed wire token parameter filter
+  const maskedBody = mainSandbox.maskPostBodyForLog('mem[]=yyYDpm&tok=0d95069b&usess=abcdef123456&secret=xVD73');
+  assert(maskedBody.includes('tok=0d95...(len=8)'), '3AI-1d: maskPostBodyForLog must mask tok with 4-char prefix and length');
+  assert(!maskedBody.includes('0d95069b'), '3AI-1d: maskPostBodyForLog must never expose raw tok');
+  assert(!maskedBody.includes('xVD73'), '3AI-1d: maskPostBodyForLog must mask secret values');
+  mainSandbox.resetTeamSaveCaches();
+  mainSandbox.recordObservedTeamSavePost('https://www.delugerpg.com/ajax/team/edit/save', 'mem[]=yyYDpm&usess=ignoreme123&do=save&act=1&secret=xVD73&cf-turnstile-response=abc123&tok=0d95069b');
+  const observedAfterFilter = mainSandbox.observedTeamSaveTokens;
+  assert.strictEqual(observedAfterFilter.length, 1, '3AI-1d: Observer must ignore usess/do/act/secret/cf-turnstile-response and record only tok');
+  assert.strictEqual(observedAfterFilter[0].paramName, 'tok', '3AI-1d: Observed paramName must be tok');
+  assert.strictEqual(observedAfterFilter[0].value, '0d95069b', '3AI-1d: Observed value must be 0d95069b');
+
+  // 3AI-6 (static wiring): Native /team/edit SaveState() fallback in app.js + preload purge clearing
+  assert(appSrc.includes('function startNativeTeamSaveFallback('), '3AI-6: app.js must define startNativeTeamSaveFallback');
+  assert(appSrc.includes('function handleNativeTeamSaveFallbackLoaded('), '3AI-6: app.js must define handleNativeTeamSaveFallbackLoaded');
+  assert(appSrc.includes('function buildNativeTeamSaveScript('), '3AI-6: app.js must define buildNativeTeamSaveScript');
+  assert(appSrc.includes('function clearNativeTeamSaveFallback('), '3AI-6: app.js must define clearNativeTeamSaveFallback');
+  assert(appSrc.includes('handleNativeTeamSaveFallbackLoaded(url)'), '3AI-6: did-finish-load must call handleNativeTeamSaveFallbackLoaded(url)');
+  assert(appSrc.includes('isNativeTeamSaveNav'), '3AI-6: stopAllBattleAutomation must preserve rotations during native /team/edit fallback');
+  assert(appSrc.includes("clearNativeTeamSaveFallback('Captcha active')"), '3AI-6: handleCaptchaEmergencyHalt must clear native fallback');
+  assert(appSrc.includes('new URLSearchParams(settings.data)') && appSrc.includes('paramName: recoveredParam'), '3AI-6: buildNativeTeamSaveScript must recover paramName/token/endpoint from settings.data');
+  const purgeStart = preloadSrc.indexOf("ipcRenderer.on('purge-stale-transient-flags'");
+  const purgeEnd = preloadSrc.indexOf("ipcRenderer.on('set-anchor-map'", purgeStart);
+  assert(purgeStart !== -1 && purgeEnd !== -1 && preloadSrc.slice(purgeStart, purgeEnd).includes('verifiedTeamEditTok'), '3AI-6: purge-stale-transient-flags must reset verifiedTeamEditTok');
+
+  // Async end-to-end tests across all 3 layers
   (async () => {
-    // 3AI-2a: Direct single-POST success with teammovetok even with decoys and 4 random 32-hex hashes near Save Team
-    emitted.length = 0; fetchCalls.length = 0;
+    // 3AI-2a: Direct single-POST success with 8-char live token 0d95069b even with logouttok/decoys/hex hashes
+    emitted.length = 0; fetchCalls.length = 0; reportedResults.length = 0;
     mockFetchImpl = async (url, opts) => {
       if (url === '/team/edit') {
-        return { ok: true, url: 'https://www.delugerpg.com/team/edit', text: async () => htmlWithDecoysAndHex };
+        return { ok: true, url: 'https://www.delugerpg.com/team/edit', text: async () => htmlWithShortTok };
       }
       if (url === '/ajax/team/edit/save') {
-        if (opts.body.endsWith(`&tok=${realTok}`)) {
+        if (opts.body.endsWith(`&tok=${realShortTok}`)) {
           return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"success"}' };
         }
         return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"error"}' };
@@ -7651,43 +7812,75 @@ console.log('\n--- TEST 3AI: Team Edit Save CSRF Token (teammovetok) Extraction 
     };
     await sandbox.executeSlotAssignment(['yyYDpm', 'fypcSw'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
     const postCallsDirect = fetchCalls.filter(c => c.url === '/ajax/team/edit/save');
-    assert.strictEqual(postCallsDirect.length, 1, '3AI-2a: Should succeed on the very first POST using teammovetok');
-    assert.strictEqual(postCallsDirect[0].opts.body, `mem[]=yyYDpm&mem[]=fypcSw&tok=${realTok}`, '3AI-2a: First POST must send teammovetok');
+    assert.strictEqual(postCallsDirect.length, 1, '3AI-2a: Should succeed on the very first POST using 8-char teammovetok');
+    assert.strictEqual(postCallsDirect[0].opts.body, `mem[]=yyYDpm&mem[]=fypcSw&tok=${realShortTok}`, '3AI-2a: First POST must send 8-char teammovetok');
     assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === true), '3AI-2a: Must emit success');
+    assert(reportedResults.some(r => r.token === realShortTok && r.valid === true), '3AI-2a: Must report valid token back to main.js');
 
-    // 3AI-2b: Multi-candidate failover: first candidate fails -> second succeeds & gets cached as verifiedTeamEditTok
+    // 3AI-2b: Dynamic contract introspection end-to-end (hypothetical renamed holidayCsrf2027 -> &csrf=...)
     emitted.length = 0; fetchCalls.length = 0;
-    vm.runInContext("verifiedTeamEditTok = ''; verifiedTeamEditTokAt = 0;", ctx);
+    vm.runInContext("verifiedTeamEditTok = ''; verifiedTeamEditTokAt = 0; lastTeamChangeContract = { endpoint: '/ajax/team/edit/save', paramName: 'tok', varName: 'teammovetok' };", ctx);
+    mockContractResult = { ok: true, contract: parsedFuture };
     mockFetchImpl = async (url, opts) => {
       if (url === '/team/edit') {
         return {
           ok: true,
           url: 'https://www.delugerpg.com/team/edit',
-          text: async () => `<div id="col2"><input name="tok" value="${decoyTok}"><input name="tok" value="${realTok}"></div>`
+          text: async () => `<script src="https://assets.delugerpg.com/js10499/teamchange.js"></script><script>var holidayCsrf2027 = '${futureTok}';</script>`
         };
       }
       if (url === '/ajax/team/edit/save') {
-        if (opts.body.endsWith(`&tok=${realTok}`)) {
+        if (opts.body.endsWith(`&csrf=${futureTok}`)) {
           return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"success"}' };
         }
         return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"error"}' };
       }
       throw new Error('Unexpected fetch URL: ' + url);
     };
-    await sandbox.executeSlotAssignment(['yyYDpm', 'fypcSw'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
-    const postCallsFailover = fetchCalls.filter(c => c.url === '/ajax/team/edit/save');
-    assert.strictEqual(postCallsFailover.length, 2, '3AI-2b: Should fail over from decoy to real candidate');
-    assert.strictEqual(postCallsFailover[1].opts.body, `mem[]=yyYDpm&mem[]=fypcSw&tok=${realTok}`, '3AI-2b: Second attempt must use real token');
-    assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === true), '3AI-2b: Must succeed on valid candidate');
+    await sandbox.executeSlotAssignment(['yyYDpm'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
+    const postCallsDynamic = fetchCalls.filter(c => c.url === '/ajax/team/edit/save');
+    assert.strictEqual(postCallsDynamic.length, 1, '3AI-2b: Dynamic contract must succeed in 1 POST');
+    assert.strictEqual(postCallsDynamic[0].opts.body, `mem[]=yyYDpm&csrf=${futureTok}`, '3AI-2b: Must post renamed csrf param with holidayCsrf2027 value');
+
+    // Reset contract back to default for remaining tests
+    mockContractResult = { ok: false, contract: null };
+    vm.runInContext("lastTeamChangeContract = { endpoint: '/ajax/team/edit/save', paramName: 'tok', varName: 'teammovetok' };", ctx);
 
     // 3AI-3: Verified token cache skips /team/edit fetch on subsequent call
     emitted.length = 0; fetchCalls.length = 0;
+    vm.runInContext(`verifiedTeamEditTok = '${realShortTok}'; verifiedTeamEditTokParam = 'tok'; verifiedTeamEditEndpoint = '/ajax/team/edit/save'; verifiedTeamEditTokAt = ${Date.now()};`, ctx);
+    mockFetchImpl = async (url, opts) => {
+      if (url === '/ajax/team/edit/save') {
+        return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"success"}' };
+      }
+      throw new Error('Unexpected fetch URL during cache test: ' + url);
+    };
     await sandbox.executeSlotAssignment(['yyYDpm'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
     assert.strictEqual(fetchCalls.filter(c => c.url === '/team/edit').length, 0, '3AI-3: Verified token cache should skip /team/edit GET');
     assert.strictEqual(fetchCalls.filter(c => c.url === '/ajax/team/edit/save').length, 1, '3AI-3: Should succeed on 1 POST');
 
-    // 3AI-4: /team fallback when /team/edit lacks a working token
+    // 3AI-4a: Observed wire token fallback from main.js succeeds when /team/edit has only decoy
     emitted.length = 0; fetchCalls.length = 0;
+    vm.runInContext("verifiedTeamEditTok = ''; verifiedTeamEditTokAt = 0;", ctx);
+    mockObservedTokens = [{ paramName: 'tok', value: realShortTok, observedAt: Date.now() }];
+    mockFetchImpl = async (url, opts) => {
+      if (url === '/team/edit') {
+        return { ok: true, url: 'https://www.delugerpg.com/team/edit', text: async () => `<input name="tok" value="${decoyTok}">` };
+      }
+      if (url === '/ajax/team/edit/save') {
+        if (opts.body.endsWith(`&tok=${realShortTok}`)) {
+          return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"success"}' };
+        }
+        return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"error"}' };
+      }
+      throw new Error('Unexpected fetch URL: ' + url);
+    };
+    await sandbox.executeSlotAssignment(['yyYDpm'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
+    assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === true), '3AI-4a: Observed wire token fallback must succeed');
+
+    // 3AI-4b: /team fallback when /team/edit lacks a working token and no observed wire token exists
+    emitted.length = 0; fetchCalls.length = 0;
+    mockObservedTokens = [];
     vm.runInContext("verifiedTeamEditTok = ''; verifiedTeamEditTokAt = 0;", ctx);
     mockFetchImpl = async (url, opts) => {
       if (url === '/team/edit') {
@@ -7705,16 +7898,16 @@ console.log('\n--- TEST 3AI: Team Edit Save CSRF Token (teammovetok) Extraction 
       throw new Error('Unexpected fetch URL: ' + url);
     };
     await sandbox.executeSlotAssignment(['yyYDpm'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
-    assert(fetchCalls.some(c => c.url === '/team'), '3AI-4: Must probe /team fallback');
-    assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === true), '3AI-4: Must succeed with /team token');
+    assert(fetchCalls.some(c => c.url === '/team'), '3AI-4b: Must probe /team fallback');
+    assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === true), '3AI-4b: Must succeed with /team token');
 
-    // 3AI-5: Fatal statuses (mismatch / atleast1 / dberror) abort immediately without success or extra retries
+    // 3AI-5: Fatal statuses (mismatch / atleast1 / dberror) abort immediately with allowNativeFallback=false
     for (const fatalStatus of ['mismatch', 'atleast1', 'dberror']) {
       emitted.length = 0; fetchCalls.length = 0;
       vm.runInContext("verifiedTeamEditTok = ''; verifiedTeamEditTokAt = 0;", ctx);
       mockFetchImpl = async (url) => {
         if (url === '/team/edit') {
-          return { ok: true, url: 'https://www.delugerpg.com/team/edit', text: async () => `<script>var teammovetok = '${realTok}';</script><input name="tok" value="${decoyTok}">` };
+          return { ok: true, url: 'https://www.delugerpg.com/team/edit', text: async () => `<script>var teammovetok = '${realShortTok}';</script><input name="tok" value="${decoyTok}">` };
         }
         if (url === '/ajax/team/edit/save') {
           return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => JSON.stringify({ status: fatalStatus }) };
@@ -7724,10 +7917,25 @@ console.log('\n--- TEST 3AI: Team Edit Save CSRF Token (teammovetok) Extraction 
       await sandbox.executeSlotAssignment(['yyYDpm'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
       assert.strictEqual(fetchCalls.filter(c => c.url === '/ajax/team/edit/save').length, 1, `3AI-5: ${fatalStatus} must abort after 1 POST`);
       assert.strictEqual(fetchCalls.filter(c => c.url === '/team').length, 0, `3AI-5: ${fatalStatus} must not hit /team fallback`);
-      assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === false), `3AI-5: ${fatalStatus} must emit success=false`);
+      assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === false && e.payload.allowNativeFallback === false), `3AI-5: ${fatalStatus} must emit success=false and allowNativeFallback=false`);
     }
 
-    // 3AI-6: Captcha redirect when fetching /team/edit emits unlock-detected + captchaDetected=true
+    // 3AI-6b: Total Layer 1+2 failure emits allowNativeFallback=true to trigger app.js Layer 3 native /team/edit SaveState()
+    emitted.length = 0; fetchCalls.length = 0;
+    vm.runInContext("verifiedTeamEditTok = ''; verifiedTeamEditTokAt = 0;", ctx);
+    mockFetchImpl = async (url) => {
+      if (url === '/team/edit' || url === '/team') {
+        return { ok: true, url: 'https://www.delugerpg.com' + url, text: async () => '<html><body>no token here</body></html>' };
+      }
+      if (url === '/ajax/team/edit/save') {
+        return { ok: true, url: 'https://www.delugerpg.com/ajax/team/edit/save', text: async () => '{"status":"error"}' };
+      }
+      throw new Error('Unexpected fetch URL: ' + url);
+    };
+    await sandbox.executeSlotAssignment(['yyYDpm'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
+    assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === false && e.payload.allowNativeFallback === true), '3AI-6b: Must emit allowNativeFallback=true when fast path fails');
+
+    // 3AI-7: Captcha redirect when fetching /team/edit emits unlock-detected + captchaDetected=true
     emitted.length = 0; fetchCalls.length = 0;
     vm.runInContext("verifiedTeamEditTok = ''; verifiedTeamEditTokAt = 0;", ctx);
     mockFetchImpl = async () => ({
@@ -7736,9 +7944,9 @@ console.log('\n--- TEST 3AI: Team Edit Save CSRF Token (teammovetok) Extraction 
       text: async () => '<div class="cf-turnstile"></div>'
     });
     await sandbox.executeSlotAssignment(['yyYDpm'], [{ id: 'yyYDpm', name: 'Dark Mega Sableye', level: 100 }]);
-    assert(emitted.some(e => e.ch === 'unlock-detected'), '3AI-6: Captcha redirect on /team/edit must emit unlock-detected');
-    assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === false && e.payload.captchaDetected === true), '3AI-6: Must emit team-apply-complete with captchaDetected=true');
-    console.log('[PASS] Team Edit Save CSRF Token (teammovetok) Extraction, Failover, /team Fallback, Fatal Status & Captcha Guard verified.');
+    assert(emitted.some(e => e.ch === 'unlock-detected'), '3AI-7: Captcha redirect on /team/edit must emit unlock-detected');
+    assert(emitted.some(e => e.ch === 'team-apply-complete' && e.payload.success === false && e.payload.captchaDetected === true), '3AI-7: Must emit team-apply-complete with captchaDetected=true');
+    console.log('[PASS] Permanent 3-Layer Team Save (8-char tok, Dynamic Contract, Observed Wire, Native Fallback & Captcha Guard) verified.');
   })().catch(err => {
     console.error('[FAIL] TEST 3AI async error:', err);
     process.exit(1);

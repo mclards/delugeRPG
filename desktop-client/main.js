@@ -26,6 +26,89 @@ app.userAgentFallback = CLEAN_CHROME_USER_AGENT;
 
 let mainWindow = null;
 
+function writeFileAtomicSync(targetPath, contentStr) {
+  const dir = path.dirname(targetPath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const tmpPath = targetPath + '.tmp';
+  fs.writeFileSync(tmpPath, contentStr, 'utf8');
+  fs.renameSync(tmpPath, targetPath);
+}
+
+function getCleanDefaultJsonForUserFile(fileName) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (fileName === 'user_collection.json') return '[]';
+  if (fileName === 'favorite_trainers.json') return '[]';
+  if (fileName === 'daily_catch_log.json') {
+    return JSON.stringify({
+      date: today,
+      username: '',
+      caught: [],
+      masterBallStock: null,
+      masterBallUsedToday: 0,
+      bagInventory: {
+        pokeBall: null,
+        greatBall: null,
+        ultraBall: null,
+        masterBall: null,
+        rawSummary: ''
+      }
+    }, null, 2);
+  }
+  if (fileName === 'daily_safety_log.json') {
+    return JSON.stringify({
+      date: today,
+      todaySteps: 0,
+      todayCatches: 0,
+      dailyStepCeiling: 750,
+      dailyCatchCeiling: 15
+    }, null, 2);
+  }
+  return null;
+}
+
+function ensureHealthyUserJsonFile(targetPath, defaultContentStr) {
+  if (!fs.existsSync(targetPath)) {
+    try {
+      if (typeof defaultContentStr === 'string') {
+        writeFileAtomicSync(targetPath, defaultContentStr);
+      }
+      return 'created-default';
+    } catch (_) {
+      return 'error';
+    }
+  }
+  try {
+    const raw = fs.readFileSync(targetPath, 'utf8');
+    JSON.parse(raw);
+    return 'ok';
+  } catch (_) {
+    const bakPath = targetPath + '.bak';
+    if (fs.existsSync(bakPath)) {
+      try {
+        const bakRaw = fs.readFileSync(bakPath, 'utf8');
+        JSON.parse(bakRaw);
+        writeFileAtomicSync(targetPath, bakRaw);
+        return 'restored-bak';
+      } catch (__) {}
+    }
+    try {
+      const corruptPath = targetPath + '.corrupt';
+      if (fs.existsSync(corruptPath)) fs.unlinkSync(corruptPath);
+      fs.renameSync(targetPath, corruptPath);
+    } catch (__) {}
+    try {
+      if (typeof defaultContentStr === 'string') {
+        writeFileAtomicSync(targetPath, defaultContentStr);
+      }
+      return 'repaired-default';
+    } catch (__) {
+      return 'error';
+    }
+  }
+}
+
 // Resolve a writable configuration path across packaged, portable, and development environments
 function getResolvedConfigPath() {
   const userDataDir = app.getPath('userData');
@@ -46,42 +129,68 @@ function getResolvedConfigPath() {
   } catch (_) {}
 
   const userConfigPath = path.join(userDataDir, 'config.json');
-
-  // Automatic Migration: Seed config.json to userData if not present
-  if (!fs.existsSync(userConfigPath)) {
-    try {
-      const devPath = path.join(__dirname, 'config.json');
-      if (fs.existsSync(devPath)) {
-        const bundled = fs.readFileSync(devPath, 'utf8');
-        fs.writeFileSync(userConfigPath, bundled, 'utf8');
-      }
-    } catch (err) {
-      console.error('Failed to seed default config.json to userData:', err);
+  const bundledConfigPath = path.join(__dirname, 'config.json');
+  let bundledConfigStr = null;
+  try {
+    if (fs.existsSync(bundledConfigPath)) {
+      bundledConfigStr = fs.readFileSync(bundledConfigPath, 'utf8');
     }
-  }
+  } catch (_) {}
 
-  // Automatic Migration: Seed user collection, gym leaders, daily catch/safety logs, and favorite trainers if missing in userData
+  // Automatic Migration & Corruption Recovery for config.json
+  ensureHealthyUserJsonFile(userConfigPath, bundledConfigStr || '{}');
+
+  // Automatic Migration: Seed clean empty user data on packaged fresh installs; recover corrupt files without overwriting valid user data
   const migrateFiles = ['user_collection.json', 'gym_leaders.json', 'daily_catch_log.json', 'daily_safety_log.json', 'favorite_trainers.json'];
   for (const f of migrateFiles) {
     const targetPath = path.join(userDataDir, f);
     const sourcePath = path.join(__dirname, f);
-    if (!fs.existsSync(targetPath)) {
+    if (f === 'gym_leaders.json') {
+      let bundledGymRaw = null;
+      try {
+        if (fs.existsSync(sourcePath)) {
+          bundledGymRaw = fs.readFileSync(sourcePath, 'utf8');
+          JSON.parse(bundledGymRaw);
+        }
+      } catch (_) {
+        bundledGymRaw = null;
+      }
+      if (!fs.existsSync(targetPath)) {
+        try {
+          if (bundledGymRaw !== null) {
+            writeFileAtomicSync(targetPath, bundledGymRaw);
+          } else if (fs.existsSync(sourcePath)) {
+            fs.copyFileSync(sourcePath, targetPath);
+          }
+        } catch (_) {}
+      } else {
+        const health = ensureHealthyUserJsonFile(targetPath, bundledGymRaw);
+        if (health === 'ok' && bundledGymRaw !== null) {
+          try {
+            const srcStat = fs.statSync(sourcePath);
+            const tgtStat = fs.statSync(targetPath);
+            if (srcStat.mtimeMs > tgtStat.mtimeMs) {
+              writeFileAtomicSync(targetPath, bundledGymRaw);
+            }
+          } catch (_) {}
+        }
+      }
+      continue;
+    }
+
+    const cleanDefault = getCleanDefaultJsonForUserFile(f);
+    if (app.isPackaged) {
+      ensureHealthyUserJsonFile(targetPath, cleanDefault);
+    } else if (!fs.existsSync(targetPath)) {
       try {
         if (fs.existsSync(sourcePath)) {
           fs.copyFileSync(sourcePath, targetPath);
+        } else if (cleanDefault !== null) {
+          writeFileAtomicSync(targetPath, cleanDefault);
         }
       } catch (_) {}
-    } else if (f === 'gym_leaders.json') {
-      // Sync canonical database updates when bundled copy is updated
-      try {
-        if (fs.existsSync(sourcePath)) {
-          const srcStat = fs.statSync(sourcePath);
-          const tgtStat = fs.statSync(targetPath);
-          if (srcStat.mtimeMs > tgtStat.mtimeMs) {
-            fs.copyFileSync(sourcePath, targetPath);
-          }
-        }
-      } catch (_) {}
+    } else {
+      ensureHealthyUserJsonFile(targetPath, cleanDefault);
     }
   }
 
@@ -158,11 +267,66 @@ function _flushSystemLogs() {
   } catch (_) {}
 }
 
+function _flushSystemLogsSync() {
+  if (_systemLogFlushTimer) {
+    clearTimeout(_systemLogFlushTimer);
+    _systemLogFlushTimer = null;
+  }
+  if (_systemLogBuffer.length === 0) return;
+  const chunk = _systemLogBuffer.join('');
+  _systemLogBuffer.length = 0;
+  try {
+    fs.appendFileSync(LOG_FILE, chunk, 'utf8');
+  } catch (_) {}
+}
+
 function appendSystemLog(line) {
   _systemLogBuffer.push(line);
   if (!_systemLogFlushTimer) {
     _systemLogFlushTimer = setTimeout(_flushSystemLogs, 250);
   }
+}
+
+function runStartupUpgradeHygiene() {
+  try {
+    if (typeof appUpdater.cleanupStaleUpdateFiles === 'function') {
+      appUpdater.cleanupStaleUpdateFiles();
+    }
+  } catch (_) {}
+  const dataDir = path.dirname(CONFIG_PATH);
+  try {
+    const obsoleteDump = path.join(dataDir, 'dom_dumps', 'team_save_network_post.json');
+    if (fs.existsSync(obsoleteDump)) {
+      fs.unlinkSync(obsoleteDump);
+    }
+  } catch (_) {}
+  try {
+    const metaPath = path.join(dataDir, 'app_meta.json');
+    const curVer = app.getVersion();
+    let prevVer = '';
+    if (fs.existsSync(metaPath)) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        if (meta && typeof meta.version === 'string') prevVer = meta.version.trim();
+      } catch (_) {}
+    }
+    if (prevVer !== curVer) {
+      backendLog('HostInit', `App version transition: v${prevVer || '0.0.0'} -> v${curVer}`);
+      const bundledGymPath = path.join(__dirname, 'gym_leaders.json');
+      const targetGymPath = path.join(dataDir, 'gym_leaders.json');
+      if (fs.existsSync(bundledGymPath)) {
+        try {
+          const gymRaw = fs.readFileSync(bundledGymPath, 'utf8');
+          JSON.parse(gymRaw);
+          writeFileAtomicSync(targetGymPath, gymRaw);
+        } catch (_) {}
+      }
+      writeFileAtomicSync(metaPath, JSON.stringify({
+        version: curVer,
+        updatedAt: new Date().toISOString()
+      }, null, 2));
+    }
+  } catch (_) {}
 }
 
 function backendLog(tag, msg) {
@@ -302,6 +466,124 @@ ipcMain.handle('open-log-file', async () => {
   }
 });
 
+// Dynamic team-save contract introspection and passive wire token observer
+const TEAM_CHANGE_CONTRACT_DEFAULT = {
+  endpoint: '/ajax/team/edit/save',
+  paramName: 'tok',
+  varName: 'teammovetok'
+};
+const TEAM_SAVE_TOKEN_TTL_MS = 30 * 60 * 1000;
+const TEAM_SAVE_TOKEN_RE = /^[a-zA-Z0-9_~./+=-]{4,256}$/;
+const TEAM_SAVE_PARAM_KEY_RE = /^[a-zA-Z0-9_]{2,40}$/;
+const TEAM_SAVE_IGNORED_PARAMS = new Set([
+  'mem[]', 'mem', 'usess', 'do', 'act', 'secret', 'cf-turnstile-response'
+]);
+const TEAM_SAVE_TOKEN_BLOCKLIST = new Set([
+  'true', 'false', 'null', 'undefined', 'none', 'error', 'success', 'function',
+  'return', 'window', 'document', 'tok', 'teammovetok', 'logouttok', 'save',
+  'team', 'edit', 'post', 'ajax', 'json', 'html', 'text', 'utf8', 'button',
+  'submit', 'hidden', 'mismatch', 'atleast1', 'dberror'
+]);
+const TEAM_CHANGE_RESERVED_VARS = new Set([
+  'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p',
+  'this', 'true', 'false', 'null', 'undefined', 'window', 'document', 'event', 'data', 'str'
+]);
+const teamChangeContractCache = new Map();
+const observedTeamSaveTokens = [];
+const rejectedTeamSaveTokens = new Set();
+
+function resetTeamSaveCaches() {
+  teamChangeContractCache.clear();
+  observedTeamSaveTokens.length = 0;
+  rejectedTeamSaveTokens.clear();
+}
+
+function maskPostBodyForLog(postBody) {
+  if (!postBody) return '';
+  return String(postBody).replace(
+    /(^|&)([a-zA-Z0-9_]*(?:tok|token|csrf|secret|password|pass)[a-zA-Z0-9_]*)=([^&]*)/gi,
+    (_m, sep, key, val) => {
+      if (!val || val.length < 4) return sep + key + '=***';
+      return sep + key + '=' + val.slice(0, 4) + '...(len=' + val.length + ')';
+    }
+  );
+}
+
+function parseTeamChangeSaveContract(jsSource) {
+  const src = String(jsSource || '');
+  const fallback = Object.assign({}, TEAM_CHANGE_CONTRACT_DEFAULT);
+  if (!src) return fallback;
+
+  let body = src;
+  const fnMatch = src.match(/(?:function\s+SaveState\s*\([^)]*\)|SaveState\s*=\s*function\s*\([^)]*\))\s*\{/);
+  if (fnMatch && typeof fnMatch.index === 'number') {
+    body = src.slice(fnMatch.index, fnMatch.index + 2200);
+  }
+
+  let endpoint = fallback.endpoint;
+  const epMatch = body.match(/\$\.post\s*\(\s*["'](\/ajax\/team\/[^"']+)["']/);
+  if (epMatch && epMatch[1]) {
+    endpoint = epMatch[1];
+  }
+
+  let paramName = fallback.paramName;
+  let varName = fallback.varName;
+
+  const concatMatch = body.match(/["'](?:&)?([a-zA-Z0-9_]+)=["']\s*\+\s*(?:encodeURIComponent\s*\(\s*)?([a-zA-Z_$][a-zA-Z0-9_$.]*)/);
+  if (concatMatch && concatMatch[1] && concatMatch[2]) {
+    const candParam = concatMatch[1];
+    const candVar = concatMatch[2].replace(/^window\./, '');
+    if (candParam !== 'mem' && !TEAM_CHANGE_RESERVED_VARS.has(candVar.toLowerCase())) {
+      paramName = candParam;
+      varName = candVar;
+    }
+  } else {
+    const objMatch = body.match(/\$\.post\s*\(\s*["']\/ajax\/team\/[^"']+["']\s*,\s*\{[^}]*\b([a-zA-Z0-9_]*tok[a-zA-Z0-9_]*|csrf[a-zA-Z0-9_]*)\s*:\s*([a-zA-Z_$][a-zA-Z0-9_$.]*)/i);
+    if (objMatch && objMatch[1] && objMatch[2]) {
+      const candParam = objMatch[1];
+      const candVar = objMatch[2].replace(/^window\./, '');
+      if (!TEAM_CHANGE_RESERVED_VARS.has(candVar.toLowerCase())) {
+        paramName = candParam;
+        varName = candVar;
+      }
+    }
+  }
+
+  return { endpoint, paramName, varName };
+}
+
+function promoteObservedTeamToken(paramName, value) {
+  const key = String(paramName || 'tok').trim();
+  const val = String(value || '').trim();
+  if (!key || !TEAM_SAVE_PARAM_KEY_RE.test(key)) return;
+  if (TEAM_SAVE_IGNORED_PARAMS.has(key.toLowerCase())) return;
+  if (!TEAM_SAVE_TOKEN_RE.test(val)) return;
+  if (TEAM_SAVE_TOKEN_BLOCKLIST.has(val.toLowerCase())) return;
+  if (rejectedTeamSaveTokens.has(val)) return;
+  const existingIdx = observedTeamSaveTokens.findIndex(entry => entry.value === val && entry.paramName === key);
+  if (existingIdx !== -1) {
+    observedTeamSaveTokens.splice(existingIdx, 1);
+  }
+  observedTeamSaveTokens.unshift({ paramName: key, value: val, observedAt: Date.now() });
+  if (observedTeamSaveTokens.length > 4) {
+    observedTeamSaveTokens.length = 4;
+  }
+}
+
+function recordObservedTeamSavePost(url, postBody) {
+  if (!url || !postBody) return;
+  const lowerUrl = String(url).toLowerCase();
+  if (!lowerUrl.includes('/ajax/team/edit/save') && !lowerUrl.includes('/ajax/team/save')) return;
+  try {
+    const params = new URLSearchParams(String(postBody));
+    for (const [k, v] of params.entries()) {
+      if (!TEAM_SAVE_IGNORED_PARAMS.has(String(k || '').toLowerCase()) && TEAM_SAVE_PARAM_KEY_RE.test(k) && TEAM_SAVE_TOKEN_RE.test(v)) {
+        promoteObservedTeamToken(k, v);
+      }
+    }
+  } catch (_) {}
+}
+
 function setupSessionHardening(ses, config) {
   // A. Apply Proxy if enabled
   if (config.network && config.network.useProxy && config.network.proxyRules) {
@@ -334,7 +616,7 @@ function setupSessionHardening(ses, config) {
     // Strict parity for native DelugeRPG AJAX endpoints
     if (details.url && details.url.includes('/ajax/')) {
       headers['X-Requested-With'] = 'XMLHttpRequest';
-      if (details.url.includes('/ajax/team/edit/save')) {
+      if (details.url.includes('/ajax/team/edit/')) {
         headers['Referer'] = 'https://www.delugerpg.com/team/edit';
       }
     }
@@ -370,18 +652,10 @@ function setupSessionHardening(ses, config) {
             }
             postBody = parts.join('');
           }
-          backendLog('NETWORK_POST', `${details.url} -> ${postBody}`);
+          backendLog('NETWORK_POST', `${details.url} -> ${maskPostBodyForLog(postBody)}`);
 
-          if (details.url && details.url.includes('/ajax/team/edit/save')) {
-            const dumpDir = path.join(path.dirname(CONFIG_PATH), 'dom_dumps');
-            if (!fs.existsSync(dumpDir)) fs.mkdirSync(dumpDir, { recursive: true });
-            const filePath = path.join(dumpDir, 'team_save_network_post.json');
-            fs.writeFile(filePath, JSON.stringify({
-              timestamp: new Date().toISOString(),
-              url: details.url,
-              method: details.method,
-              postBody: postBody
-            }, null, 2), 'utf8', () => {});
+          if (details.url && (details.url.includes('/ajax/team/edit/save') || details.url.includes('/ajax/team/save'))) {
+            recordObservedTeamSavePost(details.url, postBody);
           }
         } catch (err) {
           console.error('[NetworkIntercept] Error:', err);
@@ -509,6 +783,7 @@ if (!gotTheLock) {
     const config = loadConfig();
     const ses = session.fromPartition('persist:delugerpg');
     setupSessionHardening(ses, config);
+    runStartupUpgradeHygiene();
 
   // Private in-memory session store for guest preload (prevents touching window.sessionStorage)
   const preloadSessionMemoryStore = Object.create(null);
@@ -516,10 +791,11 @@ if (!gotTheLock) {
   // IPC Handler: Clear storage and cache for a clean identity slate
   ipcMain.handle('clear-session-data', async () => {
     try {
-      // 1. Wipe private in-memory preload store
+      // 1. Wipe private in-memory preload store & cached team-save tokens
       for (const k in preloadSessionMemoryStore) {
         delete preloadSessionMemoryStore[k];
       }
+      resetTeamSaveCaches();
       const withTimeout = (promise, ms) => Promise.race([
         promise,
         new Promise(resolve => setTimeout(resolve, ms))
@@ -556,6 +832,7 @@ if (!gotTheLock) {
   // IPC Handler: Soft Battle Cache Flush (Purges client storage & HTTP cache without touching auth cookies)
   ipcMain.handle('soft-session-flush', async () => {
     try {
+      resetTeamSaveCaches();
       const withTimeout = (promise, ms) => Promise.race([
         promise,
         new Promise(resolve => setTimeout(resolve, ms))
@@ -609,6 +886,7 @@ if (!gotTheLock) {
   // IPC Handler: Recover from HTTP 403 Forbidden by purging poisoned Cloudflare cookies & cache
   ipcMain.handle('recover-forbidden-session', async () => {
     try {
+      resetTeamSaveCaches();
       const cookies = await ses.cookies.get({});
       for (const c of cookies) {
         if (c.name && (c.name.startsWith('__cf') || c.name.startsWith('_cf') || c.name === 'cf_clearance')) {
@@ -679,6 +957,81 @@ if (!gotTheLock) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.focus();
     }
+  });
+
+  ipcMain.handle('inspect-teamchange-script', async (_event, scriptUrl) => {
+    try {
+      const parsed = new URL(String(scriptUrl || ''));
+      const allowedOrigin = parsed.origin === 'https://assets.delugerpg.com' || parsed.origin === 'https://www.delugerpg.com';
+      if (!allowedOrigin || !/\/teamchange\.js$/i.test(parsed.pathname)) {
+        return { ok: false, contract: null };
+      }
+      const cacheKey = parsed.href;
+      if (teamChangeContractCache.has(cacheKey)) {
+        return { ok: true, contract: teamChangeContractCache.get(cacheKey), cached: true };
+      }
+      if (typeof ses.fetch !== 'function') {
+        return { ok: false, contract: null };
+      }
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => {
+        try { controller.abort(); } catch (_) {}
+      }, 4000);
+      let resp;
+      try {
+        resp = await ses.fetch(cacheKey, { signal: controller.signal });
+      } finally {
+        clearTimeout(timeoutId);
+      }
+      if (!resp || !resp.ok) {
+        return { ok: false, contract: null };
+      }
+      const jsText = await resp.text();
+      const contract = parseTeamChangeSaveContract(jsText);
+      teamChangeContractCache.set(cacheKey, contract);
+      return { ok: true, contract, cached: false };
+    } catch (_) {
+      return { ok: false, contract: null };
+    }
+  });
+
+  ipcMain.handle('get-observed-team-tokens', async () => {
+    const now = Date.now();
+    for (let i = observedTeamSaveTokens.length - 1; i >= 0; i--) {
+      const entry = observedTeamSaveTokens[i];
+      if (!entry || (now - (entry.observedAt || 0)) >= TEAM_SAVE_TOKEN_TTL_MS || rejectedTeamSaveTokens.has(entry.value)) {
+        observedTeamSaveTokens.splice(i, 1);
+      }
+    }
+    return observedTeamSaveTokens.map(entry => ({
+      paramName: entry.paramName,
+      value: entry.value,
+      observedAt: entry.observedAt
+    }));
+  });
+
+  ipcMain.handle('report-team-token-result', async (_event, payload) => {
+    try {
+      const token = payload && typeof payload.token === 'string' ? payload.token.trim() : '';
+      const paramName = payload && typeof payload.paramName === 'string' && payload.paramName.trim() ? payload.paramName.trim() : 'tok';
+      if (token && TEAM_SAVE_TOKEN_RE.test(token)) {
+        if (payload.valid === true) {
+          rejectedTeamSaveTokens.delete(token);
+          promoteObservedTeamToken(paramName, token);
+        } else if (payload.valid === false) {
+          if (rejectedTeamSaveTokens.size >= 64) {
+            rejectedTeamSaveTokens.clear();
+          }
+          rejectedTeamSaveTokens.add(token);
+          for (let i = observedTeamSaveTokens.length - 1; i >= 0; i--) {
+            if (observedTeamSaveTokens[i] && observedTeamSaveTokens[i].value === token) {
+              observedTeamSaveTokens.splice(i, 1);
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return { ok: true };
   });
 
   // App Update Checker & Installer IPC Handlers
@@ -763,7 +1116,15 @@ if (!gotTheLock) {
         isPackaged: app.isPackaged,
         currentVersion: app.getVersion(),
         targetVersion: updateInfo.latestVersion || '',
-        appQuitFn: () => app.quit()
+        appQuitFn: () => {
+          _flushSystemLogsSync();
+          try {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.close();
+            }
+          } catch (_) {}
+          app.quit();
+        }
       });
       const tsLaunched = new Date().toISOString().substring(11, 23);
       appendSystemLog(`[${tsLaunched}] [APP_UPDATER] Updater confirmed active via ${launchInfo.launchedVia} (log: ${launchInfo.logPath})\n`);
@@ -902,7 +1263,12 @@ if (!gotTheLock) {
 });
 }
 
+app.on('before-quit', () => {
+  _flushSystemLogsSync();
+});
+
 app.on('will-quit', () => {
+  _flushSystemLogsSync();
   globalShortcut.unregisterAll();
 });
 

@@ -672,6 +672,8 @@ let wasHuntingBeforeBoxScanUntil = 0;
 let isMapRotatingNowUntil = 0;
 let isAutoCatchCountdownActiveUntil = 0;
 let isApplyingTeamOnDelugeUntil = 0;
+let pendingSessionAutoStopAt = 0;
+const PENDING_SESSION_AUTO_STOP_TTL_MS = 10 * 60 * 1000;
 let nativeTeamSaveFallback = null;
 let teamApplyWatchdogTimer = null;
 let lastRequestedTeamIds = [];
@@ -2244,13 +2246,25 @@ let isPendingSessionAutoStop = false;
 let pendingSessionAutoStopReason = '';
 let pendingSessionAutoStopMsg = '';
 
+function clearPendingSessionAutoStop() {
+  isPendingSessionAutoStop = false;
+  pendingSessionAutoStopAt = 0;
+  pendingSessionAutoStopReason = '';
+  pendingSessionAutoStopMsg = '';
+}
+
 function triggerSessionAutoStop(reason, statusMsg) {
   const isInActiveBattle = isCurrentPageBattle() && activeAiBattleData && !activeAiBattleData.isVictoryScreen && !activeAiBattleData.isDefeatScreen && !activeAiBattleData.isPostBattleScreen;
   if (isInActiveBattle) {
     backendLog('SafetyAutoStop', `Session auto-stop reached, but active battle is underway. Deferring pause until battle completes.`);
     isPendingSessionAutoStop = true;
+    pendingSessionAutoStopAt = Date.now();
     pendingSessionAutoStopReason = reason;
     pendingSessionAutoStopMsg = statusMsg;
+    if (teamActionStatus) {
+      teamActionStatus.textContent = 'Auto-Stop queued - finishing current battle...';
+      teamActionStatus.style.color = '#f59e0b';
+    }
     return;
   }
   stopHuntingWithReason(reason, statusMsg, '#f59e0b');
@@ -6312,7 +6326,7 @@ async function runAppUpdateCheck(options = {}) {
     if (!isStartup && updateModal) showModal(updateModal);
     return null;
   }
-  let fallbackVer = '1.4.46';
+  let fallbackVer = '1.4.47';
   try {
     const pkg = require('./package.json');
     if (pkg && pkg.version) fallbackVer = pkg.version;
@@ -9993,6 +10007,7 @@ function resolveTargetBattleUrl() {
 if (battleOpponentBtn) {
   battleOpponentBtn.addEventListener('click', () => {
     if (isUnlockChallengeActive || isCaptchaAlarmActive) return;
+    if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
     const isGmaxEntry = Boolean(teamRosterMode !== 'TRAINING' && teamCategorySelect && teamCategorySelect.value === 'GMAX_CHALLENGE');
     if (!isGmaxEntry && typeof recordTrainingBattleEntryAttempt === 'function') {
       recordTrainingBattleEntryAttempt();
@@ -10289,8 +10304,17 @@ function isGMaxChallengeModeActive() {
 
 function scheduleNextLoopBattle() {
   if (isPendingSessionAutoStop) {
-    isPendingSessionAutoStop = false;
-    stopHuntingWithReason(pendingSessionAutoStopReason || 'Session auto-stop triggered', pendingSessionAutoStopMsg || 'Paused (Session Auto-Stop Limit)', '#f59e0b');
+    const stopReason = pendingSessionAutoStopReason || 'Session auto-stop triggered';
+    const stopMsg = pendingSessionAutoStopMsg || 'Paused (Session Auto-Stop Limit)';
+    clearPendingSessionAutoStop();
+    isBattleLoopRunning = false;
+    if (teamBattleLoopCheck) teamBattleLoopCheck.checked = false;
+    if (typeof updateLoopCheckboxVisual === 'function') updateLoopCheckboxVisual();
+    if (teamActionStatus) {
+      teamActionStatus.textContent = stopMsg;
+      teamActionStatus.style.color = '#f59e0b';
+    }
+    stopHuntingWithReason(stopReason, stopMsg, '#f59e0b');
     playAlarmSound();
     return;
   }
@@ -10438,6 +10462,9 @@ function scheduleNextLoopBattle() {
         (delugeView && typeof delugeView.isLoading === 'function' && delugeView.isLoading()) ||
         guestLoadEventSeq !== seqBeforeRematch
       );
+      if (isUnlockChallengeActive || isCaptchaAlarmActive || isPendingSessionAutoStop) {
+        return;
+      }
       if (isUnlockChallengeActive || isCaptchaAlarmActive || isUnlockOrCaptchaUrl(curFallbackUrl) || isGuestNavigating || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || !teamBattleLoopCheck || !teamBattleLoopCheck.checked) {
         return;
       }
@@ -10705,6 +10732,17 @@ function pruneExpiredTransientFlags(nowTs = Date.now()) {
       typeof isApplyingTeamOnDelugeUntil !== 'undefined' && isApplyingTeamOnDelugeUntil > 0 && nowTs >= isApplyingTeamOnDelugeUntil) {
     isApplyingTeamOnDeluge = false;
     isApplyingTeamOnDelugeUntil = 0;
+  }
+  if (typeof isPendingSessionAutoStop !== 'undefined' && isPendingSessionAutoStop &&
+      typeof pendingSessionAutoStopAt !== 'undefined' && pendingSessionAutoStopAt > 0 &&
+      ((nowTs - pendingSessionAutoStopAt) >= PENDING_SESSION_AUTO_STOP_TTL_MS ||
+       (typeof isCurrentPageBattle === 'function' && !isCurrentPageBattle() && (nowTs - pendingSessionAutoStopAt) >= 15000))) {
+    if (typeof clearPendingSessionAutoStop === 'function') {
+      clearPendingSessionAutoStop();
+    } else {
+      isPendingSessionAutoStop = false;
+      pendingSessionAutoStopAt = 0;
+    }
   }
   if (typeof pinnedHuntingMapUrl !== 'undefined' && pinnedHuntingMapUrl &&
       typeof pinnedHuntingMapExpiresAt !== 'undefined' && pinnedHuntingMapExpiresAt > 0 && nowTs >= pinnedHuntingMapExpiresAt) {
@@ -11963,6 +12001,7 @@ function schedulePostCaptchaTrainingResume() {
 if (teamBattleAutoCheck) {
   teamBattleAutoCheck.addEventListener('change', () => {
     if (teamBattleAutoCheck.checked) {
+      if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
       const liveAutoUrl = (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.getURL === 'function') ? delugeView.getURL() : '';
       const inGmaxContext = Boolean(isGMaxChallengeModeActive() && typeof isGmaxFlowUrl === 'function' && isGmaxFlowUrl(liveAutoUrl));
       if (isWildHuntingOrCatchContext() || (!isCurrentPageBattle() && !inGmaxContext)) {
@@ -13608,8 +13647,21 @@ function updateTeamBuilderBattleAction(battleData) {
     isBattleAutoRunning = false;
 
     if (isPendingSessionAutoStop) {
-      isPendingSessionAutoStop = false;
-      stopHuntingWithReason(pendingSessionAutoStopReason || 'Session auto-stop triggered', pendingSessionAutoStopMsg || 'Paused (Session Auto-Stop Limit)', '#f59e0b');
+      const stopReason = pendingSessionAutoStopReason || 'Session auto-stop triggered';
+      const stopMsg = pendingSessionAutoStopMsg || 'Paused (Session Auto-Stop Limit)';
+      if (typeof clearPendingSessionAutoStop === 'function') {
+        clearPendingSessionAutoStop();
+      } else {
+        isPendingSessionAutoStop = false;
+      }
+      isBattleLoopRunning = false;
+      if (teamBattleLoopCheck) teamBattleLoopCheck.checked = false;
+      if (typeof updateLoopCheckboxVisual === 'function') updateLoopCheckboxVisual();
+      if (teamActionStatus) {
+        teamActionStatus.textContent = stopMsg;
+        teamActionStatus.style.color = '#f59e0b';
+      }
+      stopHuntingWithReason(stopReason, stopMsg, '#f59e0b');
       playAlarmSound();
       return;
     }
@@ -13645,6 +13697,7 @@ function updateTeamBuilderBattleAction(battleData) {
   teamBattleActionBtn.title = 'Execute optimal battle move or action directly from Team Builder';
   teamBattleActionBtn.onclick = () => {
     userManuallyPaused = false;
+    if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
     if (typeof scheduledAutoStepKey !== 'undefined') scheduledAutoStepKey = '';
     if (typeof config.action === 'function') {
       const isNextBattleClick = Boolean(config.labelHtml && config.labelHtml.indexOf('Next Battle') !== -1);
@@ -13697,16 +13750,21 @@ function updateTeamBuilderBattleAction(battleData) {
       : 0;
     const autoDelay = Math.max(baseAutoDelay, remainingInFlightMs);
     if (teamActionStatus) {
-      teamActionStatus.textContent = isPrep
-        ? `Auto deploying in ${(autoDelay / 1000).toFixed(1)}s...`
-        : `Auto turn in ${(autoDelay / 1000).toFixed(1)}s...`;
-      teamActionStatus.style.color = '#388bfd';
+      if (isPendingSessionAutoStop) {
+        teamActionStatus.textContent = `Finishing battle before Auto-Stop (${(autoDelay / 1000).toFixed(1)}s)...`;
+        teamActionStatus.style.color = '#f59e0b';
+      } else {
+        teamActionStatus.textContent = isPrep
+          ? `Auto deploying in ${(autoDelay / 1000).toFixed(1)}s...`
+          : `Auto turn in ${(autoDelay / 1000).toFixed(1)}s...`;
+        teamActionStatus.style.color = '#388bfd';
+      }
     }
     if (typeof scheduledAutoStepKey !== 'undefined') scheduledAutoStepKey = autoStepKey;
     battleAutoStepTimer = setTimeout(() => {
       battleAutoStepTimer = null;
       if (typeof scheduledAutoStepKey !== 'undefined') scheduledAutoStepKey = '';
-      if (isUnlockChallengeActive || isCaptchaAlarmActive || isPendingSessionAutoStop) {
+      if (isUnlockChallengeActive || isCaptchaAlarmActive || (isPendingSessionAutoStop && isMatchOver)) {
         isBattleAutoRunning = false;
         return;
       }
@@ -13796,7 +13854,12 @@ function renderAiAssistantUI() {
 function maybeRecoverStuckBattlePage(reason = 'Battle action stalled') {
   if (consecutiveStuckBattleActions < 4) return false;
   if ((Date.now() - lastBattleStallRecoveryTs) < 20000) return false;
-  if (isUnlockChallengeActive || isCaptchaAlarmActive || isPendingSessionAutoStop || userManuallyPaused) return false;
+  const isPostBattleForStop = Boolean(
+    typeof activeAiBattleData !== 'undefined' && activeAiBattleData &&
+    (activeAiBattleData.isVictoryScreen || activeAiBattleData.isDefeatScreen || activeAiBattleData.isPostBattleScreen ||
+     activeAiBattleData.hasNextBattleBtn || activeAiBattleData.isGmaxChallengeComplete)
+  );
+  if (isUnlockChallengeActive || isCaptchaAlarmActive || (isPendingSessionAutoStop && isPostBattleForStop) || userManuallyPaused) return false;
   if (isWildHuntingOrCatchContext() || !isCurrentPageBattle()) return false;
   if (!isBattleAutoRunning && !(teamBattleAutoCheck && teamBattleAutoCheck.checked)) return false;
 
@@ -13834,7 +13897,7 @@ function maybeRecoverStuckBattlePage(reason = 'Battle action stalled') {
 }
 
 function runBattleAutoLivenessCheck() {
-  if (isUnlockChallengeActive || isCaptchaAlarmActive || isPendingSessionAutoStop || userManuallyPaused) return false;
+  if (isUnlockChallengeActive || isCaptchaAlarmActive || userManuallyPaused) return false;
   if (!teamBattleAutoCheck || !teamBattleAutoCheck.checked) return false;
   if (isWildHuntingOrCatchContext() || !isCurrentPageBattle()) return false;
   if (battleAutoStepTimer || battleLoopTimer || battleLoopFallbackTimer || aiActionTimeoutTimer || battleTurnWatchdogTimer ||
@@ -13850,10 +13913,13 @@ function runBattleAutoLivenessCheck() {
   if (delugeView && typeof delugeView.isLoading === 'function' && delugeView.isLoading()) return false;
 
   const isPostBattleComplete = Boolean(
-    activeAiBattleData &&
+    typeof activeAiBattleData !== 'undefined' && activeAiBattleData &&
     (activeAiBattleData.isVictoryScreen || activeAiBattleData.isDefeatScreen || activeAiBattleData.isPostBattleScreen ||
      activeAiBattleData.hasNextBattleBtn || activeAiBattleData.isGmaxChallengeComplete)
   );
+  if (isPostBattleComplete && isPendingSessionAutoStop) {
+    return false;
+  }
   if (isPostBattleComplete && !(teamBattleLoopCheck && teamBattleLoopCheck.checked)) {
     return false;
   }
@@ -14031,7 +14097,8 @@ function executeAiBattleAction(action, payload) {
     if (teamBattleActionBtn && !isUnlockChallengeActive && !isCaptchaAlarmActive && isCurrentPageBattle() && !isWildHuntingOrCatchContext()) {
       teamBattleActionBtn.disabled = false;
     }
-    if (!isUnlockChallengeActive && !isCaptchaAlarmActive && !isPendingSessionAutoStop && !userManuallyPaused && isBattleAutoRunning && teamBattleAutoCheck && teamBattleAutoCheck.checked && !isWildHuntingOrCatchContext() && isCurrentPageBattle()) {
+    const isPostBattleTimeout = Boolean(typeof activeAiBattleData !== 'undefined' && activeAiBattleData && (activeAiBattleData.isVictoryScreen || activeAiBattleData.isDefeatScreen || activeAiBattleData.isPostBattleScreen));
+    if (!isUnlockChallengeActive && !isCaptchaAlarmActive && !(isPendingSessionAutoStop && isPostBattleTimeout) && !userManuallyPaused && isBattleAutoRunning && teamBattleAutoCheck && teamBattleAutoCheck.checked && !isWildHuntingOrCatchContext() && isCurrentPageBattle()) {
       battleActionInFlightUntil = 0;
       consecutiveStuckBattleActions++;
       if (!maybeRecoverStuckBattlePage('Battle action status timed out: ' + action) && delugeView && typeof delugeView.send === 'function') {
@@ -14047,7 +14114,8 @@ function executeAiBattleAction(action, payload) {
     lastBattleWatchdogSig = actionKey;
     battleTurnWatchdogTimer = setTimeout(() => {
       battleTurnWatchdogTimer = null;
-      if (isUnlockChallengeActive || isCaptchaAlarmActive || isPendingSessionAutoStop || userManuallyPaused) return;
+      const isPostBattleWd = Boolean(typeof activeAiBattleData !== 'undefined' && activeAiBattleData && (activeAiBattleData.isVictoryScreen || activeAiBattleData.isDefeatScreen || activeAiBattleData.isPostBattleScreen));
+      if (isUnlockChallengeActive || isCaptchaAlarmActive || (isPendingSessionAutoStop && isPostBattleWd) || userManuallyPaused) return;
       if (!isBattleAutoRunning || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || isWildHuntingOrCatchContext() || !isCurrentPageBattle()) return;
       consecutiveStuckBattleActions += 2;
       if (!maybeRecoverStuckBattlePage('No battle turn progress for 12s: ' + actionKey)) {
@@ -14910,6 +14978,7 @@ function rollNextBreakTargets() {
 }
 
 function stopHuntingWithReason(reason = 'Safety limit reached', statusMsg = 'Paused (Safety Limit)', statusColor = '#ef4444') {
+  if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
   cancelPendingAutoStart(reason);
   userManuallyPaused = true;
   isRunning = false;
@@ -15210,6 +15279,9 @@ function handleCaptchaEmergencyHalt(reason = 'Captcha challenge detected') {
   }
   if (typeof clearNativeTeamSaveFallback === 'function') {
     clearNativeTeamSaveFallback('Captcha active');
+  }
+  if (typeof clearPendingSessionAutoStop === 'function') {
+    clearPendingSessionAutoStop();
   }
   if (typeof stopAutoEvolveCycle === 'function') stopAutoEvolveCycle('Captcha active');
   pendingGmaxEntryFlow = null;
@@ -15747,7 +15819,8 @@ ipcRenderer.on('action-feedback-event', (event, data) => {
       const ajaxDoneTs = Date.now();
       postAjaxDomVerifyTimer = setTimeout(() => {
         postAjaxDomVerifyTimer = null;
-        if (isUnlockChallengeActive || isCaptchaAlarmActive || isPendingSessionAutoStop || userManuallyPaused || isWildHuntingOrCatchContext() || !isCurrentPageBattle()) {
+        const isPostBattleAjax = Boolean(typeof activeAiBattleData !== 'undefined' && activeAiBattleData && (activeAiBattleData.isVictoryScreen || activeAiBattleData.isDefeatScreen || activeAiBattleData.isPostBattleScreen));
+        if (isUnlockChallengeActive || isCaptchaAlarmActive || (isPendingSessionAutoStop && isPostBattleAjax) || userManuallyPaused || isWildHuntingOrCatchContext() || !isCurrentPageBattle()) {
           return;
         }
         if (!teamBattleAutoCheck || !teamBattleAutoCheck.checked) return;
@@ -15759,7 +15832,8 @@ ipcRenderer.on('action-feedback-event', (event, data) => {
     } else {
       consecutiveStuckBattleActions += 2;
       const recovered = typeof maybeRecoverStuckBattlePage === 'function' && maybeRecoverStuckBattlePage('Battle AJAX failed: ' + (data.error || data.status));
-      if (!recovered && !isUnlockChallengeActive && !isCaptchaAlarmActive && !isPendingSessionAutoStop && !userManuallyPaused && isBattleAutoRunning && teamBattleAutoCheck && teamBattleAutoCheck.checked && !isWildHuntingOrCatchContext() && isCurrentPageBattle()) {
+      const isPostBattleAjaxErr = Boolean(typeof activeAiBattleData !== 'undefined' && activeAiBattleData && (activeAiBattleData.isVictoryScreen || activeAiBattleData.isDefeatScreen || activeAiBattleData.isPostBattleScreen));
+      if (!recovered && !isUnlockChallengeActive && !isCaptchaAlarmActive && !(isPendingSessionAutoStop && isPostBattleAjaxErr) && !userManuallyPaused && isBattleAutoRunning && teamBattleAutoCheck && teamBattleAutoCheck.checked && !isWildHuntingOrCatchContext() && isCurrentPageBattle()) {
         if (!battleAutoStepTimer) {
           if (typeof lastBattleActivityAt !== 'undefined') lastBattleActivityAt = Date.now();
   if (typeof battleHeartbeatIdleChecks !== 'undefined') battleHeartbeatIdleChecks = 0;

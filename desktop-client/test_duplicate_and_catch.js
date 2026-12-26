@@ -7953,6 +7953,153 @@ console.log('\n--- TEST 3AI: Permanent 3-Layer Team Edit Save (8-char tok, Dynam
   });
 }
 
+// 3AJ. Deferred Session Auto-Stop Mid-Battle Deadlock Fix
+console.log('\n--- TEST 3AJ: Deferred Session Auto-Stop Mid-Battle Completion & Resume ---');
+{
+  const vm = require('vm');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const actionStart = appSrc.indexOf('function updateTeamBuilderBattleAction(');
+  const actionEnd = appSrc.indexOf('\nfunction maybeRecoverStuckBattlePage(', actionStart);
+  const liveStart = appSrc.indexOf('function runBattleAutoLivenessCheck(');
+  const liveEnd = appSrc.indexOf('\nfunction executeAiBattleAction(', liveStart);
+  const stopFnStart = appSrc.indexOf('function clearPendingSessionAutoStop(');
+  const stopFnEnd = appSrc.indexOf('\nfunction autoPauseOutsideMap(', stopFnStart);
+  assert(actionStart !== -1 && actionEnd !== -1 && liveStart !== -1 && liveEnd !== -1 && stopFnStart !== -1 && stopFnEnd !== -1, '3AJ: Required app.js functions must exist');
+
+  let scheduledTimers = [];
+  let stopCalled = 0;
+  let alarmCalled = 0;
+  let loopScheduled = 0;
+  let actionInvoked = 0;
+  let sentChecks = 0;
+  let nowMs = 100000;
+
+  const sb = {
+    Math,
+    Boolean,
+    String,
+    Array,
+    Date: { now: () => nowMs },
+    setTimeout: (fn) => { scheduledTimers.push(fn); return scheduledTimers.length; },
+    clearTimeout: () => {},
+    isPendingSessionAutoStop: true,
+    pendingSessionAutoStopAt: nowMs,
+    pendingSessionAutoStopReason: 'Session auto-stop triggered after 69m',
+    pendingSessionAutoStopMsg: 'Paused (Auto-Stop: 69m)',
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    userManuallyPaused: false,
+    isBattleAutoRunning: true,
+    isBattleLoopRunning: true,
+    battleAutoStepTimer: null,
+    battleLoopTimer: null,
+    battleLoopFallbackTimer: null,
+    aiActionTimeoutTimer: null,
+    battleTurnWatchdogTimer: null,
+    blankChallengeRecoveryTimer: null,
+    postAjaxDomVerifyTimer: null,
+    pendingTrainingRotation: null,
+    pendingGmaxLoopRotation: null,
+    pendingGmaxEntryFlow: null,
+    isApplyingTeamOnDeluge: false,
+    battleActionInFlightUntil: 0,
+    lastBattleActivityAt: nowMs - 15000,
+    lastBattleProgressSig: 'sig-1',
+    battleHeartbeatIdleChecks: 0,
+    battleHeartbeatIdleResetAt: nowMs - 1000,
+    scheduledAutoStepKey: '',
+    activeAiBattleData: {
+      isInActiveBattle: true,
+      isVictoryScreen: false,
+      isDefeatScreen: false,
+      isPostBattleScreen: false,
+      hasNextBattleBtn: false,
+      battleUrl: 'https://www.delugerpg.com/battle/trainer/753',
+      roster: [{ name: 'Banette', hp: 100 }],
+      userActivePokemon: { name: 'Dark Mega Sableye', hp: 400 }
+    },
+    teamBattleAutoCheck: { checked: true },
+    teamBattleLoopCheck: { checked: true },
+    teamBattleActionSlot: { style: { display: '' } },
+    teamBattleActionBtn: { className: '', disabled: false, innerHTML: '', title: '', onclick: null },
+    teamActionRow: { style: { display: '' } },
+    teamActionStatus: { textContent: '', style: { color: '' } },
+    delugeView: {
+      getURL: () => 'https://www.delugerpg.com/battle/trainer/753',
+      isLoading: () => false,
+      send: (ch) => { if (ch === 'check-battle-opponents') sentChecks++; }
+    },
+    isCurrentPageBattle: () => true,
+    isWildHuntingOrCatchContext: () => false,
+    isGMaxChallengeModeActive: () => false,
+    currentCollection: [],
+    computeAiBattleActionConfig: () => ({
+      btnClass: 'btn btn-accent',
+      disabled: false,
+      labelHtml: 'Attack Aerial Ace',
+      hudText: 'Attack Aerial Ace',
+      action: () => { actionInvoked++; }
+    }),
+    stopAllBattleAutomation: () => {},
+    stopHuntingWithReason: () => { stopCalled++; },
+    playAlarmSound: () => { alarmCalled++; },
+    updateLoopCheckboxVisual: () => {},
+    scheduleNextLoopBattle: () => { loopScheduled++; },
+    backendLog: () => {}
+  };
+  vm.runInNewContext(appSrc.slice(stopFnStart, stopFnEnd) + '\n' + appSrc.slice(actionStart, actionEnd) + '\n' + appSrc.slice(liveStart, liveEnd), sb);
+
+  // 3AJ-1: In-progress battle finishes its turn even while isPendingSessionAutoStop=true
+  sb.updateTeamBuilderBattleAction(sb.activeAiBattleData);
+  assert(sb.teamActionStatus.textContent.includes('Finishing battle before Auto-Stop'), '3AJ-1: Status should indicate finishing battle before Auto-Stop');
+  assert(scheduledTimers.length > 0, '3AJ-1: Must schedule battleAutoStepTimer mid-battle when deferred auto-stop is active');
+  scheduledTimers.shift()();
+  assert.strictEqual(actionInvoked, 1, '3AJ-1: battleAutoStepTimer MUST execute config.action() instead of deadlocking');
+
+  // 3AJ-4: Liveness check keeps an in-progress battle alive while deferred auto-stop is active
+  sb.battleAutoStepTimer = null;
+  sb.battleTurnWatchdogTimer = null;
+  sentChecks = 0;
+  const nudgedActive = sb.runBattleAutoLivenessCheck();
+  assert.strictEqual(nudgedActive, true, '3AJ-4: runBattleAutoLivenessCheck must nudge stalled in-progress battle during deferred auto-stop');
+  assert.strictEqual(sentChecks, 1, '3AJ-4: Must send check-battle-opponents to unstick in-progress battle');
+
+  // 3AJ-3: Manual click on teamBattleActionBtn clears isPendingSessionAutoStop
+  sb.isPendingSessionAutoStop = true;
+  sb.teamBattleActionBtn.onclick();
+  assert.strictEqual(sb.isPendingSessionAutoStop, false, '3AJ-3: Manual action click must clear isPendingSessionAutoStop');
+
+  // 3AJ-2: When match completes while isPendingSessionAutoStop=true, pause cleanly with alarm and NO loop rematch
+  sb.isPendingSessionAutoStop = true;
+  sb.pendingSessionAutoStopAt = nowMs;
+  sb.teamBattleLoopCheck.checked = true;
+  sb.isBattleLoopRunning = true;
+  sb.activeAiBattleData.isVictoryScreen = true;
+  sb.computeAiBattleActionConfig = () => ({
+    btnClass: 'btn',
+    disabled: false,
+    labelHtml: '&#10003; Complete',
+    hudText: 'Complete',
+    action: null
+  });
+  sb.updateTeamBuilderBattleAction(sb.activeAiBattleData);
+  assert.strictEqual(sb.isPendingSessionAutoStop, false, '3AJ-2: Deferred auto-stop flag must be cleared on match completion');
+  assert.strictEqual(sb.teamBattleLoopCheck.checked, false, '3AJ-2: Loop checkbox must uncheck on auto-stop completion');
+  assert.strictEqual(sb.isBattleLoopRunning, false, '3AJ-2: isBattleLoopRunning must become false on auto-stop completion');
+  assert.strictEqual(stopCalled, 1, '3AJ-2: Must call stopHuntingWithReason on match completion');
+  assert.strictEqual(alarmCalled, 1, '3AJ-2: Must play alarm sound on match completion');
+  assert.strictEqual(loopScheduled, 0, '3AJ-2: Must NOT schedule next loop battle after auto-stop');
+
+  // 3AJ-4b: Liveness check refuses to nudge post-battle screen while deferred auto-stop is active
+  sb.isPendingSessionAutoStop = true;
+  assert.strictEqual(sb.runBattleAutoLivenessCheck(), false, '3AJ-4b: Liveness check must NOT nudge post-battle rematch when deferred auto-stop is active');
+
+  // 3AJ-5: Static wiring checks for TTL expiration and resume/halt cleanups
+  assert(appSrc.includes('const PENDING_SESSION_AUTO_STOP_TTL_MS ='), '3AJ-5: app.js must declare PENDING_SESSION_AUTO_STOP_TTL_MS');
+  assert((appSrc.match(/clearPendingSessionAutoStop\(\)/g) || []).length >= 6, '3AJ-5: clearPendingSessionAutoStop() must be wired across completion, manual resume, stop, TTL, and Captcha halt');
+  console.log('[PASS] Deferred Session Auto-Stop Mid-Battle Completion, Alarm & Resume verified.');
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [

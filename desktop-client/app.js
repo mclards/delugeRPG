@@ -681,6 +681,7 @@ const NATIVE_TEAM_SAVE_FALLBACK_TTL_MS = 18 * 1000;
 let hasPurgedGuestBootFlags = false;
 const POST_CAPTCHA_RESUME_TTL_MS = 10 * 60 * 1000;
 const PRE_CAPTCHA_PREFS_TTL_MS = 10 * 60 * 1000;
+const ACTIVE_CAPTCHA_WAIT_MAX_TTL_MS = 24 * 60 * 60 * 1000;
 const TRAINING_ROTATION_TTL_MS = 90 * 1000;
 const GMAX_LOOP_ROTATION_TTL_MS = 3 * 60 * 1000;
 const AUTOMATION_MODE_IDLE_TTL_MS = 20 * 60 * 1000;
@@ -4177,10 +4178,10 @@ delugeView.addEventListener('ipc-message', (event) => {
       } else {
         if (data.action === 'forfeit-battle') {
           pendingForfeitConfirmUntil = 0;
-          teamActionStatus.textContent = 'Forfeited! Preparing next loop...';
-          if (!isUnlockChallengeActive && !isCaptchaAlarmActive && !isWildHuntingOrCatchContext() && isCurrentPageBattle() && teamBattleLoopCheck && teamBattleLoopCheck.checked && teamBattleAutoCheck && teamBattleAutoCheck.checked) {
-            scheduleNextLoopBattle();
+          if (typeof healLastKnownUserTeamForNewMatch === 'function') {
+            healLastKnownUserTeamForNewMatch();
           }
+          teamActionStatus.textContent = 'Forfeited! Waiting for defeat screen...';
         } else {
           teamActionStatus.textContent = data.action === 'select-lead-and-start' ? 'Battle Started!' : (data.action === 'click-rematch-button' ? 'Next Battle Loading...' : 'Move Cast!');
         }
@@ -7584,21 +7585,25 @@ function handleTeamApplyComplete(data) {
       } else if (pendingTrainingRotation && (pendingTrainingRotation.stage === 'APPLYING_TEAM' || pendingTrainingRotation.stage === 'BUILDING_TEAM')) {
         if (typeof capturePostCaptchaTrainingContext === 'function') capturePostCaptchaTrainingContext();
       } else if (wasApplyingBeforeComplete && teamBattleMode === 'NPC' && isGMaxChallengeModeActive() && teamBattleAutoCheck && teamBattleAutoCheck.checked) {
+        const nowApplyCapTs = Date.now();
         postCaptchaGmaxResumeContext = {
           stage: 'APPLYING_TEAM',
           completedTargetId: '',
           completedTargetName: (Array.isArray(lastRecommendedTeam) && lastRecommendedTeam[0]) ? (lastRecommendedTeam[0].name || '') : '',
           needsLoop: Boolean(teamBattleLoopCheck && teamBattleLoopCheck.checked),
           retryCount: 0,
-          capturedAt: Date.now()
+          capturedAt: nowApplyCapTs,
+          originalCapturedAt: nowApplyCapTs
         };
       } else if (wasApplyingBeforeComplete && teamBattleMode === 'NPC' && teamRosterMode === 'TRAINING' && !isGMaxChallengeModeActive() && teamBattleAutoCheck && teamBattleAutoCheck.checked) {
+        const nowApplyCapTs = Date.now();
         postCaptchaResumeContext = {
           needsBuildTeam: false,
           needsApplyTeam: true,
           needsBattleNow: Boolean(teamBattleLoopCheck && teamBattleLoopCheck.checked),
           wasTrainingRotation: false,
-          capturedAt: Date.now()
+          capturedAt: nowApplyCapTs,
+          originalCapturedAt: nowApplyCapTs
         };
       }
       handleCaptchaEmergencyHalt('Captcha detected while saving team');
@@ -10647,21 +10652,48 @@ function markActiveAutomationMode(mode) {
 function pruneExpiredTransientFlags(nowTs = Date.now()) {
   const resumeTtl = (typeof POST_CAPTCHA_RESUME_TTL_MS !== 'undefined') ? POST_CAPTCHA_RESUME_TTL_MS : 600000;
   const prefsTtl = (typeof PRE_CAPTCHA_PREFS_TTL_MS !== 'undefined') ? PRE_CAPTCHA_PREFS_TTL_MS : 600000;
+  const activeCaptchaMaxTtl = (typeof ACTIVE_CAPTCHA_WAIT_MAX_TTL_MS !== 'undefined') ? ACTIVE_CAPTCHA_WAIT_MAX_TTL_MS : (24 * 60 * 60 * 1000);
   const rotTtl = (typeof TRAINING_ROTATION_TTL_MS !== 'undefined') ? TRAINING_ROTATION_TTL_MS : 90000;
   const gmaxRotTtl = (typeof GMAX_LOOP_ROTATION_TTL_MS !== 'undefined') ? GMAX_LOOP_ROTATION_TTL_MS : 180000;
   const modeIdleTtl = (typeof AUTOMATION_MODE_IDLE_TTL_MS !== 'undefined') ? AUTOMATION_MODE_IDLE_TTL_MS : 1200000;
+  const curPruneUrl = (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.getURL === 'function' ? delugeView.getURL() : '') || '';
+  const isCaptchaWaitActive = Boolean(
+    (typeof isUnlockChallengeActive !== 'undefined' && isUnlockChallengeActive) ||
+    (typeof isCaptchaAlarmActive !== 'undefined' && isCaptchaAlarmActive) ||
+    (curPruneUrl && typeof isUnlockOrCaptchaUrl === 'function' && isUnlockOrCaptchaUrl(curPruneUrl))
+  );
 
-  if (typeof postCaptchaResumeContext !== 'undefined' && postCaptchaResumeContext &&
-      postCaptchaResumeContext.capturedAt && (nowTs - postCaptchaResumeContext.capturedAt) > resumeTtl) {
-    postCaptchaResumeContext = null;
-    if (typeof postCaptchaResumeTimer !== 'undefined' && postCaptchaResumeTimer) {
-      clearTimeout(postCaptchaResumeTimer);
-      postCaptchaResumeTimer = null;
+  if (typeof postCaptchaResumeContext !== 'undefined' && postCaptchaResumeContext) {
+    if (isCaptchaWaitActive) {
+      const origResumeTs = postCaptchaResumeContext.originalCapturedAt || postCaptchaResumeContext.capturedAt || nowTs;
+      if ((nowTs - origResumeTs) > activeCaptchaMaxTtl) {
+        postCaptchaResumeContext = null;
+        if (typeof postCaptchaResumeTimer !== 'undefined' && postCaptchaResumeTimer) {
+          clearTimeout(postCaptchaResumeTimer);
+          postCaptchaResumeTimer = null;
+        }
+      } else {
+        postCaptchaResumeContext.capturedAt = nowTs;
+      }
+    } else if (postCaptchaResumeContext.capturedAt && (nowTs - postCaptchaResumeContext.capturedAt) > resumeTtl) {
+      postCaptchaResumeContext = null;
+      if (typeof postCaptchaResumeTimer !== 'undefined' && postCaptchaResumeTimer) {
+        clearTimeout(postCaptchaResumeTimer);
+        postCaptchaResumeTimer = null;
+      }
     }
   }
-  if (typeof preCaptchaBattlePrefs !== 'undefined' && preCaptchaBattlePrefs &&
-      preCaptchaBattlePrefs.capturedAt && (nowTs - preCaptchaBattlePrefs.capturedAt) > prefsTtl) {
-    preCaptchaBattlePrefs = null;
+  if (typeof preCaptchaBattlePrefs !== 'undefined' && preCaptchaBattlePrefs) {
+    if (isCaptchaWaitActive) {
+      const origPrefTs = preCaptchaBattlePrefs.originalCapturedAt || preCaptchaBattlePrefs.capturedAt || nowTs;
+      if ((nowTs - origPrefTs) > activeCaptchaMaxTtl) {
+        preCaptchaBattlePrefs = null;
+      } else {
+        preCaptchaBattlePrefs.capturedAt = nowTs;
+      }
+    } else if (preCaptchaBattlePrefs.capturedAt && (nowTs - preCaptchaBattlePrefs.capturedAt) > prefsTtl) {
+      preCaptchaBattlePrefs = null;
+    }
   }
   if (typeof pendingPostCaptchaMapResume !== 'undefined' && pendingPostCaptchaMapResume &&
       (nowTs - (pendingPostCaptchaMapResume.startedAt || 0)) >= 45000) {
@@ -10787,35 +10819,62 @@ function pruneExpiredTransientFlags(nowTs = Date.now()) {
       pendingGmaxLoopRotation = null;
     }
   }
-  if (typeof postCaptchaGmaxResumeContext !== 'undefined' && postCaptchaGmaxResumeContext &&
-      postCaptchaGmaxResumeContext.capturedAt && (nowTs - postCaptchaGmaxResumeContext.capturedAt) > resumeTtl) {
-    postCaptchaGmaxResumeContext = null;
-    if (typeof postCaptchaGmaxResumeTimer !== 'undefined' && postCaptchaGmaxResumeTimer) {
-      clearTimeout(postCaptchaGmaxResumeTimer);
-      postCaptchaGmaxResumeTimer = null;
-    }
-    if (typeof postCaptchaGmaxVerifyTimer !== 'undefined' && postCaptchaGmaxVerifyTimer) {
-      clearTimeout(postCaptchaGmaxVerifyTimer);
-      postCaptchaGmaxVerifyTimer = null;
+  if (typeof postCaptchaGmaxResumeContext !== 'undefined' && postCaptchaGmaxResumeContext) {
+    if (isCaptchaWaitActive) {
+      const origGmaxTs = postCaptchaGmaxResumeContext.originalCapturedAt || postCaptchaGmaxResumeContext.capturedAt || nowTs;
+      if ((nowTs - origGmaxTs) > activeCaptchaMaxTtl) {
+        postCaptchaGmaxResumeContext = null;
+        if (typeof postCaptchaGmaxResumeTimer !== 'undefined' && postCaptchaGmaxResumeTimer) {
+          clearTimeout(postCaptchaGmaxResumeTimer);
+          postCaptchaGmaxResumeTimer = null;
+        }
+        if (typeof postCaptchaGmaxVerifyTimer !== 'undefined' && postCaptchaGmaxVerifyTimer) {
+          clearTimeout(postCaptchaGmaxVerifyTimer);
+          postCaptchaGmaxVerifyTimer = null;
+        }
+      } else {
+        postCaptchaGmaxResumeContext.capturedAt = nowTs;
+      }
+    } else if (postCaptchaGmaxResumeContext.capturedAt && (nowTs - postCaptchaGmaxResumeContext.capturedAt) > resumeTtl) {
+      postCaptchaGmaxResumeContext = null;
+      if (typeof postCaptchaGmaxResumeTimer !== 'undefined' && postCaptchaGmaxResumeTimer) {
+        clearTimeout(postCaptchaGmaxResumeTimer);
+        postCaptchaGmaxResumeTimer = null;
+      }
+      if (typeof postCaptchaGmaxVerifyTimer !== 'undefined' && postCaptchaGmaxVerifyTimer) {
+        clearTimeout(postCaptchaGmaxVerifyTimer);
+        postCaptchaGmaxVerifyTimer = null;
+      }
     }
   }
+  const hasAnySavedCaptchaContext = Boolean(
+    (typeof postCaptchaResumeContext !== 'undefined' && postCaptchaResumeContext) ||
+    (typeof postCaptchaGmaxResumeContext !== 'undefined' && postCaptchaGmaxResumeContext) ||
+    (typeof preCaptchaBattlePrefs !== 'undefined' && preCaptchaBattlePrefs)
+  );
   const onBattleNow = (typeof isCurrentPageBattle === 'function' && isCurrentPageBattle());
   const hasRot = Boolean(typeof pendingTrainingRotation !== 'undefined' && pendingTrainingRotation);
   const hasApply = Boolean(typeof isApplyingTeamOnDeluge !== 'undefined' && isApplyingTeamOnDeluge);
-  if (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'TRAINING_BATTLE' &&
-      typeof lastActiveAutomationModeUpdatedAt !== 'undefined' && lastActiveAutomationModeUpdatedAt > 0 &&
-      (nowTs - lastActiveAutomationModeUpdatedAt) > modeIdleTtl && !onBattleNow && !hasRot && !hasApply) {
-    lastActiveAutomationMode = 'IDLE';
-    lastActiveAutomationModeUpdatedAt = 0;
+  if (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'TRAINING_BATTLE') {
+    if (isCaptchaWaitActive && hasAnySavedCaptchaContext) {
+      lastActiveAutomationModeUpdatedAt = nowTs;
+    } else if (typeof lastActiveAutomationModeUpdatedAt !== 'undefined' && lastActiveAutomationModeUpdatedAt > 0 &&
+        (nowTs - lastActiveAutomationModeUpdatedAt) > modeIdleTtl && !onBattleNow && !hasRot && !hasApply) {
+      lastActiveAutomationMode = 'IDLE';
+      lastActiveAutomationModeUpdatedAt = 0;
+    }
   }
   const onGmaxNow = Boolean(typeof isGmaxFlowUrl === 'function' && typeof delugeView !== 'undefined' && delugeView && typeof delugeView.getURL === 'function' && isGmaxFlowUrl(delugeView.getURL()));
   const hasGmaxRot = Boolean(typeof pendingGmaxLoopRotation !== 'undefined' && pendingGmaxLoopRotation);
   const hasGmaxEntry = Boolean(typeof pendingGmaxEntryFlow !== 'undefined' && pendingGmaxEntryFlow);
-  if (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'GMAX_CHALLENGE' &&
-      typeof lastActiveAutomationModeUpdatedAt !== 'undefined' && lastActiveAutomationModeUpdatedAt > 0 &&
-      (nowTs - lastActiveAutomationModeUpdatedAt) > modeIdleTtl && !onBattleNow && !onGmaxNow && !hasGmaxRot && !hasGmaxEntry) {
-    lastActiveAutomationMode = 'IDLE';
-    lastActiveAutomationModeUpdatedAt = 0;
+  if (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'GMAX_CHALLENGE') {
+    if (isCaptchaWaitActive && hasAnySavedCaptchaContext) {
+      lastActiveAutomationModeUpdatedAt = nowTs;
+    } else if (typeof lastActiveAutomationModeUpdatedAt !== 'undefined' && lastActiveAutomationModeUpdatedAt > 0 &&
+        (nowTs - lastActiveAutomationModeUpdatedAt) > modeIdleTtl && !onBattleNow && !onGmaxNow && !hasGmaxRot && !hasGmaxEntry) {
+      lastActiveAutomationMode = 'IDLE';
+      lastActiveAutomationModeUpdatedAt = 0;
+    }
   }
   if (typeof blankChallengeRetryResetAt !== 'undefined' && blankChallengeRetryResetAt > 0 && nowTs >= blankChallengeRetryResetAt) {
     if (typeof blankChallengeRetryCount !== 'undefined') blankChallengeRetryCount = 0;
@@ -11462,6 +11521,7 @@ function capturePostCaptchaGmaxContext() {
     ? lastRecommendedTeam[0]
     : null;
 
+  const nowGmaxCapTs = Date.now();
   postCaptchaGmaxResumeContext = {
     stage: resumeStage,
     completedTargetId: (activeGmaxRot && activeGmaxRot.completedTargetId) || (slot0 && slot0.id ? String(slot0.id) : ''),
@@ -11469,7 +11529,8 @@ function capturePostCaptchaGmaxContext() {
     evolvedToName: (activeGmaxRot && activeGmaxRot.evolvedToName) || '',
     needsLoop: Boolean(activeGmaxRot || activeGmaxEntry || (autoOn && loopOn)),
     retryCount: 0,
-    capturedAt: Date.now()
+    capturedAt: nowGmaxCapTs,
+    originalCapturedAt: nowGmaxCapTs
   };
 }
 
@@ -11496,7 +11557,13 @@ function schedulePostCaptchaGmaxResume() {
 
     const curUrl = (delugeView && typeof delugeView.getURL === 'function' ? delugeView.getURL() : '') || '';
     const lowerUrl = String(curUrl).toLowerCase();
-    if (!curUrl || isUnlockOrCaptchaUrl(curUrl) || lowerUrl.includes('/login') || lowerUrl.includes('/catch') || lowerUrl.includes('/battle/wild')) {
+    if (!curUrl || isUnlockOrCaptchaUrl(curUrl)) {
+      if (curUrl && isUnlockOrCaptchaUrl(curUrl) && !postCaptchaGmaxResumeContext) {
+        postCaptchaGmaxResumeContext = ctx;
+      }
+      return;
+    }
+    if (lowerUrl.includes('/login') || lowerUrl.includes('/catch') || lowerUrl.includes('/battle/wild')) {
       return;
     }
     if (lowerUrl.includes('/battle/trainer') || lowerUrl.includes('/battle/gym') || lowerUrl.includes('/npc/')) {
@@ -11892,6 +11959,7 @@ function capturePostCaptchaTrainingContext() {
     (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'TRAINING_BATTLE')
   );
   if (!hasActiveTrainingSession) return;
+  const nowTrainCapTs = Date.now();
   postCaptchaResumeContext = {
     needsBuildTeam: Boolean(activeRotation && activeRotation.stage === 'BUILDING_TEAM'),
     needsApplyTeam: Boolean((activeRotation && activeRotation.stage === 'APPLYING_TEAM') || isApplyingNow),
@@ -11900,7 +11968,8 @@ function capturePostCaptchaTrainingContext() {
     lockedTrainerVal: (activeRotation && activeRotation.lockedTrainerVal) ||
       ((typeof teamTrainerSelect !== 'undefined' && teamTrainerSelect && teamTrainerSelect.value) ? teamTrainerSelect.value : '') ||
       ((typeof config !== 'undefined' && config && config.settings && config.settings.lastSelectedTrainer) ? config.settings.lastSelectedTrainer : ''),
-    capturedAt: Date.now()
+    capturedAt: nowTrainCapTs,
+    originalCapturedAt: nowTrainCapTs
   };
 }
 
@@ -11933,7 +12002,13 @@ function schedulePostCaptchaTrainingResume() {
     }
     const curUrl = (delugeView && typeof delugeView.getURL === 'function' ? delugeView.getURL() : '') || '';
     const lowerUrl = String(curUrl).toLowerCase();
-    if (!curUrl || isUnlockOrCaptchaUrl(curUrl) || lowerUrl.includes('/login') || lowerUrl.includes('/catch') || lowerUrl.includes('/battle/wild')) {
+    if (!curUrl || isUnlockOrCaptchaUrl(curUrl)) {
+      if (curUrl && isUnlockOrCaptchaUrl(curUrl) && !postCaptchaResumeContext) {
+        postCaptchaResumeContext = ctx;
+      }
+      return;
+    }
+    if (lowerUrl.includes('/login') || lowerUrl.includes('/catch') || lowerUrl.includes('/battle/wild')) {
       return;
     }
     const isOnMap = Boolean((typeof isMapUrl === 'function' && isMapUrl(curUrl)) || (typeof guestReportsMap !== 'undefined' && guestReportsMap));
@@ -14026,7 +14101,7 @@ function executeAiBattleAction(action, payload) {
   const isConfirmOnly = Boolean(payload && payload.confirmOnly);
   if (action === 'forfeit-battle') {
     pendingForfeitConfirmUntil = Date.now() + 20000;
-    battleActionInFlightUntil = Date.now() + (isConfirmOnly ? 1800 : 3800);
+    battleActionInFlightUntil = Date.now() + (isConfirmOnly ? 3600 : 6200);
   } else {
     battleActionInFlightUntil = Date.now() + (isTwoStep ? 2200 : 1400);
   }
@@ -14078,7 +14153,7 @@ function executeAiBattleAction(action, payload) {
     currentMatchItemCount++;
     lastTurnActionType = 'use-battle-item';
     backendLog('BOT_ACTION', `execute-battle-action: use-battle-item (${payload && payload.itemName ? payload.itemName : 'Full Restore'}) (match item count: ${currentMatchItemCount})`);
-  } else if (action === 'forfeit-battle' || action === 'click-rematch-button') {
+  } else if (action === 'click-rematch-button') {
     healLastKnownUserTeamForNewMatch();
   }
   if (teamBattleActionBtn) {
@@ -14105,7 +14180,7 @@ function executeAiBattleAction(action, payload) {
         delugeView.send('check-battle-opponents');
       }
     }
-  }, action === 'forfeit-battle' ? 6500 : 4500);
+  }, action === 'forfeit-battle' ? 8500 : 4500);
   if (typeof battleTurnWatchdogTimer !== 'undefined' && battleTurnWatchdogTimer) {
     clearTimeout(battleTurnWatchdogTimer);
     battleTurnWatchdogTimer = null;
@@ -15100,11 +15175,19 @@ function capturePreCaptchaBattlePrefs() {
     (typeof lastActiveAutomationMode !== 'undefined' && (lastActiveAutomationMode === 'TRAINING_BATTLE' || lastActiveAutomationMode === 'GMAX_CHALLENGE'))
   );
   if (!hasActiveBattleContext) return;
-  if (!preCaptchaBattlePrefs && (teamBattleAutoCheck || teamBattleLoopCheck)) {
+  const autoCheckedNow = Boolean(teamBattleAutoCheck && teamBattleAutoCheck.checked);
+  const loopCheckedNow = Boolean(teamBattleLoopCheck && teamBattleLoopCheck.checked);
+  const alreadyInUnlock = Boolean(
+    (typeof isUnlockChallengeActive !== 'undefined' && isUnlockChallengeActive) ||
+    (typeof isCaptchaAlarmActive !== 'undefined' && isCaptchaAlarmActive)
+  );
+  if (!preCaptchaBattlePrefs && (teamBattleAutoCheck || teamBattleLoopCheck) && !(alreadyInUnlock && !autoCheckedNow && !loopCheckedNow)) {
+    const nowPrefTs = Date.now();
     preCaptchaBattlePrefs = {
-      autoChecked: Boolean(teamBattleAutoCheck && teamBattleAutoCheck.checked),
-      loopChecked: Boolean(teamBattleLoopCheck && teamBattleLoopCheck.checked),
-      capturedAt: Date.now()
+      autoChecked: autoCheckedNow,
+      loopChecked: loopCheckedNow,
+      capturedAt: nowPrefTs,
+      originalCapturedAt: nowPrefTs
     };
   }
 }
@@ -15209,11 +15292,6 @@ function startContinuousCaptchaAlarm() {
 
 function silenceCaptchaAlarm() {
   isCaptchaAlarmActive = false;
-  pendingUnlockRedirectUntil = 0;
-  if (typeof captchaRecheckTimer !== 'undefined' && captchaRecheckTimer) {
-    if (typeof clearTimeout === 'function') clearTimeout(captchaRecheckTimer);
-    captchaRecheckTimer = null;
-  }
   if (captchaAlarmInterval) {
     clearInterval(captchaAlarmInterval);
     captchaAlarmInterval = null;
@@ -15221,9 +15299,21 @@ function silenceCaptchaAlarm() {
   if (captchaEmergencyBanner) {
     captchaEmergencyBanner.style.display = 'none';
   }
+  const curSilenceUrl = (delugeView && typeof delugeView.getURL === 'function' ? delugeView.getURL() : '') || '';
+  const stillOnUnlockPage = Boolean(curSilenceUrl && typeof isUnlockOrCaptchaUrl === 'function' && isUnlockOrCaptchaUrl(curSilenceUrl));
+  if (stillOnUnlockPage) {
+    isUnlockChallengeActive = true;
+    updateStatus('Captcha Alarm Silenced - Solve manually to resume', '#f59e0b');
+    backendLog('SecurityChallenge', 'Captcha alarm silenced while still on /unlock; keeping unlock guard and post-captcha resume context armed.');
+    return;
+  }
+  pendingUnlockRedirectUntil = 0;
+  if (typeof captchaRecheckTimer !== 'undefined' && captchaRecheckTimer) {
+    if (typeof clearTimeout === 'function') clearTimeout(captchaRecheckTimer);
+    captchaRecheckTimer = null;
+  }
   isUnlockChallengeActive = false;
   userManuallyPaused = false;
-  const curSilenceUrl = (delugeView && typeof delugeView.getURL === 'function' ? delugeView.getURL() : '') || '';
   const isMapNow = Boolean(typeof isMapUrl === 'function' && isMapUrl(curSilenceUrl));
   const isStopoverNow = Boolean(typeof isPostCaptchaMapStopoverActive === 'function' && isPostCaptchaMapStopoverActive());
   if (isMapNow && !isStopoverNow) {
@@ -15235,6 +15325,25 @@ function silenceCaptchaAlarm() {
     isBattleLoopRunning = false;
   }
   restorePreCaptchaBattlePrefs();
+  if ((!isMapNow || isStopoverNow) && teamBattleAutoCheck && !teamBattleAutoCheck.checked) {
+    const savedTrainCtx = (typeof postCaptchaResumeContext !== 'undefined' && postCaptchaResumeContext) ? postCaptchaResumeContext : null;
+    const savedGmaxCtx = (typeof postCaptchaGmaxResumeContext !== 'undefined' && postCaptchaGmaxResumeContext) ? postCaptchaGmaxResumeContext : null;
+    if (savedTrainCtx || savedGmaxCtx) {
+      teamBattleAutoCheck.checked = true;
+      isBattleAutoRunning = (typeof isCurrentPageBattle === 'function') ? Boolean(isCurrentPageBattle()) : true;
+      if (typeof teamBattleAutoLabel !== 'undefined' && teamBattleAutoLabel && teamBattleAutoLabel.style) {
+        teamBattleAutoLabel.style.borderColor = '#388bfd';
+        teamBattleAutoLabel.style.color = '#58a6ff';
+      }
+      const needsLoopRestore = Boolean((savedTrainCtx && savedTrainCtx.needsBattleNow) || (savedGmaxCtx && savedGmaxCtx.needsLoop));
+      const trainingDoneNow = Boolean(!isGMaxChallengeModeActive() && typeof areAllTeamPokemonLevel100 === 'function' && areAllTeamPokemonLevel100());
+      if (teamBattleLoopCheck && needsLoopRestore && !trainingDoneNow) {
+        teamBattleLoopCheck.disabled = false;
+        teamBattleLoopCheck.checked = true;
+      }
+      if (typeof updateLoopCheckboxVisual === 'function') updateLoopCheckboxVisual();
+    }
+  }
   updateStatus('Ready (Captcha Alarm Silenced)', '#10b981');
   backendLog('SecurityChallenge', 'Captcha alarm acknowledged and cleared.');
 

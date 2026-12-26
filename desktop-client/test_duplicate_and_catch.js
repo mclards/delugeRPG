@@ -6216,6 +6216,9 @@ console.log('\n--- TEST 3AC: Battle Forfeit Confirmation Modal ("Yes I am") Auto
   let forfeitBtnInDom = true;
   let nextClickResults = [];
   const preloadHandlers = {};
+  let activeConfirmDialog = null;
+  let activeYesBtn = null;
+  let activeNoBtn = null;
 
   const makeMockBtn = (opts) => ({
     tagName: opts.tagName || 'BUTTON',
@@ -6264,8 +6267,15 @@ console.log('\n--- TEST 3AC: Battle Forfeit Confirmation Modal ("Yes I am") Auto
     getBenchRadioCardMeta: () => ({ name: '' }),
     resetPreloadUserTeamHealth: () => {},
     dispatchHumanClick: (el, cb) => {
-      clickedTargets.push((el && (el.value || el.textContent)) || 'unknown');
+      const label = (el && (el.value || el.textContent)) || 'unknown';
+      clickedTargets.push(label);
       const res = nextClickResults.length > 0 ? nextClickResults.shift() : { ok: true, trusted: true };
+      if (label === 'Yes I am' && res && res.ok !== false && !res.occluded && !res.invalidCoords && !res.timedOut) {
+        if (activeConfirmDialog) activeConfirmDialog.visible = false;
+        if (activeYesBtn) activeYesBtn.visible = false;
+        if (activeNoBtn) activeNoBtn.visible = false;
+        ffSandbox.document.body.textContent = '';
+      }
       if (cb) cb(res);
     }
   };
@@ -6283,6 +6293,9 @@ console.log('\n--- TEST 3AC: Battle Forfeit Confirmation Modal ("Yes I am") Auto
   };
   domDialogElements = [confirmDialog];
   domButtons = [forfeitBtn, noBtn, yesBtn];
+  activeConfirmDialog = confirmDialog;
+  activeYesBtn = yesBtn;
+  activeNoBtn = noBtn;
   statusEvents = [];
   clickedTargets = [];
   preloadTimers = [];
@@ -6304,7 +6317,7 @@ console.log('\n--- TEST 3AC: Battle Forfeit Confirmation Modal ("Yes I am") Auto
   yesBtn.visible = true;
   ffSandbox.document.body.textContent = confirmDialog.textContent;
   assert(preloadTimers.length > 0, '3AC-1: Poll #4 timer must be scheduled');
-  preloadTimers.shift()();
+  while (preloadTimers.length > 0) preloadTimers.shift()();
 
   assert.strictEqual(clickedTargets.length, 2, '3AC-1: Poll #4 must click confirmation button');
   assert.strictEqual(clickedTargets[1], 'Yes I am', '3AC-1: Must click "Yes I am", never "No"');
@@ -6313,28 +6326,39 @@ console.log('\n--- TEST 3AC: Battle Forfeit Confirmation Modal ("Yes I am") Auto
   assert.strictEqual(statusEvents[0].success, true, '3AC-1: Delayed confirmation click must succeed');
 
   // 3AC-2: Already-open Confirmation modal (with Forfeit button occluded behind backdrop) clicks "Yes I am" directly
+  confirmDialog.visible = true;
+  noBtn.visible = true;
+  yesBtn.visible = true;
+  ffSandbox.document.body.textContent = confirmDialog.textContent;
   statusEvents = [];
   clickedTargets = [];
   preloadTimers = [];
   nextClickResults = [{ ok: false, occluded: true }];
   ffSandbox.activeBattleActionLockUntil = 0;
   preloadHandlers['apply-ai-battle-action'](null, { action: 'forfeit-battle' });
+  assert(preloadTimers.length > 0, '3AC-2: Modal settle timer must be scheduled');
+  preloadTimers.shift()();
   assert.strictEqual(clickedTargets.length, 1, '3AC-2: Already-open modal must click confirm without clicking Forfeit again');
   assert.strictEqual(clickedTargets[0], 'Yes I am', '3AC-2: Must click Yes I am directly');
   assert(preloadTimers.length > 0, '3AC-2: Occluded confirm click must schedule retry instead of immediate failure');
   // 3AC-4: Retry succeeds on next attempt
   nextClickResults = [{ ok: true, trusted: true }];
-  preloadTimers.shift()();
+  while (preloadTimers.length > 0) preloadTimers.shift()();
   assert.strictEqual(clickedTargets[1], 'Yes I am', '3AC-4: Retry must target Yes I am');
   assert.strictEqual(statusEvents.length, 1);
   assert.strictEqual(statusEvents[0].success, true, '3AC-4: Retry after occluded confirm click must succeed');
 
   // 3AC-3: confirmOnly: true clicks open Yes I am directly, and fails cleanly when modal closed
+  confirmDialog.visible = true;
+  noBtn.visible = true;
+  yesBtn.visible = true;
+  ffSandbox.document.body.textContent = confirmDialog.textContent;
   statusEvents = [];
   clickedTargets = [];
   preloadTimers = [];
   ffSandbox.activeBattleActionLockUntil = 0;
   preloadHandlers['apply-ai-battle-action'](null, { action: 'forfeit-battle', confirmOnly: true });
+  while (preloadTimers.length > 0) preloadTimers.shift()();
   assert.deepStrictEqual(clickedTargets, ['Yes I am'], '3AC-3: confirmOnly must click Yes I am directly');
   assert.strictEqual(statusEvents.length, 1);
   assert.strictEqual(statusEvents[0].success, true);
@@ -8098,6 +8122,282 @@ console.log('\n--- TEST 3AJ: Deferred Session Auto-Stop Mid-Battle Completion & 
   assert(appSrc.includes('const PENDING_SESSION_AUTO_STOP_TTL_MS ='), '3AJ-5: app.js must declare PENDING_SESSION_AUTO_STOP_TTL_MS');
   assert((appSrc.match(/clearPendingSessionAutoStop\(\)/g) || []).length >= 6, '3AJ-5: clearPendingSessionAutoStop() must be wired across completion, manual resume, stop, TTL, and Captcha halt');
   console.log('[PASS] Deferred Session Auto-Stop Mid-Battle Completion, Alarm & Resume verified.');
+}
+
+// 3AK. Forfeit Modal Stabilization, Missed-Click Retry & Long Captcha Wait Preservation
+console.log('\n--- TEST 3AK: Forfeit Modal Stabilization, Missed-Click Retry & Long Captcha Wait Preservation ---');
+{
+  const vm = require('vm');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+
+  // 3AK-1: Forfeit modal animation stabilization + missed-click retry + deferred preload heal
+  const actionStart = preloadSrc.indexOf("ipcRenderer.on('apply-ai-battle-action'");
+  const actionEnd = preloadSrc.indexOf('// --- 7. LIVE PLAYER SCOUT ENGINE ---', actionStart);
+  assert(actionStart !== -1 && actionEnd !== -1, '3AK-1: preload forfeit blocks must exist');
+
+  let rectSeq = [120, 180, 240, 240, 240];
+  let rectIdx = 0;
+  let currentTop = 120;
+  let currentOpacity = '0.3';
+  let timers = [];
+  let statuses = [];
+  let clicks = [];
+  let preloadHealCalls = 0;
+  let closeOnClickAttempt = 2; // 1st click misses, 2nd click closes modal
+  let yesClickAttempt = 0;
+  const handlers = {};
+
+  const forfeitBtn = {
+    tagName: 'INPUT', type: 'submit', name: 'forfeit_xyz', value: 'Forfeit', visible: true,
+    getBoundingClientRect: () => ({ width: 90, height: 32, top: 500, bottom: 532, left: 400, right: 490 })
+  };
+  const yesBtn = {
+    tagName: 'BUTTON', textContent: 'Yes I am', visible: true,
+    getBoundingClientRect: () => ({ width: 90, height: 32, top: currentTop, bottom: currentTop + 32, left: 400, right: 490 })
+  };
+  const confirmDialog = {
+    visible: true,
+    textContent: 'Confirmation Are you sure you want to leave this battle? This cannot be undone.',
+    querySelectorAll: () => [yesBtn]
+  };
+  const ffSb = {
+    Date, Math,
+    activeBattleActionLockUntil: 0,
+    window: {
+      innerWidth: 1200,
+      innerHeight: 800,
+      location: { pathname: '/battle/trainer/753', href: 'https://www.delugerpg.com/battle/trainer/753' },
+      getComputedStyle: () => ({ opacity: currentOpacity })
+    },
+    console: { warn: () => {}, log: () => {} },
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: () => {},
+    document: {
+      body: { textContent: confirmDialog.textContent },
+      contains: () => true,
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: (sel) => (sel && sel.indexOf('.modal') !== -1) ? [confirmDialog] : [forfeitBtn, yesBtn]
+    },
+    ipcRenderer: {
+      on: (ch, fn) => { handlers[ch] = fn; },
+      sendToHost: (ch, payload) => { if (ch === 'ai-battle-action-status') statuses.push(payload); }
+    },
+    isWildCatchContext: () => false,
+    checkHasCaptchaElement: () => false,
+    unlockNoticeSent: false,
+    isElementVisible: (el) => Boolean(el && el.visible !== false),
+    isCatchHoneypotTrap: () => false,
+    collectBenchSwitchRadios: () => [],
+    getBenchRadioCardMeta: () => ({ name: '' }),
+    resetPreloadUserTeamHealth: () => { preloadHealCalls++; },
+    dispatchHumanClick: (el, cb) => {
+      const lbl = (el && (el.value || el.textContent)) || '';
+      clicks.push({ label: lbl, top: currentTop });
+      if (lbl === 'Yes I am') {
+        yesClickAttempt++;
+        if (yesClickAttempt === closeOnClickAttempt) {
+          confirmDialog.visible = false;
+          yesBtn.visible = false;
+          ffSb.document.body.textContent = '';
+        }
+      }
+      if (cb) cb({ ok: true, trusted: true });
+    }
+  };
+  vm.runInNewContext(preloadSrc.slice(actionStart, actionEnd), ffSb);
+
+  // Trigger confirm while modal is still sliding: 120 -> 180 -> 240 -> 240
+  handlers['apply-ai-battle-action'](null, { action: 'forfeit-battle', confirmOnly: true });
+  assert.strictEqual(clicks.length, 0, '3AK-1: Must wait for sliding modal rect to stabilize before clicking');
+  // Tick 1: 120 -> 180 (not settled)
+  rectIdx++;
+  currentTop = rectSeq[rectIdx];
+  timers.shift()();
+  assert.strictEqual(clicks.length, 0, '3AK-1: Must not click while modal moved 120 -> 180');
+  // Tick 2: 180 -> 240 (not settled)
+  rectIdx++;
+  currentTop = rectSeq[rectIdx];
+  timers.shift()();
+  assert.strictEqual(clicks.length, 0, '3AK-1: Must not click while modal moved 180 -> 240');
+  // Tick 3: 240 -> 240 (rect settled, BUT opacity still 0.3) -> must wait for fade-in to finish
+  rectIdx++;
+  currentTop = rectSeq[rectIdx];
+  timers.shift()();
+  assert.strictEqual(clicks.length, 0, '3AK-1: Must not click while modal opacity is still fading in (0.3)');
+  // Tick 4: 240 -> 240 and opacity reaches 1.0 -> 1st click fires (misses, modal stays open)
+  currentOpacity = '1';
+  rectIdx++;
+  currentTop = rectSeq[rectIdx];
+  timers.shift()();
+  assert.strictEqual(clicks.length, 1, '3AK-1: Must click once modal rect and opacity settle at 240 / 1.0');
+  assert.strictEqual(clicks[0].top, 240, '3AK-1: Click must use settled coordinate');
+  assert.strictEqual(statuses.length, 0, '3AK-1: Must verify modal closed before emitting status');
+  assert.strictEqual(preloadHealCalls, 0, '3AK-1: Must NOT heal preload team before modal closes');
+  // Verification timer (320ms) sees modal still visible -> schedules retry click -> settles -> 2nd click closes modal -> verifies closed -> emits success
+  while (timers.length > 0) timers.shift()();
+  assert.strictEqual(clicks.length, 2, '3AK-1: Missed first click must retry clicking Yes I am');
+  assert.strictEqual(preloadHealCalls, 1, '3AK-1: Preload team health must reset ONCE after modal closes');
+  assert.strictEqual(statuses.length, 1, '3AK-1: Must emit single final completion status');
+  assert.strictEqual(statuses[0].success, true, '3AK-1: Retry that closes modal must report success: true');
+
+  // Exhaust all 3 attempts when modal stubbornly stays open -> must report success: false and NEVER heal
+  confirmDialog.visible = true;
+  yesBtn.visible = true;
+  ffSb.document.body.textContent = confirmDialog.textContent;
+  closeOnClickAttempt = 99;
+  yesClickAttempt = 0;
+  clicks = [];
+  statuses = [];
+  preloadHealCalls = 0;
+  timers = [];
+  ffSb.activeBattleActionLockUntil = 0;
+  handlers['apply-ai-battle-action'](null, { action: 'forfeit-battle', confirmOnly: true });
+  while (timers.length > 0) timers.shift()();
+  assert.strictEqual(clicks.length, 3, '3AK-1: Must retry up to 3 total clicks before giving up');
+  assert.strictEqual(preloadHealCalls, 0, '3AK-1: Must NOT heal preload team when modal stays open');
+  assert.strictEqual(statuses.length, 1);
+  assert.strictEqual(statuses[0].success, false, '3AK-1: Unclosed modal after retries must emit success: false');
+
+  // 3AK-2: Host forfeit wiring (no premature scheduleNextLoopBattle, deferred healLastKnownUserTeamForNewMatch)
+  const statusForfeitIdx = appSrc.indexOf("if (data.action === 'forfeit-battle') {");
+  const statusForfeitSlice = appSrc.slice(statusForfeitIdx, statusForfeitIdx + 350);
+  assert(statusForfeitSlice.includes('healLastKnownUserTeamForNewMatch()'), '3AK-2: forfeit success handler must call healLastKnownUserTeamForNewMatch()');
+  assert(!statusForfeitSlice.includes('scheduleNextLoopBattle()'), '3AK-2: forfeit success handler must NOT prematurely call scheduleNextLoopBattle() before defeat screen');
+  const execStart = appSrc.indexOf('function executeAiBattleAction(');
+  const execEnd = appSrc.indexOf("if (teamBattleActionBtn) {\n    teamBattleActionBtn.disabled = true;", execStart);
+  assert(execStart !== -1 && execEnd !== -1, '3AK-2: executeAiBattleAction block must exist');
+  const execSlice = appSrc.slice(execStart, execEnd);
+  assert(!execSlice.includes("action === 'forfeit-battle' || action === 'click-rematch-button'"), '3AK-2: executeAiBattleAction must NOT heal team before forfeit executes');
+  assert(execSlice.includes("} else if (action === 'click-rematch-button') {"), '3AK-2: executeAiBattleAction must still heal on click-rematch-button');
+
+  // 3AK-3: Long Captcha wait preservation, Silence Alarm on /unlock guard & secondary halt guard
+  const pruneStart = appSrc.indexOf('function pruneExpiredTransientFlags(');
+  const pruneEnd = appSrc.indexOf('\nfunction markCurrentTeamMaxedInCollection()', pruneStart);
+  const capStart = appSrc.indexOf('function capturePreCaptchaBattlePrefs()');
+  const capEnd = appSrc.indexOf('\nfunction playEmergencyBeep(', capStart);
+  const silStart = appSrc.indexOf('function silenceCaptchaAlarm()');
+  const silEnd = appSrc.indexOf('\nlet lastCaptchaHaltDispatchTs = 0;', silStart);
+  const haltStart = appSrc.indexOf('function handleCaptchaEmergencyHalt(');
+  const haltEnd = appSrc.indexOf('\nfunction startContinuousCaptchaAlarm', haltStart) !== -1
+    ? appSrc.indexOf('\nfunction startContinuousCaptchaAlarm', haltStart)
+    : appSrc.indexOf('\nfunction silenceCaptchaAlarm()', haltStart);
+  assert(pruneStart !== -1 && pruneEnd !== -1 && capStart !== -1 && capEnd !== -1 && silStart !== -1 && silEnd !== -1, '3AK-3: captcha/prune functions must exist');
+
+  let curTestUrl = 'https://www.delugerpg.com/unlock';
+  let resumeTriggered = 0;
+  let gmaxResumeTriggered = 0;
+  const nowBase = Date.now();
+  const capSb = {
+    Date, Math, console,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    clearInterval: () => {},
+    POST_CAPTCHA_RESUME_TTL_MS: 10 * 60 * 1000,
+    PRE_CAPTCHA_PREFS_TTL_MS: 10 * 60 * 1000,
+    ACTIVE_CAPTCHA_WAIT_MAX_TTL_MS: 24 * 60 * 60 * 1000,
+    TRAINING_ROTATION_TTL_MS: 90 * 1000,
+    GMAX_LOOP_ROTATION_TTL_MS: 3 * 60 * 1000,
+    AUTOMATION_MODE_IDLE_TTL_MS: 20 * 60 * 1000,
+    isUnlockChallengeActive: true,
+    isCaptchaAlarmActive: true,
+    pendingUnlockRedirectUntil: 0,
+    userManuallyPaused: true,
+    isBattleAutoRunning: false,
+    isBattleLoopRunning: false,
+    lastRecommendedTeam: [],
+    activeAiBattleData: null,
+    lastActiveAutomationMode: 'TRAINING_BATTLE',
+    lastActiveAutomationModeUpdatedAt: nowBase,
+    postCaptchaResumeContext: { needsBattleNow: true, capturedAt: nowBase, originalCapturedAt: nowBase },
+    postCaptchaGmaxResumeContext: { stage: 'IN_CHALLENGE', needsLoop: true, capturedAt: nowBase, originalCapturedAt: nowBase },
+    preCaptchaBattlePrefs: null,
+    postCaptchaResumeTimer: null,
+    postCaptchaGmaxResumeTimer: null,
+    postCaptchaGmaxVerifyTimer: null,
+    captchaAlarmInterval: null,
+    captchaEmergencyBanner: { style: { display: 'flex' } },
+    teamBattleAutoCheck: { checked: false, disabled: false },
+    teamBattleLoopCheck: { checked: false, disabled: false },
+    teamBattleAutoLabel: { style: { borderColor: '', color: '' } },
+    battleOpponentBtn: { disabled: true },
+    applyTeamBtn: { disabled: true },
+    buildTeamBtn: { disabled: true },
+    pvpScoutBtn: { disabled: true },
+    checkLiveBattleBtn: { disabled: true },
+    teamActionStatus: { textContent: '', style: { color: '' } },
+    delugeView: { getURL: () => curTestUrl, send: () => {} },
+    isUnlockOrCaptchaUrl: (u) => String(u || '').toLowerCase().includes('/unlock'),
+    isMapUrl: () => false,
+    isPostCaptchaMapStopoverActive: () => false,
+    isWildHuntingOrCatchContext: () => false,
+    isCurrentPageBattle: () => false,
+    isGmaxFlowUrl: () => false,
+    isGMaxChallengeModeActive: () => false,
+    areAllTeamPokemonLevel100: () => false,
+    updateLoopCheckboxVisual: () => {},
+    updateStatus: () => {},
+    backendLog: () => {},
+    updateTeamBuilderBattleAction: () => {},
+    renderAiAssistantUI: () => {},
+    capturePostCaptchaTrainingContext: () => {},
+    capturePostCaptchaGmaxContext: () => {},
+    schedulePostCaptchaTrainingResume: () => { resumeTriggered++; },
+    schedulePostCaptchaGmaxResume: () => { gmaxResumeTriggered++; }
+  };
+  vm.runInNewContext(
+    appSrc.slice(pruneStart, pruneEnd) + '\n' +
+    appSrc.slice(capStart, capEnd) + '\n' +
+    appSrc.slice(silStart, silEnd),
+    capSb
+  );
+
+  // Secondary /unlock/verify capture while already halted with unchecked boxes must NOT save { false, false }
+  capSb.capturePreCaptchaBattlePrefs();
+  assert.strictEqual(capSb.preCaptchaBattlePrefs, null, '3AK-3: Already-halted /unlock/verify must NOT capture unchecked Auto/Loop');
+
+  // Restore saved preCaptchaBattlePrefs (as captured at initial halt) and simulate 9-hour overnight wait on /unlock
+  capSb.preCaptchaBattlePrefs = { autoChecked: true, loopChecked: true, capturedAt: nowBase, originalCapturedAt: nowBase };
+  const after9h = nowBase + (9 * 60 * 60 * 1000);
+  capSb.pruneExpiredTransientFlags(after9h);
+  assert(capSb.postCaptchaResumeContext !== null, '3AK-3: postCaptchaResumeContext must survive 9h overnight wait on /unlock');
+  assert(capSb.preCaptchaBattlePrefs !== null, '3AK-3: preCaptchaBattlePrefs must survive 9h overnight wait on /unlock');
+  assert(capSb.postCaptchaGmaxResumeContext !== null, '3AK-3: postCaptchaGmaxResumeContext must survive 9h overnight wait on /unlock');
+  assert.strictEqual(capSb.lastActiveAutomationMode, 'TRAINING_BATTLE', '3AK-3: TRAINING_BATTLE mode must not decay to IDLE during 9h wait on /unlock');
+  assert.strictEqual(capSb.postCaptchaResumeContext.capturedAt, after9h, '3AK-3: capturedAt must refresh while waiting on /unlock');
+
+  // Silence Alarm while STILL on /unlock must silence siren without wiping unlock guard, redirect guard, or resume contexts
+  capSb.pendingUnlockRedirectUntil = after9h + 2000;
+  capSb.silenceCaptchaAlarm();
+  assert.strictEqual(capSb.isCaptchaAlarmActive, false, '3AK-3: Alarm siren must stop when silenced on /unlock');
+  assert.strictEqual(capSb.isUnlockChallengeActive, true, '3AK-3: Unlock guard must remain active while still on /unlock');
+  assert.strictEqual(capSb.pendingUnlockRedirectUntil, after9h + 2000, '3AK-3: pendingUnlockRedirectUntil must remain intact while still on /unlock');
+  assert(capSb.postCaptchaResumeContext !== null, '3AK-3: Resume context must remain intact while still on /unlock');
+  assert(capSb.preCaptchaBattlePrefs !== null, '3AK-3: Saved prefs must remain intact while still on /unlock');
+  assert.strictEqual(resumeTriggered, 0, '3AK-3: Must NOT schedule training resume while still on /unlock');
+
+  // User clears captcha and lands on /trainers -> silenceCaptchaAlarm restores Auto [x] & Loop [x] and triggers resume
+  curTestUrl = 'https://www.delugerpg.com/trainers';
+  capSb.silenceCaptchaAlarm();
+  assert.strictEqual(capSb.isUnlockChallengeActive, false, '3AK-3: Unlock guard must clear once off /unlock');
+  assert.strictEqual(capSb.pendingUnlockRedirectUntil, 0, '3AK-3: pendingUnlockRedirectUntil must clear once off /unlock');
+  assert.strictEqual(capSb.teamBattleAutoCheck.checked, true, '3AK-3: Auto [x] must restore after 9h captcha wait');
+  assert.strictEqual(capSb.teamBattleLoopCheck.checked, true, '3AK-3: Loop [x] must restore after 9h captcha wait');
+  assert.strictEqual(resumeTriggered, 1, '3AK-3: Training resume must fire after clearing 9h captcha wait');
+
+  // Forgotten /unlock tab past 24-hour hard ceiling must still expire cleanly
+  curTestUrl = 'https://www.delugerpg.com/unlock';
+  capSb.isUnlockChallengeActive = true;
+  capSb.postCaptchaResumeContext = { needsBattleNow: true, capturedAt: nowBase, originalCapturedAt: nowBase };
+  capSb.preCaptchaBattlePrefs = { autoChecked: true, loopChecked: true, capturedAt: nowBase, originalCapturedAt: nowBase };
+  capSb.postCaptchaGmaxResumeContext = { stage: 'IN_CHALLENGE', needsLoop: true, capturedAt: nowBase, originalCapturedAt: nowBase };
+  capSb.pruneExpiredTransientFlags(nowBase + (24 * 60 * 60 * 1000) + 1000);
+  assert.strictEqual(capSb.postCaptchaResumeContext, null, '3AK-3: postCaptchaResumeContext must expire past 24h hard ceiling');
+  assert.strictEqual(capSb.preCaptchaBattlePrefs, null, '3AK-3: preCaptchaBattlePrefs must expire past 24h hard ceiling');
+  assert.strictEqual(capSb.postCaptchaGmaxResumeContext, null, '3AK-3: postCaptchaGmaxResumeContext must expire past 24h hard ceiling');
+
+  console.log('[PASS] Forfeit Modal Stabilization, Missed-Click Retry & Long Captcha Wait Preservation verified.');
 }
 
 // 4. Verify 100% 7-bit Clean ASCII across all files

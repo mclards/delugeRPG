@@ -377,6 +377,7 @@ const dexCompletionMode = document.getElementById('dexCompletionMode');
 const avoidDuplicatesWrap = document.getElementById('avoidDuplicatesWrap');
 const dexModeLockChip = document.getElementById('dexModeLockChip');
 const targetPresetSelect = document.getElementById('targetPresetSelect');
+const presetNameInput = document.getElementById('presetNameInput');
 const savePresetBtn = document.getElementById('savePresetBtn');
 const deletePresetBtn = document.getElementById('deletePresetBtn');
 
@@ -5005,7 +5006,7 @@ function closeAllModals() {
 closeAllModals();
 
 // Stop click bubbling on modals so clicks never reach backdrop or outside handlers
-[targetModal, networkModal, accountModal, wipeModal, updateModal, teamBuilderModal, adsInspectorModal, catchLogModal, aiAssistantModal, safetySettingsModal].forEach(m => {
+[targetModal, networkModal, accountModal, wipeModal, trainerIntelModal, updateModal, teamBuilderModal, adsInspectorModal, catchLogModal, aiAssistantModal, safetySettingsModal].forEach(m => {
   if (m) {
     m.addEventListener('click', (e) => e.stopPropagation());
     m.addEventListener('mousedown', (e) => e.stopPropagation());
@@ -5106,6 +5107,7 @@ document.querySelectorAll('.modal-tab-btn').forEach(tabBtn => {
 // Target Filter Modal Management
 function openTargetModal() {
   closeNavDropdown();
+  if (typeof hidePresetNameInput === 'function') hidePresetNameInput();
   const targetTab1 = document.getElementById('targetTab1');
   if (targetTab1) targetTab1.checked = true;
   document.querySelectorAll('.modal-tab-btn').forEach(b => {
@@ -5119,6 +5121,7 @@ function openTargetModal() {
 }
 
 function closeTargetModal() {
+  if (typeof hidePresetNameInput === 'function') hidePresetNameInput();
   closeAllModals();
 }
 
@@ -5678,6 +5681,66 @@ function applyNamedPreset(presetKey) {
   if (filterVariantsCheckbox) filterVariantsCheckbox.checked = !!p.findAnySpecialVariant;
   if (filterTypesCheckbox) filterTypesCheckbox.checked = !!p.enableTypeFilter;
   if (dexCompletionMode) dexCompletionMode.value = p.dexCompletionMode || 'standard';
+  if (typeof p.avoidDuplicates === 'boolean' && avoidDuplicatesCheck) {
+    avoidDuplicatesCheck.checked = p.avoidDuplicates;
+  }
+  if (Array.isArray(p.legendaryVariants)) {
+    legVariantIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = p.legendaryVariants.includes(legVariantMap[id]);
+    });
+  }
+  if (Array.isArray(p.megaVariants)) {
+    megaVariantIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = p.megaVariants.includes(megaVariantMap[id]);
+    });
+  }
+  if (Array.isArray(p.pseudoVariants)) {
+    pseudoVariantIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = p.pseudoVariants.includes(pseudoVariantMap[id]);
+    });
+  }
+  if (Array.isArray(p.selectedVariants)) {
+    variantIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = p.selectedVariants.includes(variantMap[id]);
+    });
+  }
+  if (Array.isArray(p.selectedTypes)) {
+    document.querySelectorAll('.type-chip-input').forEach(inp => {
+      inp.checked = p.selectedTypes.includes(inp.id.replace('type_', ''));
+    });
+  }
+  if (typeof p.customTargetList === 'string' && customTargetInput) {
+    customTargetInput.value = p.customTargetList;
+  }
+  if (typeof p.blacklistList === 'string' && blacklistInput) {
+    blacklistInput.value = p.blacklistList;
+  }
+  if (typeof p.enableLevelFilter === 'boolean') {
+    if (filterLevelCheckbox) filterLevelCheckbox.checked = p.enableLevelFilter;
+    if (typeof p.levelFilterMode === 'string' && levelModeSelect) levelModeSelect.value = p.levelFilterMode;
+    if (p.levelFilterValue !== undefined && levelValueInput) levelValueInput.value = p.levelFilterValue;
+    if (typeof p.levelFilterScope === 'string' && levelScopeSelect) levelScopeSelect.value = p.levelFilterScope;
+  }
+  if (typeof p.autoCatchMode === 'string') {
+    if (autoCatchModeSelect) autoCatchModeSelect.value = p.autoCatchMode;
+    if (catchModeMasterRadio) catchModeMasterRadio.checked = (p.autoCatchMode !== 'smart_routing');
+    if (catchModeSmartRadio) catchModeSmartRadio.checked = (p.autoCatchMode === 'smart_routing');
+  }
+  if (p.ballRouting && typeof p.ballRouting === 'object') {
+    if (ballSelectLegendary && p.ballRouting.legendaries) ballSelectLegendary.value = p.ballRouting.legendaries;
+    if (ballSelectPseudo && p.ballRouting.pseudo) ballSelectPseudo.value = p.ballRouting.pseudo;
+    if (ballSelectMega && p.ballRouting.megas) ballSelectMega.value = p.ballRouting.megas;
+    if (ballSelectTypes && p.ballRouting.types) ballSelectTypes.value = p.ballRouting.types;
+    if (ballSelectDex && p.ballRouting.dex) ballSelectDex.value = p.ballRouting.dex;
+    if (ballSelectWildVariants && p.ballRouting.variants) ballSelectWildVariants.value = p.ballRouting.variants;
+  }
+  if (typeof p.ballFallbackPolicy === 'string' && ballFallbackPolicy) {
+    ballFallbackPolicy.value = p.ballFallbackPolicy;
+  }
   syncTargetModalInteractiveStates();
   refreshModalSummary();
 }
@@ -5688,49 +5751,161 @@ if (targetPresetSelect) {
   });
 }
 
+function hidePresetNameInput() {
+  if (presetNameInput) {
+    presetNameInput.style.display = 'none';
+    presetNameInput.value = '';
+  }
+  if (targetPresetSelect) {
+    targetPresetSelect.style.display = '';
+  }
+  if (savePresetBtn) {
+    savePresetBtn.textContent = 'Save';
+  }
+}
+
+function commitCustomPreset(rawName) {
+  const name = String(rawName || '').trim();
+  if (!name) {
+    hidePresetNameInput();
+    return;
+  }
+  const cleanKey = 'custom_' + name.toLowerCase().replace(/[^a-z0-9]/g, '_');
+  config.settings = config.settings || {};
+  config.settings.targetProfiles = config.settings.targetProfiles || {};
+  const selectedLegVars = [];
+  legVariantIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && el.checked) selectedLegVars.push(legVariantMap[id]);
+  });
+  const selectedMegaVars = [];
+  megaVariantIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && el.checked) selectedMegaVars.push(megaVariantMap[id]);
+  });
+  const selectedPseudoVars = [];
+  pseudoVariantIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && el.checked) selectedPseudoVars.push(pseudoVariantMap[id]);
+  });
+  const selectedVars = [];
+  variantIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && el.checked) selectedVars.push(variantMap[id]);
+  });
+  const selectedTypesList = [];
+  document.querySelectorAll('.type-chip-input:checked').forEach(inp => {
+    selectedTypesList.push(inp.id.replace('type_', ''));
+  });
+  config.settings.targetProfiles[cleanKey] = {
+    name: name,
+    avoidDuplicates: avoidDuplicatesCheck ? avoidDuplicatesCheck.checked : true,
+    findLegendaries: filterLegendariesCheckbox?.checked,
+    legendaryClassic: subClassicLegCheckbox?.checked,
+    legendaryUltraBeasts: subUltraBeastsCheckbox?.checked,
+    legendaryParadox: subParadoxCheckbox?.checked,
+    legendaryVariants: selectedLegVars,
+    findPseudoLegendaries: filterPseudoCheckbox?.checked,
+    pseudoVariants: selectedPseudoVars,
+    findMegasAndGigantamax: filterMegasCheckbox?.checked,
+    megaTierMegas: subMegasCheckbox?.checked,
+    megaTierGMax: subGMaxCheckbox?.checked,
+    megaTierStarters: subStartersCheckbox?.checked,
+    megaVariants: selectedMegaVars,
+    findAnySpecialVariant: filterVariantsCheckbox?.checked,
+    selectedVariants: selectedVars,
+    enableTypeFilter: filterTypesCheckbox?.checked,
+    selectedTypes: selectedTypesList,
+    customTargetList: customTargetInput ? customTargetInput.value.trim() : '',
+    blacklistList: blacklistInput ? blacklistInput.value.trim() : '',
+    enableLevelFilter: Boolean(filterLevelCheckbox && filterLevelCheckbox.checked),
+    levelFilterMode: levelModeSelect ? levelModeSelect.value : 'min',
+    levelFilterValue: levelValueInput ? (parseInt(levelValueInput.value, 10) || 50) : 50,
+    levelFilterScope: levelScopeSelect ? levelScopeSelect.value : 'targets',
+    autoCatchMode: (catchModeSmartRadio && catchModeSmartRadio.checked) ? 'smart_routing' : (autoCatchModeSelect ? autoCatchModeSelect.value : 'master_only'),
+    ballRouting: {
+      legendaries: ballSelectLegendary ? ballSelectLegendary.value : 'Master Ball',
+      pseudo: ballSelectPseudo ? ballSelectPseudo.value : 'Ultra Ball',
+      megas: ballSelectMega ? ballSelectMega.value : 'Ultra Ball',
+      types: ballSelectTypes ? ballSelectTypes.value : 'Ultra Ball',
+      dex: ballSelectDex ? ballSelectDex.value : 'Ultra Ball',
+      variants: ballSelectWildVariants ? ballSelectWildVariants.value : 'Ultra Ball'
+    },
+    ballFallbackPolicy: ballFallbackPolicy ? ballFallbackPolicy.value : 'downgrade',
+    dexCompletionMode: dexCompletionMode?.value || 'standard'
+  };
+  config.settings.targetPreset = cleanKey;
+  saveLocalConfig();
+  if (targetPresetSelect) {
+    let opt = null;
+    if (typeof targetPresetSelect.querySelector === 'function') {
+      opt = targetPresetSelect.querySelector('option[value="' + cleanKey + '"]');
+    }
+    if (!opt && Array.isArray(targetPresetSelect.options)) {
+      opt = targetPresetSelect.options.find(o => o && o.value === cleanKey) || null;
+    }
+    if (opt) {
+      opt.textContent = name;
+    } else {
+      opt = document.createElement('option');
+      opt.value = cleanKey;
+      opt.textContent = name;
+      targetPresetSelect.appendChild(opt);
+      if (Array.isArray(targetPresetSelect.options) && !targetPresetSelect.options.includes(opt)) {
+        targetPresetSelect.options.push(opt);
+      }
+    }
+    targetPresetSelect.value = cleanKey;
+  }
+  hidePresetNameInput();
+  syncTargetModalInteractiveStates();
+  updateStatus('Saved Preset: ' + name, '#10b981');
+}
+
 if (savePresetBtn) {
   savePresetBtn.addEventListener('click', () => {
-    const name = (prompt('Enter name for custom target preset:') || '').trim();
-    if (!name) return;
-    const cleanKey = 'custom_' + name.toLowerCase().replace(/[^a-z0-9]/g, '_');
-    config.settings.targetProfiles = config.settings.targetProfiles || {};
-    config.settings.targetProfiles[cleanKey] = {
-      name: name,
-      findLegendaries: filterLegendariesCheckbox?.checked,
-      legendaryClassic: subClassicLegCheckbox?.checked,
-      legendaryUltraBeasts: subUltraBeastsCheckbox?.checked,
-      legendaryParadox: subParadoxCheckbox?.checked,
-      findPseudoLegendaries: filterPseudoCheckbox?.checked,
-      findMegasAndGigantamax: filterMegasCheckbox?.checked,
-      megaTierMegas: subMegasCheckbox?.checked,
-      megaTierGMax: subGMaxCheckbox?.checked,
-      megaTierStarters: subStartersCheckbox?.checked,
-      findAnySpecialVariant: filterVariantsCheckbox?.checked,
-      enableTypeFilter: filterTypesCheckbox?.checked,
-      dexCompletionMode: dexCompletionMode?.value || 'standard'
-    };
-    saveLocalConfig();
-    const opt = document.createElement('option');
-    opt.value = cleanKey;
-    opt.textContent = name;
-    targetPresetSelect.appendChild(opt);
-    targetPresetSelect.value = cleanKey;
-    syncTargetModalInteractiveStates();
-    updateStatus('Saved Preset: ' + name, '#10b981');
+    if (!presetNameInput) return;
+    if (presetNameInput.style.display === 'none' || !presetNameInput.style.display) {
+      if (targetPresetSelect) targetPresetSelect.style.display = 'none';
+      presetNameInput.style.display = 'block';
+      presetNameInput.value = '';
+      savePresetBtn.textContent = 'OK';
+      try { presetNameInput.focus(); } catch (_) {}
+      return;
+    }
+    commitCustomPreset(presetNameInput.value);
+  });
+}
+
+if (presetNameInput) {
+  presetNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitCustomPreset(presetNameInput.value);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      hidePresetNameInput();
+    }
   });
 }
 
 if (deletePresetBtn) {
   deletePresetBtn.addEventListener('click', () => {
+    hidePresetNameInput();
     const curVal = targetPresetSelect ? targetPresetSelect.value : '';
-    if (!curVal || ['default_legendaries', 'all_powerhouses', 'shiny_hunters', 'dex_completionist'].includes(curVal)) {
+    if (!curVal || ['default_legendaries', 'all_powerhouses', 'shiny_hunters', 'dex_completionist', 'custom'].includes(curVal)) {
       return;
     }
     if (config.settings && config.settings.targetProfiles && config.settings.targetProfiles[curVal]) {
       delete config.settings.targetProfiles[curVal];
+      config.settings.targetPreset = 'default_legendaries';
       saveLocalConfig();
       const opt = targetPresetSelect.querySelector('option[value="' + curVal + '"]');
       if (opt) opt.remove();
+      if (Array.isArray(targetPresetSelect.options)) {
+        const idx = targetPresetSelect.options.findIndex(o => o && o.value === curVal);
+        if (idx >= 0) targetPresetSelect.options.splice(idx, 1);
+      }
       targetPresetSelect.value = 'default_legendaries';
       applyNamedPreset('default_legendaries');
       updateStatus('Deleted Custom Preset', '#f59e0b');
@@ -6784,137 +6959,217 @@ if (confirmWipeBtn) {
     isSessionWipeInProgress = true;
     confirmWipeBtn.disabled = true;
 
-    closeAllModals();
-
-    // 1. Halt all bot activity and clear timers
-    if (isRunning) {
-      isRunning = false;
-      updateToggleButton();
-    }
-    isStepPending = false;
-    stepPendingTicks = 0;
-    isResumingFromMicroPause = false;
-    isResumingFromIdlePause = false;
-    if (typeof clearPinnedHuntingMap === 'function') clearPinnedHuntingMap('Session wiped');
-    if (walkTimeout) {
-      clearTimeout(walkTimeout);
-      walkTimeout = null;
-    }
-    if (fallbackCollisionTimer) {
-      clearTimeout(fallbackCollisionTimer);
-      fallbackCollisionTimer = null;
-    }
-    cancelPendingAutoStart('Session wiped');
-
-    // 2. Abort guest actions, stop active webview connections, and reset in-memory state
-    if (delugeView) {
-      if (typeof delugeView.send === 'function') {
-        try {
-          delugeView.send('abort-autocatch');
-          delugeView.send('hunting-state-changed', { isRunning: false });
-        } catch (_) {}
-      }
-      if (typeof delugeView.stop === 'function') {
-        try { delugeView.stop(); } catch (_) {}
-      }
-    }
-    isGuestInputFocused = false;
-    guestReportsMap = false;
-    isEncounterOnScreen = false;
-    isAutoCatchCountdownActive = false;
-    isAutoCatchCountdownActiveUntil = 0;
-    activeAiBattleData = null;
-    liveBattleOpponent = null;
-    if (typeof updateTeamBuilderBattleAction === 'function') updateTeamBuilderBattleAction(null);
-    lastRecommendedTeam = [];
-    recentMoves = [];
-    navBlockedStatus = {};
-    blockedDirections = {};
-
-    updateStatus('Wiping Session Data & Logging Out...', '#ef4444');
-    backendLog('SESSION_WIPE', 'Initiating server logout (/ajax/logout) and full persistent session/cookie wipe');
-    if (delugeView && typeof delugeView.executeJavaScript === 'function') {
-      try {
-        await Promise.race([
-          delugeView.executeJavaScript(`
-            (async () => {
-              try {
-                await fetch('/ajax/logout', { method: 'GET', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
-              } catch (_) {}
-              try {
-                document.cookie.split(';').forEach(c => {
-                  const eqPos = c.indexOf('=');
-                  const name = eqPos > -1 ? c.substr(0, eqPos).trim() : c.trim();
-                  if (name) {
-                    document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
-                    document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/;domain=.delugerpg.com';
-                  }
-                });
-              } catch (_) {}
-              try { window.localStorage.clear(); } catch (_) {}
-              try { window.sessionStorage.clear(); } catch (_) {}
-              return true;
-            })()
-          `),
-          new Promise(resolve => setTimeout(resolve, 900))
-        ]);
-      } catch (_) {}
-    }
-
-    let res = { success: true };
     try {
-      const wipePromise = ipcRenderer.invoke('clear-session-data');
-      res = await Promise.race([
-        wipePromise,
-        new Promise(resolve => setTimeout(() => resolve({ success: true, timedOut: true }), 2500))
-      ]);
-    } catch (err) {
-      res = { success: false, error: err && err.message ? err.message : 'IPC error' };
-    }
+      closeAllModals();
 
-    if (res && res.success) {
-      backendLog('SESSION_WIPE', 'Session & cookies wiped cleanly. Redirecting to /login');
-      activeAccountUsername = '';
-      isBallInventorySynced = false;
-      dailyCatchData.username = '';
-      dailyCatchData.masterBallStock = null;
-      dailyCatchData.bagInventory = {
-        pokeBall: null,
-        greatBall: null,
-        ultraBall: null,
-        masterBall: null,
-        rawSummary: ''
-      };
-      saveDailyCatchLog();
-      updateCatchLogBadge();
-      renderCatchLogUI();
+      // 1. Halt all bot, battle, rotation, evolve, and captcha activity and clear timers
+      if (isRunning) {
+        isRunning = false;
+        updateToggleButton();
+      }
+      isStepPending = false;
+      stepPendingTicks = 0;
+      isResumingFromMicroPause = false;
+      isResumingFromIdlePause = false;
+      if (typeof clearPinnedHuntingMap === 'function') clearPinnedHuntingMap('Session wiped');
+      if (typeof stopAllBattleAutomation === 'function') stopAllBattleAutomation('Session wiped');
+      if (typeof clearPendingTrainingRotation === 'function') clearPendingTrainingRotation('Session wiped');
+      if (typeof clearPendingGmaxLoopRotation === 'function') clearPendingGmaxLoopRotation('Session wiped');
+      if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
+      if (typeof clearNativeTeamSaveFallback === 'function') clearNativeTeamSaveFallback('Session wiped');
+      if (typeof stopAutoEvolveCycle === 'function') stopAutoEvolveCycle('Session wiped');
+      pendingGmaxEntryFlow = null;
+      postCaptchaResumeContext = null;
+      postCaptchaGmaxResumeContext = null;
+      preCaptchaBattlePrefs = null;
+      isUnlockChallengeActive = false;
+      isCaptchaAlarmActive = false;
+      if (typeof captchaAlarmInterval !== 'undefined' && captchaAlarmInterval) {
+        clearInterval(captchaAlarmInterval);
+        captchaAlarmInterval = null;
+      }
+      if (typeof captchaEmergencyBanner !== 'undefined' && captchaEmergencyBanner) {
+        captchaEmergencyBanner.style.display = 'none';
+      }
+      if (teamBattleAutoCheck) teamBattleAutoCheck.checked = false;
+      if (typeof teamBattleAutoLabel !== 'undefined' && teamBattleAutoLabel && teamBattleAutoLabel.style) {
+        teamBattleAutoLabel.style.borderColor = '';
+        teamBattleAutoLabel.style.color = '';
+      }
+      if (teamBattleLoopCheck) teamBattleLoopCheck.checked = false;
+      if (typeof updateLoopCheckboxVisual === 'function') updateLoopCheckboxVisual();
+      const evoAutoChkEl = document.getElementById('evoAutoCheck');
+      if (evoAutoChkEl) {
+        evoAutoChkEl.checked = false;
+        if (typeof syncEvoAutoToggleUI === 'function') syncEvoAutoToggleUI();
+      }
+      outOfStockPaused = false;
+      userManuallyPaused = true;
+      lastActiveAutomationMode = 'IDLE';
+      lastActiveAutomationModeUpdatedAt = 0;
+      lastAppliedTeamSnapshot = null;
+      lastKnownUserTeam = [];
+      if (walkTimeout) {
+        clearTimeout(walkTimeout);
+        walkTimeout = null;
+      }
+      if (fallbackCollisionTimer) {
+        clearTimeout(fallbackCollisionTimer);
+        fallbackCollisionTimer = null;
+      }
+      cancelPendingAutoStart('Session wiped');
 
+      // 2. Abort guest actions, stop active webview connections, and reset in-memory state
       if (delugeView) {
-        try {
-          if (typeof delugeView.stop === 'function') {
-            try { delugeView.stop(); } catch (_) {}
-          }
-          if (typeof delugeView.clearHistory === 'function') {
-            try { delugeView.clearHistory(); } catch (_) {}
-          }
-          if (typeof delugeView.loadURL === 'function') {
-            delugeView.loadURL('https://www.delugerpg.com/login').catch(() => {
-              delugeView.src = 'https://www.delugerpg.com/login';
-            });
-          } else {
-            delugeView.src = 'https://www.delugerpg.com/login';
-          }
-        } catch (_) {
-          delugeView.src = 'https://www.delugerpg.com/login';
+        if (typeof delugeView.send === 'function') {
+          try {
+            delugeView.send('abort-autocatch');
+            delugeView.send('abort-gmax-challenge-flow');
+            delugeView.send('abort-gmax-evolve-flow');
+            delugeView.send('abort-scan-trainer-rosters');
+            delugeView.send('purge-stale-transient-flags', { reason: 'session-wipe' });
+            delugeView.send('hunting-state-changed', { isRunning: false });
+          } catch (_) {}
+        }
+        if (typeof delugeView.stop === 'function') {
+          try { delugeView.stop(); } catch (_) {}
         }
       }
-      updateStatus('Session Wiped: Clean Slate', '#10b981');
-    } else {
-      updateStatus('Wipe Failed: ' + ((res && res.error) || 'Unknown error'), '#ef4444');
-    }
+      isGuestInputFocused = false;
+      guestReportsMap = false;
+      isEncounterOnScreen = false;
+      isAutoCatchCountdownActive = false;
+      isAutoCatchCountdownActiveUntil = 0;
+      activeAiBattleData = null;
+      liveBattleOpponent = null;
+      if (typeof updateTeamBuilderBattleAction === 'function') updateTeamBuilderBattleAction(null);
+      lastRecommendedTeam = [];
+      if (typeof resetTeamPrompt === 'function') resetTeamPrompt();
+      if (typeof syncTeamActionButtonsState === 'function') syncTeamActionButtonsState();
+      recentMoves.length = 0;
+      Object.keys(navBlockedStatus).forEach(k => delete navBlockedStatus[k]);
+      blockedDirections = {};
 
-    isSessionWipeInProgress = false;
-    confirmWipeBtn.disabled = false;
+      updateStatus('Wiping Session Data & Logging Out...', '#ef4444');
+      backendLog('SESSION_WIPE', 'Initiating server logout (/ajax/logout) and full persistent session/cookie wipe');
+      if (delugeView && typeof delugeView.executeJavaScript === 'function') {
+        try {
+          await Promise.race([
+            delugeView.executeJavaScript(`
+              (async () => {
+                try {
+                  let tok = '';
+                  const tokEl = document.querySelector('input[name="tok"], [data-tok]');
+                  if (tokEl) {
+                    tok = (tokEl.value || tokEl.getAttribute('data-tok') || '').trim();
+                  }
+                  if (!tok) {
+                    const scripts = document.querySelectorAll('script');
+                    for (let i = 0; i < scripts.length; i++) {
+                      const txt = scripts[i].textContent || '';
+                      const m = txt.match(/\\btok\\s*[:=]\\s*['"]([A-Za-z0-9_-]{4,64})['"]/);
+                      if (m && m[1]) { tok = m[1]; break; }
+                    }
+                  }
+                  let loggedOut = false;
+                  if (tok) {
+                    try {
+                      const resp = await fetch('/ajax/logout', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: {
+                          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                          'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: 'tok=' + encodeURIComponent(tok)
+                      });
+                      if (resp && resp.ok) loggedOut = true;
+                    } catch (_) {}
+                  }
+                  if (!loggedOut) {
+                    await fetch('/ajax/logout', { method: 'GET', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                  }
+                } catch (_) {}
+                try {
+                  document.cookie.split(';').forEach(c => {
+                    const eqPos = c.indexOf('=');
+                    const name = eqPos > -1 ? c.substr(0, eqPos).trim() : c.trim();
+                    if (name) {
+                      document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/';
+                      document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/;domain=.delugerpg.com';
+                    }
+                  });
+                } catch (_) {}
+                try { window.localStorage.clear(); } catch (_) {}
+                try { window.sessionStorage.clear(); } catch (_) {}
+                return true;
+              })()
+            `),
+            new Promise(resolve => setTimeout(resolve, 900))
+          ]);
+        } catch (_) {}
+      }
+
+      let res = { success: true };
+      try {
+        const wipePromise = ipcRenderer.invoke('clear-session-data');
+        res = await Promise.race([
+          wipePromise,
+          new Promise(resolve => setTimeout(() => resolve({ success: true, timedOut: true }), 6500))
+        ]);
+      } catch (err) {
+        res = { success: false, error: err && err.message ? err.message : 'IPC error' };
+      }
+
+      if (res && res.success) {
+        const clearedNote = (res && typeof res.clearedCookies === 'number') ? ` (cleared ${res.clearedCookies} cookies)` : '';
+        backendLog('SESSION_WIPE', 'Session & cookies wiped cleanly' + clearedNote + '. Redirecting to /login');
+        activeAccountUsername = '';
+        isBallInventorySynced = false;
+        dailyCatchData.username = '';
+        dailyCatchData.masterBallStock = null;
+        dailyCatchData.bagInventory = {
+          pokeBall: null,
+          greatBall: null,
+          ultraBall: null,
+          masterBall: null,
+          rawSummary: ''
+        };
+        saveDailyCatchLog();
+        updateCatchLogBadge();
+        renderCatchLogUI();
+
+        if (delugeView) {
+          try {
+            if (typeof delugeView.stop === 'function') {
+              try { delugeView.stop(); } catch (_) {}
+            }
+            if (typeof delugeView.clearHistory === 'function') {
+              try { delugeView.clearHistory(); } catch (_) {}
+            }
+            if (typeof delugeView.loadURL === 'function') {
+              delugeView.loadURL('https://www.delugerpg.com/login').catch(() => {
+                delugeView.src = 'https://www.delugerpg.com/login';
+              });
+            } else {
+              delugeView.src = 'https://www.delugerpg.com/login';
+            }
+          } catch (_) {
+            delugeView.src = 'https://www.delugerpg.com/login';
+          }
+        }
+        updateStatus('Session Wiped: Clean Slate', '#10b981');
+      } else {
+        updateStatus('Wipe Failed: ' + ((res && res.error) || 'Unknown error'), '#ef4444');
+      }
+    } catch (err) {
+      const msg = (err && err.message) ? err.message : String(err);
+      backendLog('SESSION_WIPE', 'Wipe error: ' + msg);
+      updateStatus('Wipe Failed: ' + msg, '#ef4444');
+    } finally {
+      isSessionWipeInProgress = false;
+      if (confirmWipeBtn) confirmWipeBtn.disabled = false;
+    }
   });
 }
 
@@ -15864,6 +16119,7 @@ document.querySelectorAll('.safety-zone-checkbox').forEach(cb => {
 
 [
   safetyAutoStopToggle, safetyBreakToggle, safetyDailyToggle, safetyAntiBotToggle,
+  safetySpeedToggle, safetySpeedMin, safetySpeedMax,
   safetyMapRotationToggle, safetyMapRotationMin, safetyMapRotationMax,
   safetyAutoStopMin, safetyAutoStopMax,
   safetyBreakMinSteps, safetyBreakMaxSteps, safetyBreakMinDur, safetyBreakMaxDur,

@@ -791,6 +791,7 @@ if (!gotTheLock) {
   // IPC Handler: Clear storage and cache for a clean identity slate
   ipcMain.handle('clear-session-data', async () => {
     try {
+      let clearedCookies = 0;
       // 1. Wipe private in-memory preload store & cached team-save tokens
       for (const k in preloadSessionMemoryStore) {
         delete preloadSessionMemoryStore[k];
@@ -804,12 +805,13 @@ if (!gotTheLock) {
       try {
         const allCookies = await withTimeout(ses.cookies.get({}), 800);
         if (Array.isArray(allCookies) && allCookies.length > 0) {
+          clearedCookies = allCookies.length;
           await withTimeout(Promise.all(allCookies.map(c => {
             const rawDomain = (c.domain || 'delugerpg.com').replace(/^\./, '');
             const scheme = c.secure ? 'https://' : 'http://';
             const cookieUrl = scheme + rawDomain + (c.path || '/');
             return ses.cookies.remove(cookieUrl, c.name).catch(() => {});
-          })), 1000);
+          })), 1200);
         }
         if (typeof ses.cookies.flushStore === 'function') {
           await withTimeout(ses.cookies.flushStore(), 600);
@@ -817,13 +819,33 @@ if (!gotTheLock) {
       } catch (_) {}
       // 3. Wipe Chromium persistent partition storages, auth cache, & HTTP cache
       await withTimeout(ses.clearStorageData({
-        storages: ['cookies', 'localstorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage']
-      }), 1500);
+        storages: ['cookies', 'filesystem', 'indexdb', 'localstorage', 'shadercache', 'websql', 'serviceworkers', 'cachestorage']
+      }), 2000);
       if (typeof ses.clearAuthCache === 'function') {
         try { await withTimeout(ses.clearAuthCache(), 500); } catch (_) {}
       }
       await withTimeout(ses.clearCache(), 1000);
-      return { success: true };
+      try {
+        if (typeof ses.cookies.flushStore === 'function') {
+          await withTimeout(ses.cookies.flushStore(), 600);
+        }
+      } catch (_) {}
+      // 4. Also clear any delugerpg.com cookies/cache lingering in defaultSession
+      try {
+        if (session && session.defaultSession && session.defaultSession !== ses) {
+          const defCookies = await withTimeout(session.defaultSession.cookies.get({ domain: 'delugerpg.com' }), 600);
+          if (Array.isArray(defCookies) && defCookies.length > 0) {
+            await withTimeout(Promise.all(defCookies.map(c => {
+              const rawDomain = (c.domain || 'delugerpg.com').replace(/^\./, '');
+              const scheme = c.secure ? 'https://' : 'http://';
+              const cookieUrl = scheme + rawDomain + (c.path || '/');
+              return session.defaultSession.cookies.remove(cookieUrl, c.name).catch(() => {});
+            })), 800);
+          }
+          await withTimeout(session.defaultSession.clearCache(), 600);
+        }
+      } catch (_) {}
+      return { success: true, clearedCookies };
     } catch (err) {
       return { success: false, error: err.message };
     }

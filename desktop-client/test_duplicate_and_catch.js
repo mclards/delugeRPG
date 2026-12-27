@@ -8400,6 +8400,284 @@ console.log('\n--- TEST 3AK: Forfeit Modal Stabilization, Missed-Click Retry & L
   console.log('[PASS] Forfeit Modal Stabilization, Missed-Click Retry & Long Captcha Wait Preservation verified.');
 }
 
+// 3AL. Clean Slate / Wipe Data, All 123 Buttons Sweep & Control Bug Fixes
+console.log('\n--- TEST 3AL: Clean Slate / Wipe Data, All 123 Buttons Sweep & Control Bug Fixes ---');
+{
+  const vm = require('vm');
+  const htmlSrc = fs.readFileSync(path.join(__dirname, 'app.html'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const roamSrc = fs.readFileSync(path.join(__dirname, 'roaming_telemetry_ui.js'), 'utf8');
+  const evoSrc = fs.readFileSync(path.join(__dirname, 'evolution_ui.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+
+  // 3AL-6: Static checks for main.js clear-session-data & trainerIntelModal backdrop guard
+  const clearIdx = mainSrc.indexOf("ipcMain.handle('clear-session-data'");
+  const clearSlice = mainSrc.slice(clearIdx, mainSrc.indexOf("ipcMain.handle('soft-session-flush'", clearIdx));
+  assert(clearSlice.includes('ses.cookies.remove') && clearSlice.includes('ses.clearStorageData') && clearSlice.includes('ses.clearCache') && clearSlice.includes('ses.cookies.flushStore') && clearSlice.includes('clearedCookies'), '3AL-6: main.js clear-session-data must remove cookies, clear storage/cache, flush store, and return clearedCookies');
+  assert(appSrc.includes('[targetModal, networkModal, accountModal, wipeModal, trainerIntelModal, updateModal, teamBuilderModal'), '3AL-6: app.js must include trainerIntelModal in stopPropagation modal list');
+
+  const elMap = new Map();
+  const allElList = [];
+  function makeMockEl(id, tag, attrsStr) {
+    const listeners = {};
+    const clsMatch = /\bclass="([^"]*)"/.exec(attrsStr || '');
+    const clsSet = new Set((clsMatch ? clsMatch[1] : '').split(/\s+/).filter(Boolean));
+    const typeMatch = /\btype="([^"]*)"/.exec(attrsStr || '');
+    const valMatch = /\bvalue="([^"]*)"/.exec(attrsStr || '');
+    const dataAttrs = {};
+    for (const dm of (attrsStr || '').matchAll(/\bdata-([a-z0-9-]+)="([^"]*)"/gi)) dataAttrs[dm[1]] = dm[2];
+    const el = {
+      id: id || '', tagName: (tag || 'DIV').toUpperCase(), type: typeMatch ? typeMatch[1] : '',
+      value: valMatch ? valMatch[1] : '', checked: /\bchecked\b/.test(attrsStr || ''), disabled: /\bdisabled\b/.test(attrsStr || ''),
+      textContent: '', innerText: '', innerHTML: '', title: '', src: '',
+      dataset: Object.fromEntries(Object.entries(dataAttrs).map(([k, v]) => [k.replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v])),
+      style: { display: '', color: '', borderColor: '', background: '', width: '' },
+      children: [], options: [{ value: 'ALL', text: 'All', style: {} }, { value: 'VIP_TRAINERS__2', text: 'Acerola', style: {} }], selectedIndex: 0,
+      _listeners: listeners, onclick: null, onchange: null,
+      classList: {
+        add: (...c) => c.forEach(x => clsSet.add(x)),
+        remove: (...c) => c.forEach(x => clsSet.delete(x)),
+        toggle: (x, f) => { const on = f === undefined ? !clsSet.has(x) : !!f; if (on) clsSet.add(x); else clsSet.delete(x); return on; },
+        contains: (x) => clsSet.has(x)
+      },
+      getAttribute: (k) => k === 'id' ? el.id : k === 'class' ? [...clsSet].join(' ') : k.startsWith('data-') ? (dataAttrs[k.slice(5)] || null) : null,
+      setAttribute: (k, v) => { if (k.startsWith('data-')) dataAttrs[k.slice(5)] = String(v); },
+      removeAttribute: () => {},
+      addEventListener: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); },
+      removeEventListener: (ev, fn) => { if (listeners[ev]) listeners[ev] = listeners[ev].filter(f => f !== fn); },
+      dispatchEvent: (ev) => {
+        const name = typeof ev === 'string' ? ev : ev.type;
+        const evtObj = typeof ev === 'string' ? { type: ev, target: el, currentTarget: el, preventDefault() {}, stopPropagation() {} } : ev;
+        if (name === 'click' && typeof el.onclick === 'function') el.onclick(evtObj);
+        if (name === 'change' && typeof el.onchange === 'function') el.onchange(evtObj);
+        for (const fn of (listeners[name] || [])) fn(evtObj);
+        return true;
+      },
+      click: function () { return this.dispatchEvent('click'); },
+      focus: () => {}, blur: () => {}, select: () => {}, scrollIntoView: () => {},
+      closest: (sel) => (sel && sel.startsWith('.') && clsSet.has(sel.slice(1))) ? el : (sel && sel.startsWith('#') && el.id === sel.slice(1)) ? el : null,
+      contains: (child) => child === el,
+      querySelector: (sel) => {
+        if (sel && sel.startsWith('option[value="')) {
+          const val = sel.slice('option[value="'.length, -2);
+          return el.options.find(o => o && o.value === val) || null;
+        }
+        return queryAll(sel)[0] || null;
+      },
+      querySelectorAll: (sel) => queryAll(sel),
+      appendChild: (c) => { el.children.push(c); if (c && c.tagName === 'OPTION' && !el.options.includes(c)) el.options.push(c); return c; },
+      removeChild: () => {},
+      insertBefore: (c) => c,
+      remove: function () { this._removed = true; },
+      getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 30, right: 100, width: 100, height: 30 }),
+      getURL: () => 'https://www.delugerpg.com/map/overworld1',
+      isLoading: () => false,
+      send: () => {},
+      stop: () => {},
+      reload: () => {},
+      clearHistory: () => {},
+      loadURL: (u) => { loadedUrls.push(u); return Promise.resolve(); },
+      executeJavaScript: () => Promise.resolve(true),
+      setZoomFactor: () => {},
+      getZoomFactor: () => 1,
+      setAudioMuted: () => {},
+      openDevTools: () => {}
+    };
+    return el;
+  }
+
+  const loadedUrls = [];
+  const invokedIpc = [];
+  const tagRe = /<([a-z0-9]+)\b([^>]*)>/gi;
+  let tm;
+  while ((tm = tagRe.exec(htmlSrc)) !== null) {
+    const el = makeMockEl((/\bid="([^"]+)"/.exec(tm[2]) || [])[1] || '', tm[1].toLowerCase(), tm[2]);
+    allElList.push(el);
+    if (el.id && !elMap.has(el.id)) elMap.set(el.id, el);
+  }
+  function queryAll(sel) {
+    if (!sel) return [];
+    const out = [];
+    for (const p of sel.split(',').map(s => s.trim())) {
+      if (p.startsWith('#')) { const e = elMap.get(p.slice(1)); if (e) out.push(e); }
+      else if (p.startsWith('.')) { const cls = p.slice(1).split(/[\s.:\[]/)[0]; for (const e of allElList) if (e.classList.contains(cls)) out.push(e); }
+      else if (/^button/i.test(p)) { for (const e of allElList) if (e.tagName === 'BUTTON') out.push(e); }
+    }
+    return out;
+  }
+
+  const promptCalls = [];
+  const sb = {
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
+    requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
+    Date, Math, JSON, Object, Array, String, Number, Boolean, RegExp, Map, Set, Promise, Error, TypeError, URL, URLSearchParams, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent,
+    Notification: function () {},
+    AudioContext: function () { return { state: 'running', currentTime: 0, destination: {}, createOscillator: () => ({ type: '', frequency: { setValueAtTime() {} }, connect() {}, start() {}, stop() {} }), createGain: () => ({ gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }), resume: () => Promise.resolve() }; },
+    navigator: { clipboard: { writeText: () => Promise.resolve() } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {} },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {} },
+    document: {
+      getElementById: (id) => { if (!elMap.has(id)) elMap.set(id, makeMockEl(id, 'div', '')); return elMap.get(id); },
+      querySelector: (sel) => queryAll(sel)[0] || null,
+      querySelectorAll: queryAll,
+      createElement: (t) => makeMockEl('', t, ''),
+      createDocumentFragment: () => makeMockEl('', 'fragment', ''),
+      addEventListener: () => {}, removeEventListener: () => {},
+      body: makeMockEl('body', 'body', ''), activeElement: null
+    },
+    window: null,
+    require: (mod) => {
+      if (mod === 'electron') return {
+        ipcRenderer: {
+          invoke: (ch) => {
+            invokedIpc.push(ch);
+            if (ch === 'get-app-version') return Promise.resolve('1.4.48');
+            if (ch === 'get-network-info') return Promise.resolve({ ip: '1.2.3.4', country: 'US', proxy: '' });
+            if (ch === 'check-for-updates') return Promise.resolve({ success: true, currentVersion: '1.4.48', latestVersion: '1.4.48', updateAvailable: false });
+            if (ch === 'clear-session-data') return Promise.resolve({ success: true, clearedCookies: 5 });
+            return Promise.resolve({ success: true });
+          },
+          send: () => {}, on: () => {}, removeListener: () => {}
+        },
+        shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
+        clipboard: { writeText: () => {} }
+      };
+      if (mod === 'fs') return {
+        existsSync: (p) => fs.existsSync(p),
+        readFileSync: (p, enc) => fs.readFileSync(p, enc),
+        writeFileSync: () => {}, mkdirSync: () => {}, readdirSync: () => [],
+        copyFileSync: () => {}, renameSync: () => {}
+      };
+      if (mod === 'path') return path;
+      if (mod.startsWith('./')) return require(path.join(__dirname, mod));
+      return require(mod);
+    },
+    __dirname,
+    process: { env: process.env, platform: 'win32', versions: { electron: '38.3.0' } }
+  };
+  sb.window = sb;
+  sb.window.focus = () => {};
+  sb.window.addEventListener = () => {};
+  sb.window.removeEventListener = () => {};
+  sb.window.confirm = () => true;
+  sb.window.alert = () => {};
+  sb.window.prompt = () => { promptCalls.push(1); throw new Error('Electron does not support window.prompt()!'); };
+  sb.prompt = sb.window.prompt;
+  sb.globalThis = sb;
+
+  const ctx = vm.createContext(sb);
+  vm.runInContext(appSrc, ctx, { filename: 'app.js' });
+  vm.runInContext(roamSrc, ctx, { filename: 'roaming_telemetry_ui.js' });
+  vm.runInContext(evoSrc, ctx, { filename: 'evolution_ui.js' });
+
+  // 3AL-3: savePresetBtn / applyNamedPreset / deletePresetBtn full inline round-trip (zero prompt())
+  const savePresetEl = elMap.get('savePresetBtn');
+  const presetInputEl = elMap.get('presetNameInput');
+  const presetSelectEl = elMap.get('targetPresetSelect');
+  const deletePresetEl = elMap.get('deletePresetBtn');
+  const blacklistEl = elMap.get('blacklistInput');
+  const legVarNormalEl = elMap.get('legVarNormal');
+  assert(savePresetEl && presetInputEl && presetSelectEl && deletePresetEl && blacklistEl && legVarNormalEl, '3AL-3: preset controls must exist');
+  blacklistEl.value = 'Zubat';
+  legVarNormalEl.checked = false;
+  savePresetEl.click();
+  assert.strictEqual(promptCalls.length, 0, '3AL-3: savePresetBtn must NEVER call window.prompt()');
+  assert.strictEqual(presetInputEl.style.display, 'block', '3AL-3: savePresetBtn must reveal inline presetNameInput');
+  presetInputEl.value = 'My Shiny Hunt';
+  savePresetEl.click();
+  assert.strictEqual(presetInputEl.style.display, 'none', '3AL-3: committing preset must hide inline input');
+  assert(vm.runInContext("Boolean(config.settings.targetProfiles && config.settings.targetProfiles['custom_my_shiny_hunt'])", ctx), '3AL-3: custom preset must be saved in config.settings.targetProfiles');
+  assert.strictEqual(vm.runInContext('config.settings.targetPreset', ctx), 'custom_my_shiny_hunt', '3AL-3: saving custom preset must persist config.settings.targetPreset');
+  assert.strictEqual(presetSelectEl.value, 'custom_my_shiny_hunt', '3AL-3: newly saved preset must be selected');
+  // Mutate fields, switch to built-in, then re-apply custom preset and verify full round-trip
+  blacklistEl.value = 'Pidgey';
+  legVarNormalEl.checked = true;
+  presetSelectEl.value = 'default_legendaries';
+  presetSelectEl.dispatchEvent('change');
+  presetSelectEl.value = 'custom_my_shiny_hunt';
+  presetSelectEl.dispatchEvent('change');
+  assert.strictEqual(blacklistEl.value, 'Zubat', '3AL-3: custom preset must restore blacklistList');
+  assert.strictEqual(legVarNormalEl.checked, false, '3AL-3: custom preset must restore legendaryVariants checkboxes');
+  deletePresetEl.click();
+  assert(!vm.runInContext("Boolean(config.settings.targetProfiles && config.settings.targetProfiles['custom_my_shiny_hunt'])", ctx), '3AL-3: deletePresetBtn must remove custom preset');
+  assert.strictEqual(vm.runInContext('config.settings.targetPreset', ctx), 'default_legendaries', '3AL-3: deleting custom preset must reset config.settings.targetPreset to default_legendaries');
+  assert.strictEqual(presetSelectEl.options.some(o => o && o.value === 'custom_my_shiny_hunt'), false, '3AL-3: deleted preset option must be removed from select options');
+
+  // 3AL-4: aiQuickSimBtn without active battle (no ReferenceError: targetLeader is not defined)
+  vm.runInContext('activeAiBattleData = null;', ctx);
+  elMap.get('aiQuickSimBtn').click();
+
+  // 3AL-5: safetySpeedToggle / safetySpeedMin auto-save on change
+  const spdToggleEl = elMap.get('safetySpeedToggle');
+  const spdMinEl = elMap.get('safetySpeedMin');
+  const spdMaxEl = elMap.get('safetySpeedMax');
+  spdToggleEl.checked = false;
+  spdToggleEl.dispatchEvent('change');
+  assert.strictEqual(vm.runInContext('config.safety.enableMovementSpeed', ctx), false, '3AL-5: safetySpeedToggle change must persist');
+  spdMinEl.value = '2.1';
+  spdMaxEl.value = '3.2';
+  spdMinEl.dispatchEvent('change');
+  assert.strictEqual(vm.runInContext('config.safety.movementSpeedMinSec', ctx), 2.1, '3AL-5: safetySpeedMin change must persist');
+
+  // 3AL-1 & 3AL-2: Async sweep across all buttons + end-to-end confirmWipeBtn check
+  (async () => {
+    const buttons = allElList.filter(e => e.tagName === 'BUTTON');
+    const failures = [];
+    for (const btn of buttons) {
+      const label = btn.id || ('[data-target=' + btn.getAttribute('data-target') + ']');
+      if (label === 'confirmWipeBtn') continue; // verified explicitly below
+      const clickFns = (btn._listeners['click'] || []).slice();
+      if (typeof btn.onclick === 'function') clickFns.unshift(btn.onclick);
+      if (clickFns.length === 0) continue;
+      try {
+        btn.disabled = false;
+        for (const fn of clickFns) {
+          const ret = fn({ type: 'click', target: btn, currentTarget: btn, preventDefault() {}, stopPropagation() {} });
+          if (ret && typeof ret.then === 'function') await ret;
+        }
+      } catch (err) {
+        failures.push(label + ': ' + (err && err.message ? err.message : String(err)));
+      }
+    }
+    assert.strictEqual(failures.length, 0, '3AL-1: Button sweep had failures: ' + failures.join(' | '));
+
+    // 3AL-2: End-to-end Clean Slate / Wipe Data
+    const autoChkEl = elMap.get('teamBattleAutoCheck');
+    const loopChkEl = elMap.get('teamBattleLoopCheck');
+    const evoChkEl = elMap.get('evoAutoCheck');
+    autoChkEl.checked = true;
+    loopChkEl.checked = true;
+    evoChkEl.checked = true;
+    vm.runInContext("recentMoves.push('Up', 'Left'); navBlockedStatus.Up = true; lastActiveAutomationMode = 'TRAINING_BATTLE'; outOfStockPaused = true;", ctx);
+    loadedUrls.length = 0;
+    invokedIpc.length = 0;
+    const wipeConfirmEl = elMap.get('confirmWipeBtn');
+    wipeConfirmEl.disabled = false;
+    const wipeFns = wipeConfirmEl._listeners['click'] || [];
+    assert(wipeFns.length > 0, '3AL-2: confirmWipeBtn must have click listener');
+    for (const fn of wipeFns) {
+      const ret = fn({ type: 'click', target: wipeConfirmEl, currentTarget: wipeConfirmEl, preventDefault() {}, stopPropagation() {} });
+      if (ret && typeof ret.then === 'function') await ret;
+    }
+    assert.strictEqual(vm.runInContext('recentMoves.length', ctx), 0, '3AL-2: recentMoves must be emptied without const reassignment');
+    assert.strictEqual(vm.runInContext('Object.keys(navBlockedStatus).length', ctx), 0, '3AL-2: navBlockedStatus must be emptied without const reassignment');
+    assert.strictEqual(autoChkEl.checked, false, '3AL-2: teamBattleAutoCheck must untick on wipe');
+    assert.strictEqual(loopChkEl.checked, false, '3AL-2: teamBattleLoopCheck must untick on wipe');
+    assert.strictEqual(evoChkEl.checked, false, '3AL-2: evoAutoCheck must untick on wipe');
+    assert.strictEqual(vm.runInContext('lastActiveAutomationMode', ctx), 'IDLE', '3AL-2: lastActiveAutomationMode must reset to IDLE on wipe');
+    assert.strictEqual(vm.runInContext('outOfStockPaused', ctx), false, '3AL-2: outOfStockPaused must reset to false on wipe');
+    assert(invokedIpc.includes('clear-session-data'), '3AL-2: confirmWipeBtn must invoke clear-session-data IPC');
+    assert(loadedUrls.includes('https://www.delugerpg.com/login'), '3AL-2: confirmWipeBtn must redirect webview to /login');
+    assert.strictEqual(wipeConfirmEl.disabled, false, '3AL-2: confirmWipeBtn must be re-enabled in finally block');
+
+    console.log('[PASS] Clean Slate / Wipe Data, 123-Button Sweep, Inline Preset Save, Sim & Speed Controls verified.');
+  })().catch(err => {
+    console.error('[FAIL] TEST 3AL async error:', err);
+    process.exit(1);
+  });
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [

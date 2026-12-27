@@ -2796,7 +2796,13 @@ function handleRunMonteCarloSimulation() {
     aiStatusChip.textContent = 'Simulating...';
     aiStatusChip.style.color = '#388bfd';
   }
-  const trainerQuery = (activeAiBattleData && activeAiBattleData.trainerName) || (targetLeader && targetLeader.name) || 'Surge';
+  const selectedTrainerOpt = (typeof teamTrainerSelect !== 'undefined' && teamTrainerSelect && teamTrainerSelect.options && teamTrainerSelect.selectedIndex >= 0)
+    ? teamTrainerSelect.options[teamTrainerSelect.selectedIndex]
+    : null;
+  const selectedTrainerText = selectedTrainerOpt
+    ? String(selectedTrainerOpt.textContent || selectedTrainerOpt.text || '').replace(/^[^A-Za-z0-9]+/, '').split('(')[0].trim()
+    : '';
+  const trainerQuery = (activeAiBattleData && activeAiBattleData.trainerName) || selectedTrainerText || 'Surge';
   if (!aiAssistant) return;
 
   aiAssistant.runMonteCarloSimulation(trainerQuery).then(res => {

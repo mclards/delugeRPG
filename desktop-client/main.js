@@ -1235,7 +1235,7 @@ if (!gotTheLock) {
       if (isAdOrTrackerNoise(message)) return;
       if (contents.getType && contents.getType() === 'webview') return;
       const trimmedMsg = String(message || '').trim();
-      if (/^\[(?:HostInit|BATTLE_ACTION_EVAL|USER_CLICK|AdsListener|MATCH_TRACK|LOOP_ENGINE|EXP_CALIBRATOR|BATTLE_DETECTOR|WebviewConsole|NETWORK_|SecurityChallenge|TEAM_|BOT_ACTION|MoveSuccess|IPC_|AutoCatchGuard|RELOAD|WEBVIEW|GuestInput|MapRotation|BATTLE_STALL_RECOVERY|GMAX_LOOP|APP_UPDATER|AnchorMap|AI_TACTIC|Wander|MATCH TRACKER|ROSTER_HARVESTER|TRAINING_LOCK)\]/.test(trimmedMsg)) {
+      if (/^\[(?:HostInit|BATTLE_ACTION_EVAL|USER_CLICK|AdsListener|MATCH_TRACK|LOOP_ENGINE|EXP_CALIBRATOR|BATTLE_DETECTOR|WebviewConsole|NETWORK_|SecurityChallenge|TEAM_|BOT_ACTION|MoveSuccess|IPC_|AutoCatchGuard|RELOAD|WEBVIEW|GuestInput|MapRotation|BATTLE_STALL_RECOVERY|GMAX_LOOP|APP_UPDATER|AnchorMap|AI_TACTIC|Wander|MATCH TRACKER|ROSTER_HARVESTER|TRAINING_LOCK|BoxScan|SafetyAutoStop|FilterConfig|HuntingStart|HuntingPause|TargetHalt|AutoCatch|DOM_DUMP|UNIQUENESS)\]/.test(trimmedMsg)) {
         return;
       }
       const ts = new Date().toISOString().substring(11, 23);

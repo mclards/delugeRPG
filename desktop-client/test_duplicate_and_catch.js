@@ -11026,6 +11026,182 @@ console.log('\n--- TEST 3AW: Training Mode Trainee Lock & Event Partner Loop ---
   console.log('[PASS] Training Mode Trainee Lock Button, Box Type Picker & Event Partner Loop verified.');
 }
 
+// 3AX: Play/Pause Never Blocked by Box Sync & Preload Scan Abort
+console.log('\n--- TEST 3AX: Play/Pause Unblock During Box Sync & Preload Scan Abort ---');
+{
+  const vmMod = require('vm');
+  const appSrc3AX = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const preloadSrc3AX = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+  const mainSrc3AX = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+
+  // 3AX-1: toggleHunting must abort active/stalled box scan and immediately start hunting
+  const thStart = appSrc3AX.indexOf('function toggleHunting() {');
+  const thEnd = appSrc3AX.indexOf('\nconst MIN_STEP_DELAY_FLOOR_MS =', thStart);
+  const rbStart = appSrc3AX.indexOf('function resetBoxScanUiState(');
+  const rbEnd = appSrc3AX.indexOf('\nfunction syncAllBoxCountersAfterUpdate(', rbStart);
+  assert(thStart !== -1 && thEnd > thStart && rbStart !== -1 && rbEnd > rbStart, '3AX-1: blocks must be extractable');
+  const sent3AX = [];
+  const statusCalls = [];
+  const thSb = {
+    Date, Array, Object, String, Number, Boolean, Math, JSON,
+    isRunning: false,
+    autoStartRemainingSeconds: 0,
+    isAutoCatchCountdownActive: false,
+    isAutoCatchCountdownActiveUntil: 0,
+    userManuallyPaused: false,
+    wasHuntingBeforeAutoCatch: false,
+    wasHuntingBeforeAutoCatchUntil: 0,
+    pendingPostCatchAnchorRestore: false,
+    pendingPostCatchAnchorRestoreUntil: 0,
+    isRestoringPinnedMap: false,
+    isRestoringPinnedMapUntil: 0,
+    wasHuntingBeforeAnchorRestore: false,
+    wasHuntingBeforeAnchorRestoreUntil: 0,
+    wasHuntingBeforeBoxScan: true,
+    wasHuntingBeforeBoxScanUntil: Date.now() + 60000,
+    isPreHuntingSyncInProgress: true,
+    pendingPreHuntingSyncCallback: () => {},
+    boxScanWatchdogTimer: 99,
+    BOX_SCAN_STALL_TIMEOUT_MS: 45000,
+    isBuildSyncInProgress: false,
+    anchorRestoreTimer: null,
+    battleAutoStepTimer: null,
+    walkTimeout: null,
+    sessionAutoStopTimer: null,
+    sessionAutoStopTime: null,
+    mapRotationTimer: null,
+    nextMapRotationTime: null,
+    isMapRotationDue: false,
+    breakCountdownTimer: null,
+    isRestBreakActive: false,
+    isBattleAutoRunning: false,
+    outOfStockPaused: false,
+    isEncounterOnScreen: false,
+    isGuestInputFocused: false,
+    isStepPending: false,
+    stepPendingTicks: 0,
+    wanderStepsLeft: 5,
+    isResumingFromMicroPause: false,
+    isResumingFromIdlePause: false,
+    nextBreakStepTarget: 100,
+    currentDirectionKey: 'Left',
+    config: { settings: { autoCatchMasterBall: false, stepsPerDirection: 5 }, safety: { enableDeadManSwitch: false, enableForcedBreaks: false, enableDailyCeilings: false } },
+    dailySafetyState: { todaySteps: 0, dailyStepCeiling: 1000, todayCatches: 0, dailyCatchCeiling: 20 },
+    dailyCatchData: { caught: [], masterBallStock: 10 },
+    isBallInventorySynced: true,
+    currentCollection: [{ id: 'a1' }, { id: 'a2' }],
+    toggleBtn: { blur() {} },
+    scanStatusDot: { style: {} },
+    scanStatusBadge: { textContent: 'Reading page 5/42...', style: {} },
+    scanPokesBtn: { disabled: true, innerHTML: '&#9203; 5/42' },
+    refreshEvoBoxBtn: { disabled: true, innerHTML: '&#9203; 5/42' },
+    delugeView: { send: (ch, p) => sent3AX.push({ ch, p }), getURL: () => 'https://www.delugerpg.com/map/rockcave3' },
+    isCurrentPageMap: () => true,
+    isMapUrl: () => true,
+    isDirectionPhysicallyBlocked: () => false,
+    isMapRotationActive: () => false,
+    ensureTodaySafetyState: () => {},
+    markActiveAutomationMode: () => {},
+    stopAllBattleAutomation: () => {},
+    updateSafetyTelemetryUI: () => {},
+    updateToggleButton: () => {},
+    updateStatus: (msg) => statusCalls.push(msg),
+    cancelPendingAutoStart: () => {},
+    backendLog: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    clearInterval: () => {},
+    ensureMemorySyncedBeforeHunting: (cb) => { if (cb) cb(); },
+    scheduleNextStep: () => {}
+  };
+  vmMod.runInNewContext(appSrc3AX.slice(rbStart, rbEnd) + '\n' + appSrc3AX.slice(thStart, thEnd), thSb);
+  thSb.toggleHunting();
+  assert.strictEqual(thSb.isRunning, true, '3AX-1: toggleHunting must start hunting immediately despite active box scan');
+  assert(sent3AX.some(m => m.ch === 'abort-box-scan'), '3AX-1: toggleHunting must send abort-box-scan');
+  assert.strictEqual(thSb.isPreHuntingSyncInProgress, false, '3AX-1: must clear isPreHuntingSyncInProgress');
+  assert.strictEqual(thSb.wasHuntingBeforeBoxScan, false, '3AX-1: must clear wasHuntingBeforeBoxScan');
+  assert.strictEqual(thSb.scanStatusBadge.textContent, '2 Pokemon Synced', '3AX-1: must restore synced badge');
+  assert(!statusCalls.some(m => String(m).includes('Box Sync In Progress')), '3AX-1: must never show blocking Box Sync In Progress message');
+  // Second click pauses cleanly and aborts any new pre-hunting sync
+  thSb.isPreHuntingSyncInProgress = true;
+  sent3AX.length = 0;
+  thSb.toggleHunting();
+  assert.strictEqual(thSb.isRunning, false, '3AX-1: second click must pause hunting');
+  assert.strictEqual(thSb.isPreHuntingSyncInProgress, false, '3AX-1: pause must clear isPreHuntingSyncInProgress');
+  assert(sent3AX.some(m => m.ch === 'abort-box-scan'), '3AX-1: pause must send abort-box-scan when pre-hunting sync active');
+
+  // 3AX-2: did-navigate cleanup, aborted scan handler & main.js dedup tags
+  assert(appSrc3AX.includes("delugeView.addEventListener('did-navigate'") && appSrc3AX.includes("resetBoxScanUiState({ restoreSyncedBadge: true })"), '3AX-2: did-navigate must reset orphaned box scan state');
+  assert(appSrc3AX.includes("} else if (data.aborted) {"), '3AX-2: pokemon-scan-complete must handle aborted scans cleanly');
+  assert(appSrc3AX.includes("data.success && data.smartCheckSkippedFullScan"), '3AX-2: pokemon-scan-complete must short-circuit smartCheckSkippedFullScan');
+  for (const tag of ['BoxScan', 'SafetyAutoStop', 'HuntingStart', 'HuntingPause', 'AutoCatch']) {
+    assert(mainSrc3AX.includes(tag), '3AX-2: main.js dedup regex must include ' + tag);
+  }
+
+  // 3AX-3: Preload smartCheck stays strictly single-page & abort-box-scan cancels multi-page scan
+  const scanStart3AX = preloadSrc3AX.indexOf('function isInvalidOrChallengeHtml(');
+  const scanEnd3AX = preloadSrc3AX.indexOf('function parsePokemonFromTrainerProfile(');
+  const scanBlock3AX = preloadSrc3AX.slice(scanStart3AX, scanEnd3AX);
+
+  const test3AXPreload = (async () => {
+    const handlers = {};
+    const msgs = [];
+    const fetched = [];
+    const psb = {
+      Map, Set, Array, Object, String, Number, Boolean, RegExp, Error, Promise, Math, parseInt,
+      console: { log() {}, warn() {}, error() {} },
+      setTimeout: (fn) => { fn(); return 1; },
+      clearTimeout: () => {},
+      getGaussianDelay: () => 0,
+      ownedUserCollection: [{ id: 'old1', name: 'Old', level: 100 }],
+      window: { location: { pathname: '/map', search: '' } },
+      document: { querySelectorAll: () => [], documentElement: { outerHTML: '' } },
+      isCaptchaDetectedOnPage: () => false,
+      extractLoggedInUsername: () => 'TestUser',
+      parsePokemonRowsFromHtml: (html) => {
+        const m = html.match(/data-pkid="([^"]+)"/g) || [];
+        return m.map((tok, i) => ({ id: 'id_' + i, name: 'Pikachu', level: 100 }));
+      },
+      ipcRenderer: {
+        on: (ch, fn) => { handlers[ch] = fn; },
+        sendToHost: (ch, p) => { msgs.push({ ch, p }); }
+      },
+      fetch: async (url) => {
+        fetched.push(url);
+        return { ok: true, status: 200, text: async () => '<div class="row" data-pkid="p1"></div><a href="/pokemon/page/2">2</a><span>out of 200 matches</span>' };
+      }
+    };
+    vmMod.runInNewContext(scanBlock3AX, psb);
+    // Count drifted (200 vs 1): smartCheck must STILL fetch only page 1 and emit 0 scan-pokemon-status events
+    await handlers['start-scan-pokemon']({}, { smartCheck: true, expectedCount: 1 });
+    assert.deepStrictEqual(Array.from(fetched), ['/pokemon/page/1'], '3AX-3: smartCheck must never fetch page 2+');
+    assert.strictEqual(msgs.filter(m => m.ch === 'scan-pokemon-status').length, 0, '3AX-3: smartCheck must never hijack scan-pokemon-status');
+    const scDone = msgs.find(m => m.ch === 'pokemon-scan-complete');
+    assert(scDone && scDone.p.success === true && scDone.p.smartCheckSkippedFullScan === true, '3AX-3: smartCheck must emit smartCheckSkippedFullScan');
+
+    // Now trigger abort-box-scan during multi-page scan
+    msgs.length = 0;
+    fetched.length = 0;
+    psb.fetch = async (url) => {
+      fetched.push(url);
+      if (url === '/pokemon/page/1') {
+        handlers['abort-box-scan']();
+        return { ok: true, status: 200, text: async () => '<div class="row" data-pkid="p1"></div><a href="/pokemon/page/2">2</a><span>out of 96 matches</span>' };
+      }
+      return { ok: true, status: 200, text: async () => '<div class="row" data-pkid="p2"></div>' };
+    };
+    await handlers['start-scan-pokemon']({}, {});
+    const abDone = msgs.find(m => m.ch === 'pokemon-scan-complete');
+    assert(abDone && abDone.p.success === false && abDone.p.aborted === true, '3AX-3: abort-box-scan must terminate scan with aborted:true');
+  })();
+  test3AXPreload.then(() => {
+    console.log('[PASS] Play/Pause Unblock During Box Sync, Single-Page smartCheck & Preload Scan Abort verified.');
+  }).catch((err) => {
+    console.error('[FAIL] TEST 3AX async error:', err);
+    process.exit(1);
+  });
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [

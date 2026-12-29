@@ -1,6 +1,6 @@
 # DelugeRPG Stealth Client v2.0
 
-[![Version](https://img.shields.io/badge/version-v2.0.1-blue.svg)](https://github.com/mclards/delugeRPG/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.2-blue.svg)](https://github.com/mclards/delugeRPG/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-brightgreen.svg)](https://github.com/mclards/delugeRPG)
 [![Engine](https://img.shields.io/badge/engine-Electron%2038%20%7C%20Chromium%20142-orange.svg)](https://github.com/mclards/delugeRPG)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)
@@ -22,7 +22,7 @@ Standalone hardened desktop client for **DelugeRPG**. Version 2.0 introduces a u
 - **Faster Keyboard Flows:** `Enter` submits Account Credentials, Proxy Configuration, and PvP Scout inputs; `Escape` clears non-empty Evolution search text before collapsing the panel.
 - **Portable & Self-Healing Launcher:** `start_client.js` (wired to root and client `package.json` and `launch_desktop_client.bat`) strips `ELECTRON_RUN_AS_NODE`, resolves local or global Electron, validates all 11 client scripts, and auto-repairs corrupt files from verified cache.
 - **Duplicates List GUI & Evolution Duplicate Firewall:** Dedicated `Dupes` tab in Evolution & Moves with canonical grouping (`KEEP` / `EXTRA`), `Locate` webview navigation, hidden `#DModal` / `poketoevolve` duplicate firewall, regional parity, Google Vignette bounce recovery, and 2,500-Pokemon box cap.
-- **Unified Scan Box Hardening:** Full-box scan completeness guard with multi-page retries, CAPTCHA abort protection, 45s stall watchdog, and unconditional full-app counter sync across Team Builder and all 5 Evolution tabs.
+- **Unified Scan Box Hardening:** Full-box scan completeness guard with multi-page retries, CAPTCHA abort protection, 45s stall watchdog, non-blocking single-page `smartCheck`, immediate Play/Pause box-scan abort (`v2.0.2`), and unconditional full-app counter sync across Team Builder and all 5 Evolution tabs.
 - **Per-Tier Elemental Types Filtering:** Independent 18-type filter grids for Legendaries & Special, Mega / G-Max / Starters, Pseudo-Legendaries, and Wild / Custom Species tiers.
 - **Training Mode Trainee Lock & Event Partner Loop:** Right-side Lock toggle button on trainee cards, Training-only box Elemental Type picker (`#trainingLockBar`) with persistent locked chips (`#trainingLockedChipsRow`) supporting maxed Lv 100 partners, same-carry-species trainee retention, guaranteed locked-partner mandatory attack involvement (even when moves are ineffective / 0x) followed by trainee EXP and True Carry sweep, automatic Current Team loading on startup (`lastEquippedTeamIds` with `inTeam` fallback, v2.0.1), plus clean deduplicated logging.
 
@@ -64,9 +64,9 @@ Or run `launch_desktop_client.bat` from the repository root on Windows.
 ```text
 delugeRPG/
 |-- databases/               # Reference move, trainer, and type chart databases
-|-- desktop-client/          # Standalone Electron v2.0.1 desktop client
+|-- desktop-client/          # Standalone Electron v2.0.2 desktop client
 |   |-- main.js              # Main process, session hardening, IPC & updater hooks
-|   |-- app.html             # Flat zero-glow v2.0.1 UI & unified 5-tab dock rail
+|   |-- app.html             # Flat zero-glow v2.0.2 UI & unified 5-tab dock rail
 |   |-- app.js               # Host controller, automation, safety & panel rail
 |   |-- evolution_ui.js      # Evolution & Moves docked panel UI controller
 |   |-- roaming_telemetry_ui.js # Roaming HUD telemetry bindings
@@ -79,7 +79,7 @@ delugeRPG/
 |   |-- maps_catalog.js      # Official DelugeRPG map zones catalog
 |   |-- config.json          # Local persistent settings
 |   |-- start_client.js      # Self-healing launcher & 11-script integrity guard
-|   |-- package.json         # Version 2.0.1 & electron-builder config
+|   |-- package.json         # Version 2.0.2 & electron-builder config
 |   \-- test_*.js            # Automated verification suites
 |-- docs/                    # Audits, release notes & reference assets
 |-- tests/                   # Additional unit & integration tests

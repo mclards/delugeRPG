@@ -6469,12 +6469,54 @@ function isInvalidOrChallengeHtml(html) {
 }
 
 let isPokemonBoxScanActive = false;
+let boxScanAbortController = null;
+let boxScanAbortRequested = false;
+
+ipcRenderer.on('abort-box-scan', () => {
+    boxScanAbortRequested = true;
+    if (boxScanAbortController) {
+        try { boxScanAbortController.abort(); } catch (_) {}
+        boxScanAbortController = null;
+    }
+});
+
+async function fetchBoxPageWithTimeout(url, timeoutMs) {
+    const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+    let timerId = null;
+    if (ctrl) {
+        boxScanAbortController = ctrl;
+        timerId = setTimeout(() => {
+            try { ctrl.abort(); } catch (_) {}
+        }, timeoutMs || 12000);
+    }
+    try {
+        const opts = { credentials: 'include', cache: 'no-store' };
+        if (ctrl) opts.signal = ctrl.signal;
+        return await fetch(url, opts);
+    } finally {
+        if (timerId !== null) clearTimeout(timerId);
+        if (ctrl && boxScanAbortController === ctrl) boxScanAbortController = null;
+    }
+}
+
 ipcRenderer.on('start-scan-pokemon', async (event, options) => {
+    const opts = options || {};
     if (isPokemonBoxScanActive) {
+        if (opts.smartCheck) {
+            ipcRenderer.sendToHost('pokemon-scan-complete', {
+                success: true,
+                upToDate: true,
+                smartCheck: true,
+                smartCheckSkippedFullScan: true,
+                pokemons: Array.isArray(ownedUserCollection) ? ownedUserCollection : []
+            });
+            return;
+        }
         ipcRenderer.sendToHost('scan-pokemon-status', { step: 'already-scanning' });
         return;
     }
     isPokemonBoxScanActive = true;
+    boxScanAbortRequested = false;
     try {
         if (typeof isCaptchaDetectedOnPage === 'function' && isCaptchaDetectedOnPage()) {
             ipcRenderer.sendToHost('pokemon-scan-complete', {
@@ -6484,13 +6526,16 @@ ipcRenderer.on('start-scan-pokemon', async (event, options) => {
             return;
         }
         console.log('[PokePreload] Starting automated pokemon collection scan...');
-        ipcRenderer.sendToHost('scan-pokemon-status', { step: 'reading-page-1' });
+        if (!opts.smartCheck) {
+            ipcRenderer.sendToHost('scan-pokemon-status', { step: 'reading-page-1' });
+        }
 
         let html1 = '';
         let page1FetchErr = null;
         for (let attempt = 1; attempt <= 2; attempt++) {
+            if (boxScanAbortRequested) break;
             try {
-                const res1 = await fetch('/pokemon/page/1', { credentials: 'include', cache: 'no-store' });
+                const res1 = await fetchBoxPageWithTimeout('/pokemon/page/1', opts.smartCheck ? 8000 : 12000);
                 if (res1 && res1.ok !== false) {
                     const txt = await res1.text();
                     if (txt && txt.trim()) {
@@ -6506,6 +6551,14 @@ ipcRenderer.on('start-scan-pokemon', async (event, options) => {
             if (attempt < 2) {
                 await new Promise(r => setTimeout(r, 1200));
             }
+        }
+        if (boxScanAbortRequested) {
+            ipcRenderer.sendToHost('pokemon-scan-complete', {
+                success: false,
+                aborted: true,
+                error: 'Box scan cancelled'
+            });
+            return;
         }
         if (!html1) {
             const curPath = (window.location.pathname || '').replace(/\/+$/, '').toLowerCase();
@@ -6542,21 +6595,22 @@ ipcRenderer.on('start-scan-pokemon', async (event, options) => {
             }
         }
 
-        const opts = options || {};
-        if (opts.smartCheck && typeof opts.expectedCount === 'number' && opts.expectedCount > 0 && totalMatches > 0) {
-            if (totalMatches === opts.expectedCount && Array.isArray(ownedUserCollection) && ownedUserCollection.length === opts.expectedCount) {
+        if (opts.smartCheck) {
+            let parsedUser = extractLoggedInUsername(document);
+            if (!parsedUser && html1) {
+                try {
+                    const parser = new DOMParser();
+                    const doc1 = parser.parseFromString(html1, 'text/html');
+                    parsedUser = extractLoggedInUsername(doc1);
+                } catch (_) {}
+            }
+            if (typeof opts.expectedCount === 'number' && opts.expectedCount > 0 && totalMatches > 0 &&
+                totalMatches === opts.expectedCount && Array.isArray(ownedUserCollection) && ownedUserCollection.length === opts.expectedCount) {
                 console.log('[PokePreload] Smart Box Check: Verified current (' + totalMatches + ' Pokemon). Skipping multi-page scan.');
-                let parsedUser = extractLoggedInUsername(document);
-                if (!parsedUser && html1) {
-                    try {
-                        const parser = new DOMParser();
-                        const doc1 = parser.parseFromString(html1, 'text/html');
-                        parsedUser = extractLoggedInUsername(doc1);
-                    } catch (_) {}
-                }
                 ipcRenderer.sendToHost('pokemon-scan-complete', {
                     success: true,
                     upToDate: true,
+                    smartCheck: true,
                     pokemons: ownedUserCollection,
                     totalMatches: totalMatches,
                     pageCount: maxPages,
@@ -6564,6 +6618,24 @@ ipcRenderer.on('start-scan-pokemon', async (event, options) => {
                 });
                 return;
             }
+            try {
+                const smartPokes = parsePokemonRowsFromHtml(html1);
+                if (smartPokes.length > 0) {
+                    ipcRenderer.sendToHost('pokemon-page-synced', { pokemons: smartPokes, source: 'smartCheck' });
+                }
+            } catch (_) {}
+            console.log('[PokePreload] Smart Box Check: Keeping single-page non-blocking check (totalMatches=' + totalMatches + ').');
+            ipcRenderer.sendToHost('pokemon-scan-complete', {
+                success: true,
+                upToDate: true,
+                smartCheck: true,
+                smartCheckSkippedFullScan: true,
+                pokemons: Array.isArray(ownedUserCollection) ? ownedUserCollection : [],
+                totalMatches: totalMatches,
+                pageCount: 1,
+                username: parsedUser
+            });
+            return;
         }
 
         const jumpMatches = html1.match(/[?&]page=(\d+)/g) || [];
@@ -6586,16 +6658,19 @@ ipcRenderer.on('start-scan-pokemon', async (event, options) => {
         let abortedByCaptcha = false;
         const failedPages = [];
         for (let page = 2; page <= maxPages; page++) {
+            if (boxScanAbortRequested) break;
             if (typeof isCaptchaDetectedOnPage === 'function' && isCaptchaDetectedOnPage()) {
                 abortedByCaptcha = true;
                 break;
             }
             ipcRenderer.sendToHost('scan-pokemon-status', { step: 'reading-page', page: page, total: maxPages });
             await new Promise(r => setTimeout(r, getGaussianDelay(1380, 260, 950)));
+            if (boxScanAbortRequested) break;
             let pageOk = false;
             for (let attempt = 1; attempt <= 3; attempt++) {
+                if (boxScanAbortRequested) break;
                 try {
-                    const res = await fetch('/pokemon/page/' + page, { credentials: 'include', cache: 'no-store' });
+                    const res = await fetchBoxPageWithTimeout('/pokemon/page/' + page, 12000);
                     const html = await res.text();
                     if (isInvalidOrChallengeHtml(html)) {
                         if (/captcha|turnstile/i.test(html || '')) {
@@ -6620,10 +6695,19 @@ ipcRenderer.on('start-scan-pokemon', async (event, options) => {
                     await new Promise(r => setTimeout(r, 1500 * attempt));
                 }
             }
-            if (abortedByCaptcha) break;
+            if (abortedByCaptcha || boxScanAbortRequested) break;
             if (!pageOk) {
                 failedPages.push(page);
             }
+        }
+
+        if (boxScanAbortRequested) {
+            ipcRenderer.sendToHost('pokemon-scan-complete', {
+                success: false,
+                aborted: true,
+                error: 'Box scan cancelled'
+            });
+            return;
         }
 
         const allPokes = Array.from(map.values());
@@ -6658,6 +6742,14 @@ ipcRenderer.on('start-scan-pokemon', async (event, options) => {
             username: parsedUser
         });
     } catch (err) {
+        if (boxScanAbortRequested) {
+            ipcRenderer.sendToHost('pokemon-scan-complete', {
+                success: false,
+                aborted: true,
+                error: 'Box scan cancelled'
+            });
+            return;
+        }
         console.error('[PokePreload] Scan error:', err);
         ipcRenderer.sendToHost('pokemon-scan-complete', {
             success: false,
@@ -6665,6 +6757,8 @@ ipcRenderer.on('start-scan-pokemon', async (event, options) => {
         });
     } finally {
         isPokemonBoxScanActive = false;
+        boxScanAbortController = null;
+        boxScanAbortRequested = false;
     }
 });
 

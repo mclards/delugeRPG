@@ -2699,11 +2699,30 @@ function toggleHunting() {
       }, 2000);
       return;
     }
-    if (scanStatusBadge && (scanStatusBadge.textContent.includes('Scanning') || scanStatusBadge.textContent.includes('Reading'))) {
-      wasHuntingBeforeBoxScan = true;
-      wasHuntingBeforeBoxScanUntil = Date.now() + 300000;
-      updateStatus('Box Sync In Progress (Will hunt upon completion)', '#388bfd');
-      return;
+    const isBoxScanBlockingPlay = Boolean(
+      (typeof isPreHuntingSyncInProgress !== 'undefined' && isPreHuntingSyncInProgress) ||
+      (typeof boxScanWatchdogTimer !== 'undefined' && boxScanWatchdogTimer) ||
+      (typeof scanStatusBadge !== 'undefined' && scanStatusBadge && (scanStatusBadge.textContent.includes('Scanning') || scanStatusBadge.textContent.includes('Reading')))
+    );
+    if (isBoxScanBlockingPlay) {
+      try {
+        if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+          delugeView.send('abort-box-scan');
+        }
+      } catch (_) {}
+      if (typeof isPreHuntingSyncInProgress !== 'undefined') isPreHuntingSyncInProgress = false;
+      if (typeof pendingPreHuntingSyncCallback !== 'undefined') pendingPreHuntingSyncCallback = null;
+      if (typeof wasHuntingBeforeBoxScan !== 'undefined') wasHuntingBeforeBoxScan = false;
+      if (typeof wasHuntingBeforeBoxScanUntil !== 'undefined') wasHuntingBeforeBoxScanUntil = 0;
+      if (typeof resetBoxScanUiState === 'function') {
+        resetBoxScanUiState({ restoreSyncedBadge: true });
+      } else if (typeof scanStatusBadge !== 'undefined' && scanStatusBadge) {
+        scanStatusBadge.textContent = ((typeof currentCollection !== 'undefined' && Array.isArray(currentCollection)) ? currentCollection.length : 0) + ' Pokemon Synced';
+        scanStatusBadge.style.color = '#c9d8ec';
+      }
+      if (typeof backendLog === 'function') {
+        backendLog('BoxScan', 'Cancelled active/stalled box scan because user started hunting');
+      }
     }
     if (config.settings && config.settings.autoCatchMasterBall === true) {
       if (dailyCatchData && dailyCatchData.masterBallStock === 0) {
@@ -2841,6 +2860,16 @@ function toggleHunting() {
     isRestBreakActive = false;
     updateSafetyTelemetryUI();
 
+    if (typeof isPreHuntingSyncInProgress !== 'undefined' && isPreHuntingSyncInProgress) {
+      isPreHuntingSyncInProgress = false;
+      if (typeof pendingPreHuntingSyncCallback !== 'undefined') pendingPreHuntingSyncCallback = null;
+      try {
+        if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+          delugeView.send('abort-box-scan');
+        }
+      } catch (_) {}
+      if (typeof resetBoxScanUiState === 'function') resetBoxScanUiState({ restoreSyncedBadge: true });
+    }
     try {
       if (delugeView && typeof delugeView.send === 'function') {
         delugeView.send('abort-autocatch');
@@ -3476,6 +3505,13 @@ function requestPostLoadCaptchaRecheck(url) {
 
 delugeView.addEventListener('did-navigate', (event) => {
   const url = event.url || (delugeView && delugeView.getURL()) || '';
+  if ((typeof boxScanWatchdogTimer !== 'undefined' && boxScanWatchdogTimer) ||
+      (typeof isPreHuntingSyncInProgress !== 'undefined' && isPreHuntingSyncInProgress) ||
+      (typeof scanStatusBadge !== 'undefined' && scanStatusBadge && (scanStatusBadge.textContent.includes('Scanning') || scanStatusBadge.textContent.includes('Reading')))) {
+    if (typeof isPreHuntingSyncInProgress !== 'undefined') isPreHuntingSyncInProgress = false;
+    if (typeof pendingPreHuntingSyncCallback !== 'undefined') pendingPreHuntingSyncCallback = null;
+    if (typeof resetBoxScanUiState === 'function') resetBoxScanUiState({ restoreSyncedBadge: true });
+  }
   if (typeof handleEvoAutoCycleNavigation === 'function') handleEvoAutoCycleNavigation(url);
   if (typeof activeEvolveCardData !== 'undefined' && activeEvolveCardData) {
     if (typeof handleEvolveCardClosed === 'function') handleEvolveCardClosed();
@@ -4128,6 +4164,15 @@ delugeView.addEventListener('ipc-message', (event) => {
 
   if (event.channel === 'pokemon-scan-complete') {
     const data = event.args[0] || {};
+    if (data.success && data.smartCheckSkippedFullScan) {
+      if (typeof lastBoxSyncCheckTime !== 'undefined') lastBoxSyncCheckTime = Date.now();
+      if (typeof pendingPreHuntingSyncCallback === 'function') {
+        const cb = pendingPreHuntingSyncCallback;
+        pendingPreHuntingSyncCallback = null;
+        cb(data);
+      }
+      return;
+    }
     resetBoxScanUiState();
     if (data.success && Array.isArray(data.pokemons)) {
       if (data.username) {
@@ -4209,6 +4254,24 @@ delugeView.addEventListener('ipc-message', (event) => {
           updateStatus('Hunting Resumed', '#10b981');
           backendLog('BoxScan', 'Box scan complete. Automatically resumed hunting.');
           scheduleNextStep(1000);
+        }
+      }
+    } else if (data.aborted) {
+      resetBoxScanUiState({ restoreSyncedBadge: true });
+      if (typeof pendingPreHuntingSyncCallback === 'function') {
+        const cb = pendingPreHuntingSyncCallback;
+        pendingPreHuntingSyncCallback = null;
+        cb(data);
+      }
+      if (typeof isBuildSyncInProgress !== 'undefined' && isBuildSyncInProgress) {
+        isBuildSyncInProgress = false;
+        if (typeof buildTeamBtn !== 'undefined' && buildTeamBtn) {
+          if (typeof teamBattleMode !== 'undefined' && teamBattleMode === 'PVP' && typeof updatePvpBuildButtonLabel === 'function') {
+            updatePvpBuildButtonLabel();
+          } else {
+            buildTeamBtn.innerHTML = '<span>&#9876;</span><span>Build Best Team</span>';
+          }
+          buildTeamBtn.style.opacity = '1';
         }
       }
     } else {
@@ -10055,18 +10118,29 @@ if (adsFilterTabs) {
   });
 }
 
-function resetBoxScanUiState() {
+function resetBoxScanUiState(options) {
+  const opts = options || {};
   if (typeof boxScanWatchdogTimer !== 'undefined' && boxScanWatchdogTimer) {
     clearTimeout(boxScanWatchdogTimer);
     boxScanWatchdogTimer = null;
   }
-  if (refreshEvoBoxBtn) {
+  if (typeof refreshEvoBoxBtn !== 'undefined' && refreshEvoBoxBtn) {
     refreshEvoBoxBtn.disabled = false;
     refreshEvoBoxBtn.innerHTML = '&#8635; Scan Box';
   }
-  if (scanPokesBtn) {
+  if (typeof scanPokesBtn !== 'undefined' && scanPokesBtn) {
     scanPokesBtn.disabled = false;
     scanPokesBtn.innerHTML = '&#8635; Scan My Box';
+  }
+  if (opts.restoreSyncedBadge) {
+    const colLen = (typeof currentCollection !== 'undefined' && Array.isArray(currentCollection)) ? currentCollection.length : 0;
+    if (typeof scanStatusDot !== 'undefined' && scanStatusDot) {
+      scanStatusDot.style.background = colLen > 0 ? '#10b981' : '#f59e0b';
+    }
+    if (typeof scanStatusBadge !== 'undefined' && scanStatusBadge) {
+      scanStatusBadge.style.color = '#c9d8ec';
+      scanStatusBadge.textContent = colLen + ' Pokemon Synced';
+    }
   }
 }
 
@@ -10080,21 +10154,39 @@ function armBoxScanWatchdog() {
     : 45000;
   boxScanWatchdogTimer = setTimeout(() => {
     boxScanWatchdogTimer = null;
+    try {
+      if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+        delugeView.send('abort-box-scan');
+      }
+    } catch (_) {}
+    if (typeof isPreHuntingSyncInProgress !== 'undefined') isPreHuntingSyncInProgress = false;
+    if (typeof pendingPreHuntingSyncCallback !== 'undefined') pendingPreHuntingSyncCallback = null;
     resetBoxScanUiState();
-    if (scanStatusDot) scanStatusDot.style.background = '#f87171';
-    if (scanStatusBadge) {
+    if (typeof scanStatusDot !== 'undefined' && scanStatusDot) scanStatusDot.style.background = '#f87171';
+    if (typeof scanStatusBadge !== 'undefined' && scanStatusBadge) {
       scanStatusBadge.style.color = '#f87171';
       scanStatusBadge.textContent = 'Scan timed out - retry';
     }
-    if (isBuildSyncInProgress) {
+    if (typeof isBuildSyncInProgress !== 'undefined' && isBuildSyncInProgress) {
       isBuildSyncInProgress = false;
-      if (buildTeamBtn) {
-        if (teamBattleMode === 'PVP' && typeof updatePvpBuildButtonLabel === 'function') {
+      if (typeof buildTeamBtn !== 'undefined' && buildTeamBtn) {
+        if (typeof teamBattleMode !== 'undefined' && teamBattleMode === 'PVP' && typeof updatePvpBuildButtonLabel === 'function') {
           updatePvpBuildButtonLabel();
         } else {
           buildTeamBtn.innerHTML = '<span>&#9876;</span><span>Build Best Team</span>';
         }
         buildTeamBtn.style.opacity = '1';
+      }
+    }
+    if (typeof wasHuntingBeforeBoxScan !== 'undefined' && wasHuntingBeforeBoxScan) {
+      wasHuntingBeforeBoxScan = false;
+      if (typeof wasHuntingBeforeBoxScanUntil !== 'undefined') wasHuntingBeforeBoxScanUntil = 0;
+      if (typeof isCurrentPageMap === 'function' && isCurrentPageMap() &&
+          (typeof isEncounterOnScreen === 'undefined' || !isEncounterOnScreen) &&
+          (typeof userManuallyPaused === 'undefined' || !userManuallyPaused)) {
+        isRunning = true;
+        if (typeof updateToggleButton === 'function') updateToggleButton();
+        if (typeof scheduleNextStep === 'function') scheduleNextStep(1000);
       }
     }
     if (typeof backendLog === 'function') {

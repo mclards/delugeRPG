@@ -64,9 +64,9 @@ Or run `launch_desktop_client.bat` from the repository root on Windows.
 ```text
 delugeRPG/
 |-- databases/               # Reference move, trainer, and type chart databases
-|-- desktop-client/          # Standalone Electron v2.0.0 desktop client
+|-- desktop-client/          # Standalone Electron v2.0.1 desktop client
 |   |-- main.js              # Main process, session hardening, IPC & updater hooks
-|   |-- app.html             # Flat zero-glow v2.0.0 UI & unified 5-tab dock rail
+|   |-- app.html             # Flat zero-glow v2.0.1 UI & unified 5-tab dock rail
 |   |-- app.js               # Host controller, automation, safety & panel rail
 |   |-- evolution_ui.js      # Evolution & Moves docked panel UI controller
 |   |-- roaming_telemetry_ui.js # Roaming HUD telemetry bindings
@@ -78,10 +78,12 @@ delugeRPG/
 |   |-- targets.js           # Species tier & variant definitions
 |   |-- maps_catalog.js      # Official DelugeRPG map zones catalog
 |   |-- config.json          # Local persistent settings
-|   |-- package.json         # Version 2.0.0 & electron-builder config
+|   |-- start_client.js      # Self-healing launcher & 11-script integrity guard
+|   |-- package.json         # Version 2.0.1 & electron-builder config
 |   \-- test_*.js            # Automated verification suites
 |-- docs/                    # Audits, release notes & reference assets
 |-- tests/                   # Additional unit & integration tests
+|-- package.json             # Root npm start/test wrapper
 |-- pokefinder.user.js       # Standalone Tampermonkey userscript
 \-- launch_desktop_client.bat # Portable Windows launcher
 ```

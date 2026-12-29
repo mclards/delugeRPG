@@ -5,7 +5,7 @@ function renderEvolutionChoicesGrid() {
 }
 
 function handleEvolveMoveSelection(card) {
-  let pName = (card.targetPokemon || card.fullName || '').trim();
+  let pName = (card.poketoevolve || card.targetPokemon || card.fullName || '').trim();
   const isInvalidModalName = !pName || /^(pokemon|evolving\s*pokemon|close\s*evolve|evolve|close|cancel|submit)$/i.test(pName);
   if (isInvalidModalName && selectedEvoPoke) {
     pName = (selectedEvoPoke.bestBranch && (selectedEvoPoke.bestBranch.fullName || selectedEvoPoke.bestBranch.name)) || selectedEvoPoke.name || '';
@@ -248,6 +248,54 @@ function handleEvolveMoveSelection(card) {
       });
       aiInstantActionSlot.appendChild(autoPickBtn);
     } else {
+      const pVarMatch = pName.match(/^(Normal|Shiny|Metallic|Ghostly|Ghost|Dark|Shadow|Mirage|Retro|Chrome|Negative)\s+/i);
+      const normPVar = pVarMatch
+        ? (pVarMatch[1].toLowerCase() === 'ghost' ? 'Ghostly' : (pVarMatch[1].charAt(0).toUpperCase() + pVarMatch[1].slice(1).toLowerCase()))
+        : 'Normal';
+      const sourceNameCheck = String(card.sourcePokemon || (selectedEvoPoke && selectedEvoPoke.name) || '').trim();
+      const step2Own = (typeof evaluateModalOptionOwnership === 'function')
+        ? evaluateModalOptionOwnership({ fullName: pName }, normPVar)
+        : { isTargetOwned: false, requiresGmaxChallenge: false };
+      const ownedId = (step2Own.own && step2Own.own.bestPoke && step2Own.own.bestPoke.id) ? String(step2Own.own.bestPoke.id) : '';
+      const ownedByDifferentId = Boolean(card.pokemonId && ownedId && ownedId !== String(card.pokemonId));
+      const isStep2Duplicate = Boolean(
+        pName && pName !== 'Pokemon' && pName !== 'Evolving Pokemon' &&
+        (ownedByDifferentId || !sourceNameCheck || !isSameEvoBranchTarget(pName, sourceNameCheck)) &&
+        (step2Own.isTargetOwned || step2Own.requiresGmaxChallenge)
+      );
+      if (isStep2Duplicate) {
+        if (aiBattleOpponentBadge) {
+          aiBattleOpponentBadge.textContent = `Already Owned: ${pName}`;
+          aiBattleOpponentBadge.style.color = '#f87171';
+        }
+        if (aiStatusChip) {
+          aiStatusChip.textContent = 'Duplicate Blocked';
+          aiStatusChip.style.color = '#f87171';
+        }
+        autoPickBtn.className = 'btn';
+        autoPickBtn.disabled = true;
+        autoPickBtn.style.borderColor = '#f87171';
+        autoPickBtn.style.color = '#f87171';
+        autoPickBtn.style.background = '#2a1215';
+        autoPickBtn.innerHTML = `&#9888; Duplicate Blocked: ${escapeHtml(pName)} Already Owned`;
+        aiInstantActionSlot.appendChild(autoPickBtn);
+        if (typeof activeAutoEvolveCycle !== 'undefined' && activeAutoEvolveCycle && activeAutoEvolveCycle.active) {
+          activeAutoEvolveCycle.awaitingPostConfirm = false;
+          activeAutoEvolveCycle.pendingTransition = null;
+          if (typeof advanceAutoEvolveToNextBoxPokemon === 'function') {
+            advanceAutoEvolveToNextBoxPokemon({
+              excludeId: card.pokemonId || (selectedEvoPoke && selectedEvoPoke.id) || activeAutoEvolveCycle.pokemonId,
+              excludeName: sourceNameCheck || pName,
+              closeModalFirst: true,
+              dismissBlockedOnQueueEnd: true,
+              statusPrefix: `Auto-Evolve: Blocked duplicate ${pName}, next`,
+              buttonEl: autoPickBtn
+            });
+          }
+        }
+        return;
+      }
+
       const defaultBtnHtml = '&#9876; Apply Best 4 Moves & Confirm Evolve';
       const recNames = (evalResult.recommendedMoves || []).map(m => m.name);
       const dropNamesPayload = (evalResult.dropMoves || []).map(m => m.name);
@@ -265,15 +313,18 @@ function handleEvolveMoveSelection(card) {
           }
           if (typeof activeAutoEvolveCycle !== 'undefined' && activeAutoEvolveCycle && activeAutoEvolveCycle.active) {
             activeAutoEvolveCycle.awaitingPostConfirm = true;
+            activeAutoEvolveCycle.postConfirmProbeSent = false;
             activeAutoEvolveCycle.expectedEvolvedName = pName;
             activeAutoEvolveCycle.targetBranch = pName;
+            if (typeof armAutoEvolveWatchdog === 'function') armAutoEvolveWatchdog(6800);
           }
           autoPickBtn.innerHTML = '&#9203; Applying Moves & Evolving...';
           autoPickBtn.disabled = true;
           delugeView.send('apply-recommended-moves-and-submit', {
             recommendedMoves: recNames,
             dropMoves: dropNamesPayload,
-            slot1: slot1Name
+            slot1: slot1Name,
+            targetPokemon: pName
           });
           updateStatus('Optimal moves applied & confirming evolve!', '#10b981');
           if (typeof setTimeout === 'function') {
@@ -304,12 +355,15 @@ function handleEvolveMoveSelection(card) {
           scheduleAutoEvolveStep(stepSig, delayMs, () => {
             if (!delugeView || typeof delugeView.send !== 'function') return;
             activeAutoEvolveCycle.awaitingPostConfirm = true;
+            activeAutoEvolveCycle.postConfirmProbeSent = false;
+            if (typeof armAutoEvolveWatchdog === 'function') armAutoEvolveWatchdog(6800);
             autoPickBtn.innerHTML = '&#9203; Auto-Applying Moves &amp; Evolving...';
             autoPickBtn.disabled = true;
             delugeView.send('apply-recommended-moves-and-submit', {
               recommendedMoves: recNames,
               dropMoves: dropNamesPayload,
-              slot1: slot1Name
+              slot1: slot1Name,
+              targetPokemon: pName
             });
             if (typeof updateStatus === 'function') {
               updateStatus(`Auto-Evolve: Applying optimal moves for ${pName}...`, '#10b981');
@@ -342,10 +396,14 @@ function handleEvolveMoveSelection(card) {
 
 const disregardedEvoPokeIds = new Set();
 const disregardedEvoPokeNames = new Set();
+let _cachedDupeGroups = [];
+let _selectedDupeGroupKey = '';
+let _selectedDupePokeId = '';
 
 let activeAutoEvolveCycle = null;
 let autoEvolveStepTimer = null;
 let autoEvolvePostConfirmTimer = null;
+let autoEvolveWatchdogTimer = null;
 
 function getEvoAutoCheckEl() {
   if (typeof evoAutoCheck !== 'undefined' && evoAutoCheck) return evoAutoCheck;
@@ -397,6 +455,10 @@ function stopAutoEvolveCycle(reason) {
     if (typeof clearTimeout === 'function') clearTimeout(autoEvolvePostConfirmTimer);
     autoEvolvePostConfirmTimer = null;
   }
+  if (autoEvolveWatchdogTimer) {
+    if (typeof clearTimeout === 'function') clearTimeout(autoEvolveWatchdogTimer);
+    autoEvolveWatchdogTimer = null;
+  }
   activeAutoEvolveCycle = null;
 }
 
@@ -416,16 +478,93 @@ function startAutoEvolveCycle(info) {
     lastProgressAt: Date.now(),
     stepCount: 0,
     maxSteps: 12,
-    maxTotalPokemon: 250,
+    maxTotalPokemon: 2500,
     totalPokemonCount: 1,
     completedOrSkippedIds: new Set(),
     completedOrSkippedNames: new Set(),
     pendingTransition: null,
     lastStepSig: '',
     awaitingPostConfirm: false,
+    postConfirmProbeSent: false,
+    awaitingEvolveOpen: false,
+    awaitingEvolveOpenAt: 0,
+    evolveOpenRetryCount: 0,
     expectedEvolvedName: ''
   };
   return true;
+}
+
+function armAutoEvolveWatchdog(delayMs) {
+  if (autoEvolveWatchdogTimer) {
+    if (typeof clearTimeout === 'function') clearTimeout(autoEvolveWatchdogTimer);
+    autoEvolveWatchdogTimer = null;
+  }
+  if (!activeAutoEvolveCycle || !activeAutoEvolveCycle.active || !isEvoAutoEnabled() || typeof setTimeout !== 'function') {
+    return;
+  }
+  const waitMs = Math.max(2600, Number(delayMs) || 5200);
+  autoEvolveWatchdogTimer = setTimeout(() => {
+    autoEvolveWatchdogTimer = null;
+    if (!activeAutoEvolveCycle || !activeAutoEvolveCycle.active || !isEvoAutoEnabled()) return;
+    if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.isLoading === 'function' && delugeView.isLoading()) {
+      armAutoEvolveWatchdog(2800);
+      return;
+    }
+    const hasOpenCard = Boolean(typeof activeEvolveCardData !== 'undefined' && activeEvolveCardData && activeEvolveCardData.isOpen);
+    if (activeAutoEvolveCycle.awaitingEvolveOpen && !hasOpenCard && (Date.now() - (activeAutoEvolveCycle.awaitingEvolveOpenAt || 0) >= 4800)) {
+      retryOrAdvanceStalledAutoEvolveOpen('Watchdog evolve open timeout');
+    } else if (activeAutoEvolveCycle.awaitingPostConfirm && !hasOpenCard && (Date.now() - (activeAutoEvolveCycle.lastProgressAt || 0) >= 6500)) {
+      if (!activeAutoEvolveCycle.postConfirmProbeSent && typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+        activeAutoEvolveCycle.postConfirmProbeSent = true;
+        delugeView.send('check-evolve-card');
+        armAutoEvolveWatchdog(2800);
+      } else {
+        activeAutoEvolveCycle.postConfirmProbeSent = false;
+        continueAutoEvolveAfterFullPageConfirm();
+      }
+    }
+  }, waitMs);
+}
+
+function markAutoEvolveAwaitingOpen() {
+  if (!activeAutoEvolveCycle || !activeAutoEvolveCycle.active) return;
+  activeAutoEvolveCycle.awaitingEvolveOpen = true;
+  activeAutoEvolveCycle.awaitingEvolveOpenAt = Date.now();
+  activeAutoEvolveCycle.awaitingPostConfirm = false;
+  activeAutoEvolveCycle.postConfirmProbeSent = false;
+  activeAutoEvolveCycle.lastProgressAt = Date.now();
+  armAutoEvolveWatchdog(5200);
+}
+
+function retryOrAdvanceStalledAutoEvolveOpen(reason) {
+  if (!activeAutoEvolveCycle || !activeAutoEvolveCycle.active || !isEvoAutoEnabled()) return false;
+  if ((activeAutoEvolveCycle.evolveOpenRetryCount || 0) < 2 && (activeAutoEvolveCycle.pokemonId || activeAutoEvolveCycle.currentName)) {
+    activeAutoEvolveCycle.evolveOpenRetryCount = (activeAutoEvolveCycle.evolveOpenRetryCount || 0) + 1;
+    markAutoEvolveAwaitingOpen();
+    if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+      delugeView.send('trigger-evolve-pokemon', {
+        pokemonId: activeAutoEvolveCycle.pokemonId || null,
+        name: activeAutoEvolveCycle.currentName,
+        level: activeAutoEvolveCycle.level || 100,
+        targetBranch: activeAutoEvolveCycle.targetBranch,
+        closeModalFirst: false,
+        preferDirectNavigate: true,
+        managedByHostAuto: true
+      });
+    }
+    if (typeof updateStatus === 'function') {
+      updateStatus(`Auto-Evolve: Retrying ${activeAutoEvolveCycle.currentName || 'Pokemon'} (direct)...`, '#38bdf8');
+    }
+    return true;
+  }
+  activeAutoEvolveCycle.awaitingEvolveOpen = false;
+  activeAutoEvolveCycle.evolveOpenRetryCount = 0;
+  return advanceAutoEvolveToNextBoxPokemon({
+    excludeId: activeAutoEvolveCycle.pokemonId,
+    excludeName: activeAutoEvolveCycle.currentName,
+    closeModalFirst: false,
+    statusPrefix: `Auto-Evolve: Skipped unreachable ${activeAutoEvolveCycle.currentName || 'Pokemon'}, next`
+  });
 }
 
 function matchesAutoEvolveCyclePokemon(candidateName, candidateId) {
@@ -550,7 +689,7 @@ function advanceAutoEvolveToNextBoxPokemon(opts) {
     markAutoEvolveCompletedOrSkipped(activeAutoEvolveCycle.pokemonId, '');
   }
 
-  if ((activeAutoEvolveCycle.totalPokemonCount || 1) >= (activeAutoEvolveCycle.maxTotalPokemon || 250)) {
+  if ((activeAutoEvolveCycle.totalPokemonCount || 1) >= (activeAutoEvolveCycle.maxTotalPokemon || 2500)) {
     stopAutoEvolveCycle('Box safety limit reached');
     if (typeof updateStatus === 'function') {
       updateStatus('Auto-Evolve paused: box safety limit reached.', '#fbbf24');
@@ -569,6 +708,19 @@ function advanceAutoEvolveToNextBoxPokemon(opts) {
 
   if (!nextPoke) {
     stopAutoEvolveCycle('All allowable evolutions complete');
+    if (options && options.dismissBlockedOnQueueEnd) {
+      activeEvolveCardData = null;
+      selectedEvoPoke = null;
+      if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+        delugeView.send('close-modal-and-refresh');
+      }
+      if (typeof clearActiveEvoDecisionPanel === 'function') {
+        clearActiveEvoDecisionPanel('No Pending Evolutions', 'All Clear', 'No evolve-ready Pokemon');
+      }
+      if (typeof renderEvolutionDecisionMakerUI === 'function') {
+        renderEvolutionDecisionMakerUI({ skipActiveCardReentry: true });
+      }
+    }
     if (typeof updateStatus === 'function') {
       updateStatus('Auto-Evolve complete: no more legitimately evolvable Pokemon.', '#10b981');
     }
@@ -639,6 +791,8 @@ function advanceAutoEvolveToNextBoxPokemon(opts) {
       closeModalFirst: Boolean(options.closeModalFirst),
       managedByHostAuto: true
     });
+    activeAutoEvolveCycle.evolveOpenRetryCount = 0;
+    markAutoEvolveAwaitingOpen();
     if (typeof updateStatus === 'function') {
       const prefix = options.statusPrefix || 'Auto-Evolve: Next Pokemon';
       updateStatus(`${prefix} ${nextPoke.name} -> ${nextTarget}...`, '#388bfd');
@@ -663,12 +817,32 @@ function continueAutoEvolveAfterFullPageConfirm() {
     if (cycleId) {
       evolvedEntry = currentCollection.find(p => p && p.id && String(p.id) === String(cycleId)) || null;
     }
-    if (evolvedEntry && fallbackName && normalizeEvoCycleName(evolvedEntry.name) === prevNameLower && normalizeEvoCycleName(fallbackName) !== prevNameLower) {
+    if (!evolvedEntry && prevNameLower) {
+      evolvedEntry = currentCollection.find(p => p && normalizeEvoCycleName(p.name) === prevNameLower) || null;
+    }
+    if (evolvedEntry && fallbackName && normalizeEvoCycleName(fallbackName) !== normalizeEvoCycleName(evolvedEntry.name)) {
       evolvedEntry.name = fallbackName;
       if (evolutionEngine && typeof evolutionEngine.resolvePokemonTypes === 'function') {
         evolvedEntry.types = evolutionEngine.resolvePokemonTypes(fallbackName, currentCollection);
       }
       evolvedEntry.canEvolve = undefined;
+      delete evolvedEntry.actualEvoTargets;
+      delete evolvedEntry.pokedexCaughtTargets;
+      persistCollectionSafely();
+      if (typeof syncUserCollectionToGuest === 'function') syncUserCollectionToGuest();
+      if (typeof refreshCandidateListsCache === 'function') refreshCandidateListsCache({ resetCursors: false });
+      if (typeof updateRosterModeUI === 'function') updateRosterModeUI();
+    } else if (!evolvedEntry && fallbackName && !currentCollection.some(p => p && normalizeEvoCycleName(p.name) === normalizeEvoCycleName(fallbackName))) {
+      const createdEntry = {
+        id: cycleId || '',
+        name: fallbackName,
+        level: activeAutoEvolveCycle.level || 100,
+        types: (evolutionEngine && typeof evolutionEngine.resolvePokemonTypes === 'function')
+          ? evolutionEngine.resolvePokemonTypes(fallbackName, currentCollection)
+          : []
+      };
+      currentCollection.push(createdEntry);
+      evolvedEntry = createdEntry;
       try {
         fs.writeFileSync(getWritableDataPath('user_collection.json'), JSON.stringify(currentCollection, null, 2), 'utf8');
       } catch (_) {}
@@ -719,6 +893,10 @@ function continueAutoEvolveAfterFullPageConfirm() {
         closeModalFirst: false,
         managedByHostAuto: true
       });
+      if (activeAutoEvolveCycle && activeAutoEvolveCycle.active) {
+        activeAutoEvolveCycle.evolveOpenRetryCount = 0;
+        markAutoEvolveAwaitingOpen();
+      }
       if (typeof updateStatus === 'function') {
         updateStatus(`Auto-Evolve: Continuing ${evolvedName} -> ${nextTarget}...`, '#388bfd');
       }
@@ -740,7 +918,7 @@ function handleEvoAutoCycleNavigation(url) {
 }
 
 function handleEvoAutoCyclePageLoaded(url) {
-  if (!activeAutoEvolveCycle || !activeAutoEvolveCycle.active || !activeAutoEvolveCycle.awaitingPostConfirm) return;
+  if (!activeAutoEvolveCycle || !activeAutoEvolveCycle.active || (!activeAutoEvolveCycle.awaitingPostConfirm && !activeAutoEvolveCycle.awaitingEvolveOpen)) return;
   if (!isEvoAutoEnabled()) {
     stopAutoEvolveCycle('Auto disabled');
     return;
@@ -753,11 +931,23 @@ function handleEvoAutoCyclePageLoaded(url) {
         if (typeof clearTimeout === 'function') clearTimeout(autoEvolvePostConfirmTimer);
         autoEvolvePostConfirmTimer = null;
       }
-      if (typeof setTimeout === 'function') {
-        autoEvolvePostConfirmTimer = setTimeout(() => {
-          autoEvolvePostConfirmTimer = null;
-          continueAutoEvolveAfterFullPageConfirm();
-        }, 500);
+      if (activeAutoEvolveCycle.awaitingPostConfirm) {
+        if (typeof setTimeout === 'function') {
+          autoEvolvePostConfirmTimer = setTimeout(() => {
+            autoEvolvePostConfirmTimer = null;
+            continueAutoEvolveAfterFullPageConfirm();
+          }, 500);
+        }
+      } else if (activeAutoEvolveCycle.awaitingEvolveOpen) {
+        if (typeof setTimeout === 'function') {
+          autoEvolvePostConfirmTimer = setTimeout(() => {
+            autoEvolvePostConfirmTimer = null;
+            if (activeAutoEvolveCycle && activeAutoEvolveCycle.active && activeAutoEvolveCycle.awaitingEvolveOpen &&
+                (typeof activeEvolveCardData === 'undefined' || !activeEvolveCardData || !activeEvolveCardData.isOpen)) {
+              retryOrAdvanceStalledAutoEvolveOpen('Bounced back to /pokemon');
+            }
+          }, 750);
+        }
       }
     }
   } catch (_) {}
@@ -789,10 +979,59 @@ function handleEvoAutoCyclePageSynced(livePokemons) {
 
 function cleanEvolveOptionLabel(rawText) {
   return String(rawText || '')
-    .replace(/\s*\((?:at\s+level\s+\d+|using\b|trade\b|holding\b|with\b|during\b|when\b|if\s+|level\s*up\b|happiness\b|friendship\b|daytime\b|nighttime\b|rain\b|high\b|low\b|(?:male|female)\s+only\b)[^)]*(?:\)|$)\s*/ig, ' ')
+    .replace(/\s*\(\s*(?:at\s+level\s+\d+|using\b|trade\b|holding\b|with\b|during\b|when\b|if\s+|level\s*up\b|happiness\b|friendship\b|daytime\b|nighttime\b|rain\b|high\b|low\b|(?:male|female)\s+only\b)[^)]*(?:\)|$)\s*/ig, ' ')
     .replace(/\b(?:at\s+level\s+\d+|using\s+[\w\s\-]+|trade\s+[\w\s\-]+|holding\s+[\w\s\-]+|during\s+[\w\s\-]+|when\s+[\w\s\-]+).*$/i, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+function isSameEvoBranchTarget(nameA, nameB) {
+  const parseSpec = (rawName) => {
+    let s = cleanEvolveOptionLabel(rawName).replace(/\s+/g, ' ').trim();
+    s = s.replace(/^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i, '').trim();
+    const isGmax = /\bg-?max\b/i.test(s);
+    if (isGmax) s = s.replace(/\bg-?max\s+/ig, '').trim();
+    const isMega = /\bmega\b/i.test(s);
+    let megaXY = '';
+    if (isMega) {
+      s = s.replace(/\bmega\s+/ig, '').trim();
+      const xyM = s.match(/\s+([xy])$/i);
+      if (xyM) {
+        megaXY = xyM[1].toLowerCase();
+        s = s.slice(0, -xyM[0].length).trim();
+      }
+    }
+    const regM = s.match(/\b(alolan|galarian|hisuian|paldean)\b/i);
+    const regional = regM ? regM[1].toLowerCase() : '';
+    if (regional) {
+      s = s.replace(/\b(?:alolan|galarian|hisuian|paldean)\b/ig, ' ').replace(/\s+/g, ' ').trim();
+    }
+    const formeM = s.match(/\(([^)]+)\)/);
+    const forme = formeM ? formeM[1].toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+    if (formeM) {
+      s = s.replace(/\s*\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    const species = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return { species, regional, isMega, megaXY, isGmax, forme };
+  };
+  const a = parseSpec(nameA);
+  const b = parseSpec(nameB);
+  if (!a.species || !b.species) return false;
+  if (a.species !== b.species) return false;
+  if (a.regional !== b.regional) return false;
+  if (a.isMega !== b.isMega) return false;
+  if (a.megaXY !== b.megaXY) return false;
+  if (a.isGmax !== b.isGmax) return false;
+  if (a.forme && b.forme && a.forme !== b.forme) return false;
+  return true;
+}
+
+function persistCollectionSafely() {
+  try {
+    if (typeof fs !== 'undefined' && fs && typeof fs.writeFileSync === 'function' && typeof getWritableDataPath === 'function') {
+      fs.writeFileSync(getWritableDataPath('user_collection.json'), JSON.stringify(currentCollection, null, 2), 'utf8');
+    }
+  } catch (_) {}
 }
 
 function evaluateModalOptionOwnership(opt, normCardVariant) {
@@ -927,6 +1166,9 @@ function wireNextAllowableEvolveButton(actionBtn, nextPoke, opts) {
         closeModalFirst: Boolean(options.closeModalFirst),
         managedByHostAuto: Boolean(autoStarted)
       });
+      if (autoStarted && typeof markAutoEvolveAwaitingOpen === 'function') {
+        markAutoEvolveAwaitingOpen();
+      }
       if (typeof updateStatus === 'function') {
         updateStatus(`Proceeding to next allowable evolution: ${nextPoke.name}...`, '#388bfd');
       }
@@ -962,25 +1204,28 @@ function handleEvolveCardDetectedImpl(card) {
   }
   activeAiBattleData = null;
   activeEvolveCardData = card;
+  if (typeof activeAutoEvolveCycle !== 'undefined' && activeAutoEvolveCycle && activeAutoEvolveCycle.active && card && card.isOpen) {
+    activeAutoEvolveCycle.awaitingEvolveOpen = false;
+    activeAutoEvolveCycle.evolveOpenRetryCount = 0;
+    activeAutoEvolveCycle.postConfirmProbeSent = false;
+  }
 
   // Terminal guard: Pokemon already reached max evolution / cannot evolve further
   if (card.cannotEvolveFurther) {
     const deadId = card.pokemonId ? String(card.pokemonId) : '';
     const deadName = String(card.fullName || '').trim();
     const deadLower = deadName.toLowerCase();
-    if (Array.isArray(currentCollection)) {
+    if (Array.isArray(currentCollection) && !/insufficient\s+data/i.test(card.message || '')) {
       let cIdx = deadId ? currentCollection.findIndex(p => p && String(p.id) === deadId) : -1;
       if (cIdx === -1 && deadLower) {
         cIdx = currentCollection.findIndex(p => p && String(p.name || '').trim().toLowerCase() === deadLower);
       }
-      if (cIdx !== -1 && currentCollection[cIdx]) {
+      if (cIdx !== -1 && currentCollection[cIdx] && currentCollection[cIdx].canEvolve !== false) {
         currentCollection[cIdx].canEvolve = false;
+        delete currentCollection[cIdx].actualEvoTargets;
+        delete currentCollection[cIdx].pokedexCaughtTargets;
         if (deadName && !currentCollection[cIdx].name) currentCollection[cIdx].name = deadName;
-        try {
-          if (typeof fs !== 'undefined' && typeof getWritableDataPath === 'function') {
-            fs.writeFileSync(getWritableDataPath('user_collection.json'), JSON.stringify(currentCollection, null, 2), 'utf8');
-          }
-        } catch (_) {}
+        persistCollectionSafely();
         if (typeof syncUserCollectionToGuest === 'function') syncUserCollectionToGuest();
         if (typeof refreshCandidateListsCache === 'function') {
           refreshCandidateListsCache({ resetCursors: false });
@@ -1055,7 +1300,8 @@ function handleEvolveCardDetectedImpl(card) {
             advanceAutoEvolveToNextBoxPokemon({
               excludeId: deadId || activeAutoEvolveCycle.pokemonId,
               excludeName: deadName,
-              closeModalFirst: false,
+              closeModalFirst: true,
+              dismissBlockedOnQueueEnd: true,
               statusPrefix: `Auto-Evolve: Skipped max-stage ${deadName || 'Pokemon'}, next`,
               buttonEl: deadActionBtn
             });
@@ -1099,9 +1345,17 @@ function handleEvolveCardDetectedImpl(card) {
       `;
     }
 
+    const cyclePokeId = (typeof activeAutoEvolveCycle !== 'undefined' && activeAutoEvolveCycle && activeAutoEvolveCycle.active && activeAutoEvolveCycle.pokemonId)
+      ? String(activeAutoEvolveCycle.pokemonId)
+      : '';
+    const selBaseMatch = Boolean(
+      selectedEvoPoke && selectedEvoPoke.id && fromNameClean &&
+      selectedEvoPoke.name &&
+      isSameEvoBranchTarget(String(selectedEvoPoke.name).replace(/\s*\([^)]*\)/g, ''), String(fromNameClean).replace(/\s*\([^)]*\)/g, ''))
+    );
     const selMatchesFrom = Boolean(
       selectedEvoPoke && selectedEvoPoke.id &&
-      (!fromLower || String(selectedEvoPoke.name || '').toLowerCase().trim() === fromLower)
+      (!fromLower || String(selectedEvoPoke.name || '').toLowerCase().trim() === fromLower || selBaseMatch)
     );
     let gmaxMarkedByHost = false;
     if (card.isGmax && typeof markGmaxTargetEvolvedInCollection === 'function') {
@@ -1116,7 +1370,10 @@ function handleEvolveCardDetectedImpl(card) {
     }
     let pIdx = -1;
     if (Array.isArray(currentCollection)) {
-      if (selMatchesFrom) {
+      if (cyclePokeId) {
+        pIdx = currentCollection.findIndex(p => p && p.id && String(p.id) === cyclePokeId);
+      }
+      if (pIdx === -1 && selMatchesFrom) {
         pIdx = currentCollection.findIndex(p => p && p.id && String(p.id) === String(selectedEvoPoke.id));
       }
       if (pIdx === -1 && card.isGmax && fromLower) {
@@ -1138,7 +1395,7 @@ function handleEvolveCardDetectedImpl(card) {
       : ((selMatchesFrom && selectedEvoPoke.level) || card.level || 100);
     const evolvedPokeId = (pIdx !== -1 && currentCollection[pIdx] && currentCollection[pIdx].id)
       ? currentCollection[pIdx].id
-      : (selMatchesFrom ? selectedEvoPoke.id : null);
+      : (cyclePokeId || (selMatchesFrom ? selectedEvoPoke.id : null));
 
     if (pIdx !== -1 && evolvedName && !gmaxMarkedByHost) {
       currentCollection[pIdx].name = evolvedName;
@@ -1146,10 +1403,10 @@ function handleEvolveCardDetectedImpl(card) {
         currentCollection[pIdx].types = evolutionEngine.resolvePokemonTypes(evolvedName, currentCollection);
       }
       currentCollection[pIdx].canEvolve = card.isGmax ? false : undefined;
+      delete currentCollection[pIdx].actualEvoTargets;
+      delete currentCollection[pIdx].pokedexCaughtTargets;
       if (card.isGmax) currentCollection[pIdx].evolveUrl = null;
-      try {
-        fs.writeFileSync(getWritableDataPath('user_collection.json'), JSON.stringify(currentCollection, null, 2), 'utf8');
-      } catch (_) {}
+      persistCollectionSafely();
       if (typeof syncUserCollectionToGuest === 'function') syncUserCollectionToGuest();
       if (typeof refreshCandidateListsCache === 'function') {
         refreshCandidateListsCache({ resetCursors: false });
@@ -1157,6 +1414,28 @@ function handleEvolveCardDetectedImpl(card) {
       candidateListsCache.gmaxLastDisplayedId = null;
       if (typeof updateRosterModeUI === 'function') {
         updateRosterModeUI();
+      }
+    } else if (pIdx === -1 && evolvedName && !card.isGmax && !gmaxMarkedByHost && Array.isArray(currentCollection)) {
+      const evLow = evolvedName.toLowerCase().trim();
+      if (!currentCollection.some(p => p && String(p.name || '').toLowerCase().trim() === evLow)) {
+        currentCollection.push({
+          id: cyclePokeId || evolvedPokeId || '',
+          name: evolvedName,
+          level: evolvedLevel,
+          types: (evolutionEngine && typeof evolutionEngine.resolvePokemonTypes === 'function')
+            ? evolutionEngine.resolvePokemonTypes(evolvedName, currentCollection)
+            : []
+        });
+        try {
+          fs.writeFileSync(getWritableDataPath('user_collection.json'), JSON.stringify(currentCollection, null, 2), 'utf8');
+        } catch (_) {}
+        if (typeof syncUserCollectionToGuest === 'function') syncUserCollectionToGuest();
+        if (typeof refreshCandidateListsCache === 'function') {
+          refreshCandidateListsCache({ resetCursors: false });
+        }
+        if (typeof updateRosterModeUI === 'function') {
+          updateRosterModeUI();
+        }
       }
     } else if (card.isGmax) {
       if (typeof refreshCandidateListsCache === 'function') {
@@ -1221,6 +1500,9 @@ function handleEvolveCardDetectedImpl(card) {
               closeModalFirst: true,
               managedByHostAuto: Boolean(autoStarted)
             });
+            if (autoStarted && typeof markAutoEvolveAwaitingOpen === 'function') {
+              markAutoEvolveAwaitingOpen();
+            }
           }
           renderEvolutionDecisionMakerUI({ skipActiveCardReentry: true });
         });
@@ -1306,6 +1588,10 @@ function handleEvolveCardDetectedImpl(card) {
               closeModalFirst: true,
               managedByHostAuto: true
             });
+            if (activeAutoEvolveCycle && activeAutoEvolveCycle.active) {
+              activeAutoEvolveCycle.evolveOpenRetryCount = 0;
+              markAutoEvolveAwaitingOpen();
+            }
             if (typeof updateStatus === 'function') {
               updateStatus(`Auto-Evolve: Continuing ${evolvedName} -> ${nextTarget}...`, '#388bfd');
             }
@@ -1319,11 +1605,16 @@ function handleEvolveCardDetectedImpl(card) {
 
   if (card.isMoveSelection) {
     if (!selectedEvoPoke && Array.isArray(cachedEvolveReadyList) && cachedEvolveReadyList.length > 0) {
-      const cTarget = (card.targetPokemon || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const matchedPoke = cachedEvolveReadyList.find(p => {
-        const pClean = (p.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-        return pClean === cTarget || cTarget.includes(pClean) || pClean.includes(cTarget);
-      });
+      const matchedById = card.pokemonId
+        ? cachedEvolveReadyList.find(p => p && p.id && String(p.id) === String(card.pokemonId))
+        : null;
+      const matchedPoke = matchedById || (() => {
+        const cTarget = (card.targetPokemon || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        return cTarget ? cachedEvolveReadyList.find(p => {
+          const pClean = (p.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          return pClean === cTarget || cTarget.includes(pClean) || pClean.includes(cTarget);
+        }) : null;
+      })();
       if (matchedPoke) selectedEvoPoke = matchedPoke;
     }
     handleEvolveMoveSelection(card);
@@ -1357,9 +1648,9 @@ function handleEvolveCardDetectedImpl(card) {
             currentCollection[prevIdx].types = evolutionEngine.resolvePokemonTypes(rawName, currentCollection);
           }
           currentCollection[prevIdx].canEvolve = undefined;
-          try {
-            fs.writeFileSync(getWritableDataPath('user_collection.json'), JSON.stringify(currentCollection, null, 2), 'utf8');
-          } catch (_) {}
+          delete currentCollection[prevIdx].actualEvoTargets;
+          delete currentCollection[prevIdx].pokedexCaughtTargets;
+          persistCollectionSafely();
           if (typeof syncUserCollectionToGuest === 'function') syncUserCollectionToGuest();
         }
       }
@@ -1370,9 +1661,10 @@ function handleEvolveCardDetectedImpl(card) {
   }
 
   let matchedReadyId = null;
-  if (Array.isArray(cachedEvolveReadyList) && cachedEvolveReadyList.length > 0 && rawName) {
+  if (Array.isArray(cachedEvolveReadyList) && cachedEvolveReadyList.length > 0 && (card.pokemonId || rawName)) {
     const cLower = rawName.toLowerCase().trim();
-    const matchedReady = cachedEvolveReadyList.find(p => (p.name || '').toLowerCase().trim() === cLower);
+    const matchedReady = (card.pokemonId ? cachedEvolveReadyList.find(p => p && p.id && String(p.id) === String(card.pokemonId)) : null) ||
+      (cLower ? cachedEvolveReadyList.find(p => (p.name || '').toLowerCase().trim() === cLower) : null);
     if (matchedReady) {
       matchedReadyId = matchedReady.id ? String(matchedReady.id) : null;
       selectedEvoPoke = matchedReady;
@@ -1386,18 +1678,20 @@ function handleEvolveCardDetectedImpl(card) {
       }
     }
   }
+  const resolvedCardPokeId = (card.pokemonId ? String(card.pokemonId) : '') ||
+    matchedReadyId ||
+    ((typeof activeAutoEvolveCycle !== 'undefined' && activeAutoEvolveCycle && activeAutoEvolveCycle.active && typeof matchesAutoEvolveCyclePokemon === 'function' && matchesAutoEvolveCyclePokemon(rawName, null) && activeAutoEvolveCycle.pokemonId)
+      ? String(activeAutoEvolveCycle.pokemonId)
+      : '');
 
   const evoAnalysis = aiAssistant ? aiAssistant.analyzeEvolutionPath(card.fullName || species, currentCollection) : null;
   let bestBranch = evoAnalysis ? evoAnalysis.bestBranch : null;
   if (Array.isArray(card.options) && card.options.length > 0 && evoAnalysis && Array.isArray(evoAnalysis.branches)) {
     const modalMatchedBranches = evoAnalysis.branches.filter(b => card.options.some(opt => {
-      const oRaw = (opt.fullName || opt.name || '').toLowerCase();
-      const bName = (b.name || '').toLowerCase();
-      const bFull = (b.fullName || b.name || '').toLowerCase();
-      return oRaw === bFull || oRaw === bName || oRaw.endsWith(' ' + bName);
+      return isSameEvoBranchTarget((opt && (opt.fullName || opt.name)) || '', (b && (b.fullName || b.name)) || '');
     }));
     if (modalMatchedBranches.length > 0) {
-      bestBranch = modalMatchedBranches[0];
+      bestBranch = modalMatchedBranches.find(b => !b.isDuplicate && !/\bg-?max\b/i.test(b.fullName || b.name || '')) || modalMatchedBranches[0];
     }
   }
   const bestBranchName = bestBranch ? (bestBranch.fullName || bestBranch.name) : '';
@@ -1419,22 +1713,43 @@ function handleEvolveCardDetectedImpl(card) {
   const allDirectDuplicates = !card.isLevelLocked && directOpts.length > 0 && directOpts.every(e => e.isTargetOwned);
   const hasAllowableDirectEvolution = !card.isLevelLocked && !isBlockedForGmax && !isGmaxChallengeOnly && !allModalDuplicates && !allDirectDuplicates && directOpts.some(e => !e.isTargetOwned);
 
+  let metaChanged = false;
+  if (!card.isLevelLocked && evaluatedOpts.length > 0 && resolvedCardPokeId && Array.isArray(currentCollection)) {
+    const colEntry = currentCollection.find(p => p && p.id && String(p.id) === resolvedCardPokeId);
+    if (colEntry && String(colEntry.name || '').toLowerCase().trim() === rawName.toLowerCase().trim()) {
+      const nextActual = evaluatedOpts.map(e => e.fullTargetName || e.cleanOptName).filter(Boolean);
+      const nextCaught = evaluatedOpts.filter(e => e.opt && e.opt.hasCaughtIcon).map(e => e.fullTargetName || e.cleanOptName).filter(Boolean);
+      const prevActualStr = Array.isArray(colEntry.actualEvoTargets) ? colEntry.actualEvoTargets.join('|') : '';
+      const prevCaughtStr = Array.isArray(colEntry.pokedexCaughtTargets) ? colEntry.pokedexCaughtTargets.join('|') : '';
+      if (nextActual.join('|') !== prevActualStr || nextCaught.join('|') !== prevCaughtStr) {
+        colEntry.actualEvoTargets = nextActual;
+        colEntry.pokedexCaughtTargets = nextCaught;
+        persistCollectionSafely();
+        metaChanged = true;
+      }
+    }
+  }
+
   // Automatically disregard Pokemon from Evolve-Ready box list when the modal confirms no allowable direct evolution
-  if (!hasAllowableDirectEvolution && rawName) {
+  let listChanged = false;
+  if (!hasAllowableDirectEvolution && (resolvedCardPokeId || rawName)) {
     const cLower = rawName.toLowerCase().trim();
     const matchedInList = Array.isArray(cachedEvolveReadyList)
-      ? cachedEvolveReadyList.find(p => (p.name || '').toLowerCase().trim() === cLower)
+      ? ((resolvedCardPokeId ? cachedEvolveReadyList.find(p => p && p.id && String(p.id) === resolvedCardPokeId) : null) ||
+         (cLower ? cachedEvolveReadyList.find(p => (p.name || '').toLowerCase().trim() === cLower) : null))
       : null;
-    let listChanged = false;
-    if (matchedInList && matchedInList.id && !disregardedEvoPokeIds.has(String(matchedInList.id))) {
-      disregardedEvoPokeIds.add(String(matchedInList.id));
-      listChanged = Boolean(matchedInList.hasUnique);
-    } else if (!matchedInList && !disregardedEvoPokeNames.has(cLower)) {
+    const disregardId = resolvedCardPokeId || (matchedInList && matchedInList.id ? String(matchedInList.id) : '');
+    if (disregardId) {
+      if (!disregardedEvoPokeIds.has(disregardId)) {
+        disregardedEvoPokeIds.add(disregardId);
+        listChanged = Boolean(matchedInList && matchedInList.hasUnique);
+      }
+    } else if (cLower && !disregardedEvoPokeNames.has(cLower)) {
       disregardedEvoPokeNames.add(cLower);
     }
-    if (listChanged && typeof renderEvolutionDecisionMakerUI === 'function') {
-      renderEvolutionDecisionMakerUI({ skipActiveCardReentry: true });
-    }
+  }
+  if ((listChanged || metaChanged) && typeof renderEvolutionDecisionMakerUI === 'function') {
+    renderEvolutionDecisionMakerUI({ skipActiveCardReentry: true });
   }
 
   // 1. Update AI Assistant Panel Header Badges
@@ -1663,17 +1978,13 @@ function handleEvolveCardDetectedImpl(card) {
       const unownedDirect = directOpts.filter(e => !e.isTargetOwned);
       if (unownedDirect.length > 0) {
         if (bestBranchName) {
-          const matchedBest = unownedDirect.find(e => {
-            const optRaw = (e.fullTargetName || e.cleanOptName || '').toLowerCase();
-            const bName = bestBranchName.toLowerCase();
-            return optRaw.includes(bName) || bName.includes(optRaw);
-          });
+          const matchedBest = unownedDirect.find(e => isSameEvoBranchTarget(e.fullTargetName || e.cleanOptName || '', bestBranchName));
           targetChoice = matchedBest ? matchedBest.cleanOptName : unownedDirect[0].cleanOptName;
         } else {
           targetChoice = unownedDirect[0].cleanOptName;
         }
       }
-      if (!targetChoice && bestBranchName && !/\bg-?max\b/i.test(bestBranchName)) {
+      if (!targetChoice && evaluatedOpts.length === 0 && bestBranchName && !/\bg-?max\b/i.test(bestBranchName)) {
         targetChoice = cleanEvolveOptionLabel(bestBranchName);
       }
 
@@ -1745,6 +2056,7 @@ function handleEvolveCardDetectedImpl(card) {
               excludeId: candidateTrackId || activeAutoEvolveCycle.pokemonId,
               excludeName: rawName,
               closeModalFirst: true,
+              dismissBlockedOnQueueEnd: Boolean(!isGmaxChallengeOnly && !isBlockedForGmax && !hasUnownedGmaxOpt && !card.isLevelLocked),
               statusPrefix: `Auto-Evolve: Skipped blocked ${rawName || 'Pokemon'}, next`,
               buttonEl: actionBtn
             });
@@ -1835,6 +2147,17 @@ function handleEvolveCardClosed() {
 // EVOLUTION & ATTACK MOVES DECISION MAKER CONTROLLERS
 // =============================================================================
 
+function syncDupesTabHighlight(extraCount) {
+  if (typeof evoFilterDupesBtn === 'undefined' || !evoFilterDupesBtn || !evoFilterDupesBtn.style) return;
+  if (currentEvoFilter !== 'DUPES' && extraCount > 0) {
+    evoFilterDupesBtn.style.borderColor = 'rgba(248, 113, 113, 0.45)';
+    evoFilterDupesBtn.style.color = '#fca5a5';
+  } else {
+    evoFilterDupesBtn.style.borderColor = '';
+    evoFilterDupesBtn.style.color = '';
+  }
+}
+
 function setEvoFilter(filterType) {
   currentEvoFilter = filterType;
   if (evoFilterUniqueBtn) {
@@ -1853,18 +2176,35 @@ function setEvoFilter(filterType) {
     evoFilterBlockedBtn.className = filterType === 'BLOCKED' ? 'btn btn-accent' : 'btn';
     evoFilterBlockedBtn.style.fontWeight = filterType === 'BLOCKED' ? '700' : '600';
   }
+  if (typeof evoFilterDupesBtn !== 'undefined' && evoFilterDupesBtn) {
+    evoFilterDupesBtn.className = filterType === 'DUPES' ? 'btn btn-accent' : 'btn';
+    evoFilterDupesBtn.style.fontWeight = filterType === 'DUPES' ? '700' : '600';
+  }
+  const extraCount = _cachedDupeGroups.reduce((sum, g) => sum + ((g && g.extraCount) || 0), 0);
+  syncDupesTabHighlight(extraCount);
   if (typeof syncEvoAutoToggleUI === 'function') syncEvoAutoToggleUI();
   renderEvolutionDecisionMakerUI({ reuseCache: true });
 }
 
-function refreshEvolveBoxList() {
-  disregardedEvoPokeIds.clear();
-  disregardedEvoPokeNames.clear();
+function resetEvoUiScanState() {
+  if (typeof disregardedEvoPokeIds !== 'undefined' && disregardedEvoPokeIds && typeof disregardedEvoPokeIds.clear === 'function') {
+    disregardedEvoPokeIds.clear();
+  }
+  if (typeof disregardedEvoPokeNames !== 'undefined' && disregardedEvoPokeNames && typeof disregardedEvoPokeNames.clear === 'function') {
+    disregardedEvoPokeNames.clear();
+  }
   _evoUiCacheSignature = '';
+}
+
+function refreshEvolveBoxList() {
+  resetEvoUiScanState();
+  if (typeof startUnifiedFullBoxScan === 'function') {
+    startUnifiedFullBoxScan('evolution');
+    return;
+  }
   loadTeamBuilderData();
   if (delugeView) {
     try {
-      delugeView.send('sync-current-pokemon-page');
       delugeView.send('check-evolve-card');
     } catch (_) {}
     if (scanStatusDot) scanStatusDot.style.background = '#388bfd';
@@ -2077,6 +2417,9 @@ function selectEvolvePokemon(poke, branch) {
               ),
               managedByHostAuto: Boolean(autoStarted)
             });
+            if (autoStarted && typeof markAutoEvolveAwaitingOpen === 'function') {
+              markAutoEvolveAwaitingOpen();
+            }
             updateStatus(`Opening evolve modal for ${poke.name}...`, '#388bfd');
             setTimeout(() => {
               if (triggerBtn && triggerBtn.disabled) {
@@ -2104,6 +2447,304 @@ function selectEvolvePokemon(poke, branch) {
       }
     });
   }
+}
+
+function selectDuplicatePokemon(group, copy) {
+  if (!group || !copy) return;
+  _selectedDupeGroupKey = group.key || '';
+  _selectedDupePokeId = String(copy.id || '');
+  if (typeof selectedDupeGroupKey !== 'undefined') selectedDupeGroupKey = _selectedDupeGroupKey;
+  if (typeof selectedDupePokeId !== 'undefined') selectedDupePokeId = _selectedDupePokeId;
+
+  if (evoReadyList && typeof evoReadyList.querySelectorAll === 'function') {
+    const groupCards = evoReadyList.querySelectorAll('.dupe-group-card');
+    groupCards.forEach(gc => {
+      const isMatch = gc.getAttribute('data-dupe-key') === _selectedDupeGroupKey;
+      gc.style.borderColor = isMatch ? '#388bfd' : '#1a283e';
+    });
+    const copyRows = evoReadyList.querySelectorAll('.dupe-copy-row');
+    copyRows.forEach(cr => {
+      const isMatch = cr.getAttribute('data-dupe-key') === _selectedDupeGroupKey && cr.getAttribute('data-poke-id') === _selectedDupePokeId;
+      cr.style.borderColor = isMatch ? '#388bfd' : '#1a283e';
+      cr.style.background = isMatch ? '#0c182c' : '#0b1526';
+    });
+  }
+
+  const liveBattleActive = Boolean(typeof activeAiBattleData !== 'undefined' && activeAiBattleData && activeAiBattleData.isInActiveBattle);
+  const liveModalOpen = Boolean(typeof activeEvolveCardData !== 'undefined' && activeEvolveCardData && activeEvolveCardData.isOpen);
+  if (liveBattleActive || liveModalOpen) return;
+
+  if (aiBattleOpponentBadge) {
+    aiBattleOpponentBadge.textContent = `${copy.name}${copy.id ? ' (#' + copy.id + ')' : ''}`;
+    aiBattleOpponentBadge.style.color = copy.dupeRole === 'KEEP' ? '#10b981' : '#f87171';
+  }
+  if (aiStatusChip) {
+    if (copy.inTeam) {
+      aiStatusChip.textContent = 'In Active Team';
+      aiStatusChip.style.color = '#388bfd';
+    } else if (copy.dupeRole === 'KEEP') {
+      aiStatusChip.textContent = 'Suggested Keep';
+      aiStatusChip.style.color = '#10b981';
+    } else {
+      aiStatusChip.textContent = `Extra Copy (${group.count}x)`;
+      aiStatusChip.style.color = '#f87171';
+    }
+  }
+
+  if (aiInstantActionSlot) {
+    aiInstantActionSlot.innerHTML = '';
+
+    const row1 = document.createElement('div');
+    row1.style.cssText = 'display: grid; grid-template-columns: 1.25fr 1fr 1.1fr 1fr; gap: 4px; width: 100%;';
+
+    const makeDupeBtn = (id, cls, html, extraStyle, disabled) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.id = id;
+      b.className = cls;
+      b.disabled = Boolean(disabled);
+      b.style.cssText = `height: 26px; font-size: 9.5px; font-weight: 700; padding: 0 3px; justify-content: center; gap: 3px; white-space: nowrap; box-shadow: none !important; ${extraStyle || ''}`;
+      b.innerHTML = html;
+      return b;
+    };
+
+    const locateBtn = makeDupeBtn('dupeLocateBtn', 'btn btn-accent', '&#128269; Locate', '', false);
+    locateBtn.addEventListener('click', () => {
+      if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+        delugeView.send('trigger-duplicate-box-action', { action: 'locate', pokemonId: copy.id, name: copy.name });
+        if (typeof updateStatus === 'function') updateStatus(`Locating ${copy.name} (#${copy.id})...`, '#388bfd');
+      }
+    });
+
+    const tradeBtn = makeDupeBtn('dupeTradeBtn', 'btn', '&#8644; Trade', '', copy.inTeam);
+    tradeBtn.addEventListener('click', () => {
+      if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+        delugeView.send('trigger-duplicate-box-action', { action: 'trade', pokemonId: copy.id, name: copy.name });
+        if (typeof updateStatus === 'function') updateStatus(`Opening Trade for ${copy.name} (#${copy.id})...`, '#388bfd');
+      }
+    });
+
+    const qTradeBtn = makeDupeBtn('dupeQuickTradeBtn', 'btn', '&#9889; Q-Trade', '', copy.inTeam);
+    qTradeBtn.addEventListener('click', () => {
+      if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+        delugeView.send('trigger-duplicate-box-action', { action: 'quicktrade', pokemonId: copy.id, name: copy.name });
+        if (typeof updateStatus === 'function') updateStatus(`Opening Quick Trade for ${copy.name} (#${copy.id})...`, '#388bfd');
+      }
+    });
+
+    const releaseBtn = makeDupeBtn('dupeReleaseBtn', 'btn', '&#128465; Release', 'border-color: rgba(248, 113, 113, 0.45); color: #f87171;', copy.inTeam);
+    releaseBtn.addEventListener('click', () => {
+      if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+        delugeView.send('trigger-duplicate-box-action', { action: 'release', pokemonId: copy.id, name: copy.name });
+        if (typeof updateStatus === 'function') updateStatus(`Opening Release for ${copy.name} (#${copy.id})...`, '#f87171');
+      }
+    });
+
+    row1.appendChild(locateBtn);
+    row1.appendChild(tradeBtn);
+    row1.appendChild(qTradeBtn);
+    row1.appendChild(releaseBtn);
+    aiInstantActionSlot.appendChild(row1);
+
+    const row2 = document.createElement('div');
+    row2.style.cssText = 'display: flex; gap: 4px; width: 100%;';
+
+    if (copy.canEvolve) {
+      const evoBtn = document.createElement('button');
+      evoBtn.type = 'button';
+      evoBtn.id = 'dupeEvolveBtn';
+      evoBtn.className = 'btn';
+      evoBtn.style.cssText = 'flex: 1; height: 24px; font-size: 9.5px; font-weight: 700; justify-content: center; gap: 3px; box-shadow: none !important;';
+      evoBtn.innerHTML = '&#129516; Evolve';
+      evoBtn.addEventListener('click', () => {
+        if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+          delugeView.send('trigger-evolve-pokemon', {
+            pokemonId: copy.id,
+            name: copy.name,
+            level: copy.level || 100,
+            types: copy.types || [],
+            variant: copy.variant || 'Normal'
+          });
+          if (typeof updateStatus === 'function') updateStatus(`Opening Evolve for ${copy.name} (#${copy.id})...`, '#388bfd');
+        }
+      });
+      row2.appendChild(evoBtn);
+    }
+
+    const movesBtn = document.createElement('button');
+    movesBtn.type = 'button';
+    movesBtn.id = 'dupeMovesBtn';
+    movesBtn.className = 'btn';
+    movesBtn.style.cssText = 'flex: 1; height: 24px; font-size: 9.5px; font-weight: 700; justify-content: center; gap: 3px; box-shadow: none !important;';
+    movesBtn.innerHTML = '&#9876; Moves';
+    movesBtn.addEventListener('click', () => {
+      if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+        delugeView.send('trigger-change-attack', {
+          pokemonId: copy.id,
+          name: copy.name,
+          level: copy.level || 100,
+          types: copy.types || []
+        });
+        if (typeof updateStatus === 'function') updateStatus(`Opening Change Moves for ${copy.name} (#${copy.id})...`, '#388bfd');
+      }
+    });
+    row2.appendChild(movesBtn);
+
+    const copyIdBtn = document.createElement('button');
+    copyIdBtn.type = 'button';
+    copyIdBtn.id = 'dupeCopyIdBtn';
+    copyIdBtn.className = 'btn';
+    copyIdBtn.style.cssText = 'flex: 1; height: 24px; font-size: 9.5px; font-weight: 700; justify-content: center; gap: 3px; box-shadow: none !important;';
+    const defaultCopyIdHtml = `&#128203; #${escapeHtml(copy.id || '--')}`;
+    copyIdBtn.innerHTML = defaultCopyIdHtml;
+    copyIdBtn.addEventListener('click', () => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(String(copy.id || '')).catch(() => {});
+        }
+      } catch (_) {}
+      copyIdBtn.innerHTML = '&#10003; Copied';
+      if (typeof setTimeout === 'function') {
+        setTimeout(() => {
+          if (copyIdBtn && copyIdBtn.isConnected) copyIdBtn.innerHTML = defaultCopyIdHtml;
+        }, 1100);
+      }
+    });
+    row2.appendChild(copyIdBtn);
+
+    aiInstantActionSlot.appendChild(row2);
+  }
+
+  if (aiTacticalBriefing) {
+    const typeStr = (group.types && group.types.length > 0) ? group.types.join('/') : 'Normal';
+    aiTacticalBriefing.innerHTML = '';
+    const box = document.createElement('div');
+    box.style.cssText = 'background: #0e1b30; border: 1px solid #1a283e; border-radius: 4px; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; box-shadow: none !important;';
+
+    const header = document.createElement('div');
+    header.style.cssText = 'display: flex; justify-content: space-between; align-items: center; padding-bottom: 3px; border-bottom: 1px solid #1a283e;';
+    header.innerHTML = `
+      <span style="font-size: 11px; font-weight: 700; color: #e0ecfa;">${escapeHtml(group.displayName)}</span>
+      <span style="font-size: 9px; color: #8eaad0;">${escapeHtml(typeStr)} &bull; ${group.count} Copies</span>
+    `;
+    box.appendChild(header);
+
+    (group.copies || []).forEach((c, idx) => {
+      const isActive = String(c.id || '') === String(copy.id || '');
+      const moveNames = (Array.isArray(c.moves) ? c.moves : []).map(m => (typeof m === 'string' ? m : (m && m.name ? m.name : ''))).filter(Boolean).join(', ') || 'No moves';
+      const badgeColor = c.inTeam ? '#388bfd' : (c.dupeRole === 'KEEP' ? '#10b981' : '#f87171');
+      const badgeBg = c.inTeam ? 'rgba(56, 139, 253, 0.15)' : (c.dupeRole === 'KEEP' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(248, 81, 73, 0.15)');
+      const badgeBorder = c.inTeam ? 'rgba(56, 139, 253, 0.35)' : (c.dupeRole === 'KEEP' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(248, 81, 73, 0.35)');
+      const badgeText = c.inTeam ? 'IN TEAM' : (c.dupeRole === 'KEEP' ? 'KEEP' : 'EXTRA');
+
+      const row = document.createElement('div');
+      row.className = 'dupe-brief-row';
+      row.style.cssText = `display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid ${isActive ? '#388bfd' : '#1a283e'}; border-radius: 3px; background: ${isActive ? '#0c182c' : '#0b1526'}; cursor: pointer; box-shadow: none !important;`;
+      row.innerHTML = `
+        <div style="min-width: 0; flex: 1;">
+          <div style="font-size: 9.5px; font-weight: 700; color: #e0ecfa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+            #${idx + 1} &bull; Lv ${c.level || 1} &bull; <span style="color: #8eaad0;">ID: ${escapeHtml(c.id || '--')}</span>
+          </div>
+          <div style="font-size: 8.5px; color: #8eaad0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+            ${escapeHtml(moveNames)}
+          </div>
+        </div>
+        <span style="flex-shrink: 0; font-size: 8px; font-weight: 700; color: ${badgeColor}; padding: 1px 4px; background: ${badgeBg}; border: 1px solid ${badgeBorder}; border-radius: 2px;">${badgeText}</span>
+      `;
+      row.addEventListener('click', () => selectDuplicatePokemon(group, c));
+      box.appendChild(row);
+    });
+
+    aiTacticalBriefing.appendChild(box);
+  }
+}
+
+function renderDuplicateGroupCard(group) {
+  const isGroupSelected = group.key === _selectedDupeGroupKey;
+  const card = document.createElement('div');
+  card.className = 'evo-item-card dupe-group-card';
+  card.setAttribute('data-dupe-key', group.key);
+  card.style.cssText = `
+    background: #070e1a;
+    border: 1px solid ${isGroupSelected ? '#388bfd' : '#1a283e'};
+    border-radius: 4px;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    box-shadow: none !important;
+  `;
+
+  const spriteHtml = group.sprite
+    ? `<img src="${escapeHtml(group.sprite)}" loading="lazy" style="width: 24px; height: 24px; image-rendering: pixelated; object-fit: contain; flex-shrink: 0;" onerror="this.style.display='none';">`
+    : '';
+  const typeStr = (group.types && group.types.length > 0) ? group.types.join('/') : 'Normal';
+
+  const hdr = document.createElement('div');
+  hdr.style.cssText = 'display: flex; justify-content: space-between; align-items: center; gap: 6px;';
+  hdr.innerHTML = `
+    <div style="display: flex; align-items: center; gap: 6px; min-width: 0;">
+      ${spriteHtml}
+      <div style="min-width: 0;">
+        <div style="font-size: 10.5px; font-weight: 700; color: #e0ecfa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(group.displayName)}</div>
+        <div style="font-size: 8.5px; color: #8eaad0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(typeStr)}</div>
+      </div>
+    </div>
+    <span style="flex-shrink: 0; font-size: 8.5px; font-weight: 700; color: #f87171; padding: 1px 5px; background: rgba(248, 81, 73, 0.15); border: 1px solid rgba(248, 81, 73, 0.35); border-radius: 3px;">x${group.count} (+${group.extraCount})</span>
+  `;
+  card.appendChild(hdr);
+
+  (group.copies || []).forEach((c, idx) => {
+    const isCopySelected = isGroupSelected && String(c.id || '') === _selectedDupePokeId;
+    const movePreview = (Array.isArray(c.moves) ? c.moves : []).map(m => (typeof m === 'string' ? m : (m && m.name ? m.name : ''))).filter(Boolean).join(', ') || 'No moves';
+    const badgeColor = c.inTeam ? '#388bfd' : (c.dupeRole === 'KEEP' ? '#10b981' : '#f87171');
+    const badgeBg = c.inTeam ? 'rgba(56, 139, 253, 0.15)' : (c.dupeRole === 'KEEP' ? 'rgba(16, 185, 129, 0.15)' : 'rgba(248, 81, 73, 0.15)');
+    const badgeBorder = c.inTeam ? 'rgba(56, 139, 253, 0.35)' : (c.dupeRole === 'KEEP' ? 'rgba(16, 185, 129, 0.35)' : 'rgba(248, 81, 73, 0.35)');
+    const badgeText = c.inTeam ? 'IN TEAM' : (c.dupeRole === 'KEEP' ? 'KEEP' : 'EXTRA');
+
+    const row = document.createElement('div');
+    row.className = 'dupe-copy-row';
+    row.setAttribute('data-dupe-key', group.key);
+    row.setAttribute('data-poke-id', String(c.id || ''));
+    row.style.cssText = `
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 6px;
+      border: 1px solid ${isCopySelected ? '#388bfd' : '#1a283e'};
+      border-radius: 3px;
+      background: ${isCopySelected ? '#0c182c' : '#0b1526'};
+      cursor: pointer;
+      box-shadow: none !important;
+    `;
+    row.innerHTML = `
+      <div style="min-width: 0; flex: 1;">
+        <div style="font-size: 9.5px; font-weight: 700; color: #e0ecfa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+          #${idx + 1} &bull; Lv ${c.level || 1} &bull; <span style="color: #8eaad0;">#${escapeHtml(c.id || '--')}</span>
+        </div>
+        <div style="font-size: 8.5px; color: #8eaad0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(movePreview)}</div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
+        <span style="font-size: 8px; font-weight: 700; color: ${badgeColor}; padding: 1px 4px; background: ${badgeBg}; border: 1px solid ${badgeBorder}; border-radius: 2px;">${badgeText}</span>
+        <button type="button" class="btn dupe-inline-locate" style="height: 20px; font-size: 8.5px; font-weight: 700; padding: 0 5px; box-shadow: none !important;">Locate</button>
+      </div>
+    `;
+    row.addEventListener('click', () => selectDuplicatePokemon(group, c));
+    const locBtn = row.querySelector ? row.querySelector('.dupe-inline-locate') : null;
+    if (locBtn) {
+      locBtn.addEventListener('click', (e) => {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        selectDuplicatePokemon(group, c);
+        if (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.send === 'function') {
+          delugeView.send('trigger-duplicate-box-action', { action: 'locate', pokemonId: c.id, name: c.name });
+        }
+      });
+    }
+    card.appendChild(row);
+  });
+
+  return card;
 }
 
 function selectPokemonForMoves(poke) {
@@ -2370,11 +3011,8 @@ function computeEvoCollectionSignature(col) {
     const p = col[i];
     if (!p) continue;
     const moves = Array.isArray(p.moves) ? p.moves : [];
-    const firstMove = moves[0] ? (typeof moves[0] === 'string' ? moves[0] : (moves[0].name || '')) : '';
-    const lastMove = moves.length > 1 && moves[moves.length - 1]
-      ? (typeof moves[moves.length - 1] === 'string' ? moves[moves.length - 1] : (moves[moves.length - 1].name || ''))
-      : '';
-    parts.push(`${p.id || ''}|${p.name || ''}|${p.level || 1}|${p.canEvolve === false ? '0' : '1'}|${moves.length}|${firstMove}|${lastMove}`);
+    const movesSig = moves.map(m => (typeof m === 'string' ? m : (m && m.name ? m.name : ''))).join(',');
+    parts.push(`${p.id || ''}|${p.name || ''}|${p.variant || ''}|${p.level || 1}|${p.inTeam ? '1' : '0'}|${p.canEvolve === false ? '0' : '1'}|${movesSig}|${Array.isArray(p.actualEvoTargets) ? p.actualEvoTargets.join(',') : ''}|${Array.isArray(p.pokedexCaughtTargets) ? p.pokedexCaughtTargets.join(',') : ''}`);
   }
   return parts.join(';');
 }
@@ -2446,6 +3084,11 @@ function renderEvolutionDecisionMakerUI(opts) {
 
     flawedList = boxMovesList.filter(p => p.moveStatus === 'NEEDS_OPTIMIZATION');
     cachedFlawedList = flawedList;
+
+    _cachedDupeGroups = (typeof evolutionEngine.getDuplicatePokemonGroups === 'function')
+      ? evolutionEngine.getDuplicatePokemonGroups(currentCollection)
+      : [];
+    if (typeof cachedDuplicateGroups !== 'undefined') cachedDuplicateGroups = _cachedDupeGroups;
     _evoUiCacheSignature = nextSig;
   }
 
@@ -2453,11 +3096,72 @@ function renderEvolutionDecisionMakerUI(opts) {
   const megaCount = megaList.length;
   const allCount = boxMovesList.length;
   const flawedCount = flawedList.length;
+  const totalExtraDupes = _cachedDupeGroups.reduce((sum, g) => sum + ((g && g.extraCount) || 0), 0);
 
   if (evoCountUnique) evoCountUnique.textContent = String(uniqueCount);
   if (evoCountMegas) evoCountMegas.textContent = String(megaCount);
   if (evoCountAll) evoCountAll.textContent = String(allCount);
   if (evoCountBlocked) evoCountBlocked.textContent = String(flawedCount);
+  if (typeof evoCountDupes !== 'undefined' && evoCountDupes) evoCountDupes.textContent = String(totalExtraDupes);
+  syncDupesTabHighlight(totalExtraDupes);
+
+  // If in DUPES mode
+  if (currentEvoFilter === 'DUPES') {
+    if (evoListHeaderTitle) evoListHeaderTitle.textContent = 'Duplicate Box Pokemon';
+    let filteredGroups = _cachedDupeGroups.slice();
+    if (currentEvoSearch) {
+      const q = currentEvoSearch.toLowerCase();
+      filteredGroups = filteredGroups.filter(g => {
+        if ((g.displayName || '').toLowerCase().includes(q)) return true;
+        if ((g.variant || '').toLowerCase().includes(q)) return true;
+        if ((g.types || []).join(' ').toLowerCase().includes(q)) return true;
+        return (g.copies || []).some(c => {
+          if (String(c.id || '').toLowerCase().includes(q)) return true;
+          const mStr = (Array.isArray(c.moves) ? c.moves : []).map(m => (typeof m === 'string' ? m : (m && m.name ? m.name : ''))).join(' ').toLowerCase();
+          return mStr.includes(q);
+        });
+      });
+    }
+
+    const shownExtra = filteredGroups.reduce((s, g) => s + ((g && g.extraCount) || 0), 0);
+    if (evoReadyCountBadge) {
+      evoReadyCountBadge.textContent = shownExtra > 0 ? `${shownExtra} Extra (${filteredGroups.length} Groups)` : '0 Duplicates';
+      evoReadyCountBadge.style.color = shownExtra > 0 ? '#f87171' : '#10b981';
+    }
+
+    if (!evoReadyList) return;
+    evoReadyList.innerHTML = '';
+
+    if (filteredGroups.length === 0) {
+      _selectedDupeGroupKey = '';
+      _selectedDupePokeId = '';
+      if (typeof selectedDupeGroupKey !== 'undefined') selectedDupeGroupKey = '';
+      if (typeof selectedDupePokeId !== 'undefined') selectedDupePokeId = '';
+      const emptyNotice = document.createElement('div');
+      emptyNotice.style.cssText = 'color: #566e96; text-align: center; padding: 16px 8px; font-size: 10px; font-weight: 600;';
+      emptyNotice.textContent = 'No duplicate Pokemon in box';
+      evoReadyList.appendChild(emptyNotice);
+      if (!activeEvolveCardData || !activeEvolveCardData.isOpen) {
+        clearActiveEvoDecisionPanel('No Duplicates Found', '100% Unique', 'No duplicate Pokemon in box');
+      }
+      return;
+    }
+
+    let selGroup = filteredGroups.find(g => g.key === _selectedDupeGroupKey) || null;
+    let selCopy = selGroup ? (selGroup.copies || []).find(c => String(c.id || '') === _selectedDupePokeId) : null;
+    if (!selGroup || !selCopy) {
+      selGroup = filteredGroups[0];
+      selCopy = (selGroup.copies && (selGroup.copies[1] || selGroup.copies[0])) || null;
+      _selectedDupeGroupKey = selGroup.key;
+      _selectedDupePokeId = selCopy ? String(selCopy.id || '') : '';
+    }
+
+    appendPaginatedCards(evoReadyList, filteredGroups, renderDuplicateGroupCard);
+    if (selGroup && selCopy) {
+      selectDuplicatePokemon(selGroup, selCopy);
+    }
+    return;
+  }
 
   // If in MOVES modes (MEGAS, ALL, BLOCKED)
   if (currentEvoFilter === 'MEGAS' || currentEvoFilter === 'ALL' || currentEvoFilter === 'BLOCKED') {
@@ -2583,8 +3287,16 @@ function renderEvolutionDecisionMakerUI(opts) {
       return;
     }
 
-    if (!selectedMovesPoke && displayedMoves.length > 0) {
-      selectPokemonForMoves(displayedMoves[0]);
+    if (displayedMoves.length > 0 && (!activeEvolveCardData || !activeEvolveCardData.isOpen)) {
+      const prevMoveId = selectedMovesPoke && selectedMovesPoke.id ? String(selectedMovesPoke.id) : '';
+      const prevMoveName = selectedMovesPoke && selectedMovesPoke.name ? String(selectedMovesPoke.name).toLowerCase().trim() : '';
+      const freshMoveMatch = selectedMovesPoke
+        ? displayedMoves.find(p => (prevMoveId && p.id && String(p.id) === prevMoveId) || (!prevMoveId && prevMoveName && String(p.name || '').toLowerCase().trim() === prevMoveName))
+        : null;
+      if (!selectedMovesPoke || !freshMoveMatch || (opts && opts.forceRefresh)) {
+        selectedMovesPoke = freshMoveMatch || displayedMoves[0];
+        selectPokemonForMoves(selectedMovesPoke);
+      }
     }
     return;
   }
@@ -2779,12 +3491,10 @@ function renderEvolutionDecisionMakerUI(opts) {
     return;
   }
 
-  if (selectedEvoPoke && !displayed.some(p => p.id === selectedEvoPoke.id && p.name === selectedEvoPoke.name)) {
-    selectedEvoPoke = null;
-  }
-  if (!selectedEvoPoke && displayed.length > 0) {
-    selectedEvoPoke = displayed[0];
-  }
+  const freshEvoMatch = selectedEvoPoke
+    ? displayed.find(p => p.id === selectedEvoPoke.id && p.name === selectedEvoPoke.name)
+    : null;
+  selectedEvoPoke = freshEvoMatch || displayed[0] || null;
   if (selectedEvoPoke) {
     selectEvolvePokemon(selectedEvoPoke, selectedEvoPoke.bestBranch);
   }

@@ -1,0 +1,10 @@
+{
+  "name": "delugerpg-stealth-workspace",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Workspace wrapper for DelugeRPG Stealth Client",
+  "scripts": {
+    "start": "node desktop-client/start_client.js",
+    "test": "node desktop-client/test_deep_verification.js"
+  }
+}

@@ -56,6 +56,7 @@ node d:\PROJECTS_IO\delugeRPG\.agents\skills\delugerpg-client-dev\scripts\locate
 3. **Toolbar vs. Nav Dropdown Separation:** Controls present on `#toolbar` must never be duplicated inside `#navDropdown`. `#navDropdown` uses collapsible `.nav-group` sections (uncollapsed by default) with AI Assistant at the top.
 4. **Docked 1/4 Panels & Manual Triggers:** Side panels dock at 25% (`flex: 1`) beside the 75% (`flex: 3`) `<webview>`. Never auto-scan or auto-build opponents without explicit user click.
 5. **Safety & Timing Floor:** Step/catch delays `>= 1700ms` (Gaussian avg `~2100ms`). Both `toggleHunting()` and `triggerDelayedAutoStart()` must enforce all 4 safety layers.
+6. **512 KiB IDE Diff-Preview Truncation Limit:** Never call `edit_file` or `write_file` on files larger than 450 KB (`desktop-client/app.js`, `desktop-client/game-preload.js`, `desktop-client/test_duplicate_and_catch.js`). The IDE diff preview caps buffers at 512,000 bytes and appends `\n... [truncated for diff preview]` (`512,032` bytes), corrupting the file on save. Patch large files only via Node.js scripts invoked through `run_command`, then run `node start_client.js --seed-cache` inside `desktop-client/`.
 
 ## 5. Verification Gate
 ```powershell

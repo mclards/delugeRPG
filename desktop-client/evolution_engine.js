@@ -2979,6 +2979,50 @@ for (const [srcKey, targets] of Object.entries(UNIVERSAL_STAGE_MAP)) {
   }
 }
 
+function isMatchingActualEvoTarget(nameA, nameB) {
+  const parseSpec = (rawName) => {
+    let s = String(rawName || '')
+      .replace(/\s*\(\s*(?:at\s+level\s+\d+|using\b|trade\b|holding\b|with\b|during\b|when\b|if\s+|level\s*up\b|happiness\b|friendship\b|daytime\b|nighttime\b|rain\b|high\b|low\b|(?:male|female)\s+only\b)[^)]*(?:\)|$)\s*/ig, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    s = s.replace(/^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i, '').trim();
+    const isGmax = /\bg-?max\b/i.test(s);
+    if (isGmax) s = s.replace(/\bg-?max\s+/ig, '').trim();
+    const isMega = /\bmega\b/i.test(s);
+    let megaXY = '';
+    if (isMega) {
+      s = s.replace(/\bmega\s+/ig, '').trim();
+      const xyM = s.match(/\s+([xy])$/i);
+      if (xyM) {
+        megaXY = xyM[1].toLowerCase();
+        s = s.slice(0, -xyM[0].length).trim();
+      }
+    }
+    const regM = s.match(/\b(alolan|galarian|hisuian|paldean)\b/i);
+    const regional = regM ? regM[1].toLowerCase() : '';
+    if (regional) {
+      s = s.replace(/\b(?:alolan|galarian|hisuian|paldean)\b/ig, ' ').replace(/\s+/g, ' ').trim();
+    }
+    const formeM = s.match(/\(([^)]+)\)/);
+    const forme = formeM ? formeM[1].toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+    if (formeM) {
+      s = s.replace(/\s*\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    const species = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return { species, regional, isMega, megaXY, isGmax, forme };
+  };
+  const a = parseSpec(nameA);
+  const b = parseSpec(nameB);
+  if (!a.species || !b.species) return false;
+  if (a.species !== b.species) return false;
+  if (a.regional !== b.regional) return false;
+  if (a.isMega !== b.isMega) return false;
+  if (a.megaXY !== b.megaXY) return false;
+  if (a.isGmax !== b.isGmax) return false;
+  if (a.forme && b.forme && a.forme !== b.forme) return false;
+  return true;
+}
+
 function getEvolveReadyPokemon(userCollection) {
   if (!Array.isArray(userCollection) || userCollection.length === 0) return [];
   const readyList = [];
@@ -3065,6 +3109,27 @@ function getEvolveReadyPokemon(userCollection) {
       }
     }
 
+    if (Array.isArray(poke.actualEvoTargets) && poke.actualEvoTargets.length > 0) {
+      const nonGmaxActual = poke.actualEvoTargets.filter(t => t && !/\bg-?max\b/i.test(t));
+      const filteredByActual = branches.filter(br => nonGmaxActual.some(t => isMatchingActualEvoTarget(br.name, t)));
+      for (const rawT of nonGmaxActual) {
+        if (!filteredByActual.some(br => isMatchingActualEvoTarget(br.name, rawT))) {
+          const cleanT = String(rawT).replace(VARIANT_PREFIX_REGEX, '').trim();
+          if (cleanT && cleanT.toLowerCase() !== cleanNoVariant) {
+            filteredByActual.push({
+              name: cleanT,
+              minLevel: 1,
+              types: (typeof resolvePokemonTypes === 'function') ? resolvePokemonTypes(cleanT, userCollection) : ['Normal'],
+              bst: 450,
+              mega: /\bmega\b/i.test(cleanT)
+            });
+          }
+        }
+      }
+      branches.length = 0;
+      filteredByActual.forEach(b => branches.push(b));
+    }
+
     if (branches.length > 0) {
       const vMatch = rawName.match(VARIANT_PREFIX_REGEX);
       const pVariant = (poke.variant && String(poke.variant).trim().toLowerCase() !== 'normal')
@@ -3079,13 +3144,14 @@ function getEvolveReadyPokemon(userCollection) {
           : br.name;
         const ownership = checkEvolutionOwnership(fullBranchName, userCollection, normalizedVariant);
         const isBranchMega = Boolean(br.mega) && /\b[XY]\b/i.test(br.name);
-        const isDuplicate = isBranchMega
+        const isDexCaught = Array.isArray(poke.pokedexCaughtTargets) && poke.pokedexCaughtTargets.some(t => isMatchingActualEvoTarget(fullBranchName, t) || isMatchingActualEvoTarget(br.name, t));
+        const isDuplicate = Boolean(isDexCaught || (isBranchMega
           ? Boolean(ownership.hasExactOwned)
           : (br.mega
               ? Boolean(ownership.hasMegaOwned || ownership.hasExactOwned)
               : (br.gmax
                   ? Boolean(ownership.hasGmaxOwned || ownership.hasExactOwned)
-                  : Boolean(ownership.hasExactOwned)));
+                  : Boolean(ownership.hasExactOwned)))));
 
         // Combine current equipped moves and branch key moves for best 4 attacks evaluation
         const currentMoves = Array.isArray(poke.moves) ? poke.moves.map(m => (typeof m === 'string' ? m : (m && m.name ? m.name : ''))).filter(Boolean) : [];
@@ -3237,6 +3303,128 @@ function getMegaPokemonCollection(userCollection) {
   return getBoxPokemonMovesCollection(userCollection, 'MEGAS');
 }
 
+function getDuplicatePokemonGroups(userCollection) {
+  if (!Array.isArray(userCollection) || userCollection.length === 0) return [];
+  const VAR_RE = /^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i;
+  const canonicalDupeKey = (p) => {
+    let raw = String((p && p.name) || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return '';
+    let variant = (p && p.variant && String(p.variant).trim()) ? String(p.variant).trim().toLowerCase() : '';
+    const vm = raw.match(VAR_RE);
+    if (vm) {
+      if (!variant || variant === 'normal') variant = vm[1].toLowerCase();
+      raw = raw.slice(vm[0].length).trim();
+    }
+    if (!variant) variant = 'normal';
+    if (variant === 'ghost') variant = 'ghostly';
+
+    let tier = 'std';
+    if (/^(?:g-?max|gigantamax)\s+/i.test(raw)) {
+      tier = 'gmax';
+      raw = raw.replace(/^(?:g-?max|gigantamax)\s+/i, '').trim();
+    } else if (/^mega\s+/i.test(raw)) {
+      raw = raw.replace(/^mega\s+/i, '').trim();
+      const xym = raw.match(/\s+([xy])$/i);
+      tier = xym ? ('mega_' + xym[1].toLowerCase()) : 'mega';
+      if (xym) raw = raw.slice(0, -xym[0].length).trim();
+    }
+
+    const regM = raw.match(/\b(alolan|galarian|hisuian|paldean)\b/i);
+    const regional = regM ? regM[1].toLowerCase() : '';
+    if (regional) raw = raw.replace(/\b(?:alolan|galarian|hisuian|paldean)\b/ig, ' ').replace(/\s+/g, ' ').trim();
+
+    const formeM = raw.match(/\(([^)]+)\)/);
+    const forme = formeM ? formeM[1].toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+    if (formeM) raw = raw.replace(/\s*\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+
+    const species = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!species) return '';
+    return `${variant}|${tier}|${regional}|${species}|${forme}`;
+  };
+
+  const map = new Map();
+  for (let i = 0; i < userCollection.length; i++) {
+    const p = userCollection[i];
+    if (!p || !p.name) continue;
+    const key = canonicalDupeKey(p);
+    if (!key) continue;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push({ raw: p, boxIndex: i });
+  }
+
+  const groups = [];
+  for (const [key, entries] of map.entries()) {
+    if (entries.length < 2) continue;
+    const copies = entries.map(({ raw, boxIndex }) => {
+      const types = (Array.isArray(raw.types) && raw.types.length > 0)
+        ? raw.types
+        : resolvePokemonTypes(raw, userCollection);
+      const moves = Array.isArray(raw.moves) ? raw.moves : [];
+      let moveScore = 0;
+      for (let mIdx = 0; mIdx < moves.length; mIdx++) {
+        const mName = typeof moves[mIdx] === 'string' ? moves[mIdx] : (moves[mIdx] && moves[mIdx].name ? moves[mIdx].name : '');
+        if (!mName) continue;
+        const resolved = (teamEngine && typeof teamEngine.resolveMove === 'function')
+          ? teamEngine.resolveMove(mName)
+          : { type: 'Normal', power: 0 };
+        const pwr = (resolved && typeof resolved.power === 'number') ? resolved.power : 0;
+        const isStab = types.some(t => String(t || '').toLowerCase() === String((resolved && resolved.type) || '').toLowerCase());
+        moveScore += isStab ? Math.round(pwr * 1.5) : pwr;
+      }
+      const expNum = parseInt(String(raw.exp || '0').replace(/[^0-9]/g, ''), 10) || 0;
+      return {
+        id: raw.id || '',
+        name: raw.name || '',
+        variant: raw.variant || 'Normal',
+        level: raw.level || 1,
+        exp: raw.exp || '0',
+        expNum,
+        types,
+        moves,
+        moveScore,
+        inTeam: Boolean(raw.inTeam),
+        sprite: raw.sprite || '',
+        canEvolve: Boolean(raw.canEvolve),
+        evolveUrl: raw.evolveUrl || null,
+        _boxIndex: boxIndex
+      };
+    });
+
+    copies.sort((a, b) => {
+      if (Boolean(b.inTeam) !== Boolean(a.inTeam)) return b.inTeam ? 1 : -1;
+      if ((b.level || 1) !== (a.level || 1)) return (b.level || 1) - (a.level || 1);
+      if (b.expNum !== a.expNum) return b.expNum - a.expNum;
+      if (b.moveScore !== a.moveScore) return b.moveScore - a.moveScore;
+      return a._boxIndex - b._boxIndex;
+    });
+
+    copies.forEach((c, idx) => {
+      c.dupeRole = idx === 0 ? 'KEEP' : 'EXTRA';
+      if (idx > 0) c.extraIndex = idx;
+    });
+
+    groups.push({
+      key,
+      displayName: copies[0].name,
+      variant: copies[0].variant || 'Normal',
+      sprite: (copies.find(c => c.sprite) || copies[0]).sprite || '',
+      types: (copies[0].types && copies[0].types.length > 0) ? copies[0].types : resolvePokemonTypes(copies[0], userCollection),
+      count: copies.length,
+      extraCount: copies.length - 1,
+      copies
+    });
+  }
+
+  groups.sort((a, b) => {
+    if (b.extraCount !== a.extraCount) return b.extraCount - a.extraCount;
+    const lvDiff = ((b.copies[0] && b.copies[0].level) || 1) - ((a.copies[0] && a.copies[0].level) || 1);
+    if (lvDiff !== 0) return lvDiff;
+    return String(a.displayName || '').localeCompare(String(b.displayName || ''));
+  });
+
+  return groups;
+}
+
 module.exports = {
   EVOLUTION_FAMILIES,
   TOP_STAB_MOVES,
@@ -3253,6 +3441,7 @@ module.exports = {
   getEvolveReadyPokemon,
   getBoxPokemonMovesCollection,
   getMegaPokemonCollection,
+  getDuplicatePokemonGroups,
   formatEvolutionCard,
   formatMovesetCard,
   checkGmaxPrerequisite,

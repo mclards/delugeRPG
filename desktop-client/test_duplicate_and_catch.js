@@ -2340,6 +2340,7 @@ console.log('\n--- TEST 3M: Audit Hardening (Regex, Selected Guard, ID Sync, Spe
   const ownedGengar = { value: 'Gengar', _labelText: 'Gengar (Trade)', checked: true };
   const unownedRadio = { value: 'Alakazam', _labelText: 'Alakazam (at Level 100)', checked: false };
   mockRadios = [skippedRadio, ownedGengar, unownedRadio];
+  pSb.ownedUserCollection = [{ id: 'g1', name: 'Ghostly Gengar', variant: 'Ghostly', level: 100 }];
   pSb.evaluateOwnershipAndMegaEquivalence = (name) => ({ isOwned: /gengar/i.test(name), hasExactOwned: /gengar/i.test(name), hasMegaOwned: false, hasGmaxOwned: false });
   const ghostCard = pSb.detectEvolveCard();
   assert(ghostCard && ghostCard.variant === 'Ghostly' && ghostCard.baseSpecies === 'haunter', 'Ghost Haunter must normalize variant to Ghostly and strip Ghost prefix for baseSpecies');
@@ -8532,9 +8533,9 @@ console.log('\n--- TEST 3AL: Clean Slate / Wipe Data, All 123 Buttons Sweep & Co
         ipcRenderer: {
           invoke: (ch) => {
             invokedIpc.push(ch);
-            if (ch === 'get-app-version') return Promise.resolve('1.4.48');
+            if (ch === 'get-app-version') return Promise.resolve('2.0.0');
             if (ch === 'get-network-info') return Promise.resolve({ ip: '1.2.3.4', country: 'US', proxy: '' });
-            if (ch === 'check-for-updates') return Promise.resolve({ success: true, currentVersion: '1.4.48', latestVersion: '1.4.48', updateAvailable: false });
+            if (ch === 'check-for-updates') return Promise.resolve({ success: true, currentVersion: '2.0.0', latestVersion: '2.0.0', updateAvailable: false });
             if (ch === 'clear-session-data') return Promise.resolve({ success: true, clearedCookies: 5 });
             return Promise.resolve({ success: true });
           },
@@ -8678,15 +8679,2269 @@ console.log('\n--- TEST 3AL: Clean Slate / Wipe Data, All 123 Buttons Sweep & Co
   });
 }
 
+// 3AM: Version 2.0.0 Workspace Dock Rail, Full Docked Safety Panel & Better Flows
+console.log('\n--- TEST 3AM: Version 2.0.0 Workspace Dock Rail, Full Docked Safety Panel & Better Flows ---');
+{
+  const vm = require('vm');
+  const pkgJson = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+  const htmlSrc = fs.readFileSync(path.join(__dirname, 'app.html'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const roamSrc = fs.readFileSync(path.join(__dirname, 'roaming_telemetry_ui.js'), 'utf8');
+  const evoSrc = fs.readFileSync(path.join(__dirname, 'evolution_ui.js'), 'utf8');
+
+  // 3AM-1: Version strings
+  assert.strictEqual(pkgJson.version, '2.0.0', '3AM-1: package.json version must be 2.0.0');
+  assert(/<title>[^<]*v2\.0[^<]*<\/title>/.test(htmlSrc), '3AM-1: app.html <title> must include v2.0');
+  assert(/id="navVersionBadge"[^>]*>v2\.0\.0</.test(htmlSrc), '3AM-1: #navVersionBadge must show v2.0.0');
+  assert(/id="updateCurrentVer"[^>]*>v2\.0\.0</.test(htmlSrc), '3AM-1: #updateCurrentVer must show v2.0.0');
+
+  // 3AM-2: All 5 docked panels inside #gameContainer with 5-tab .dock-rail
+  const gcStart = htmlSrc.indexOf('id="gameContainer"');
+  assert(gcStart !== -1, '3AM-2: #gameContainer must exist');
+  const gcHtml = htmlSrc.slice(gcStart);
+  const panelIds = ['teamBuilderModal', 'aiAssistantModal', 'catchLogModal', 'safetySettingsModal', 'adsInspectorModal'];
+  const panelStarts = panelIds.map(id => {
+    const idx = gcHtml.indexOf('id="' + id + '"');
+    assert(idx !== -1, '3AM-2: ' + id + ' must sit inside #gameContainer');
+    return { id, idx };
+  }).sort((a, b) => a.idx - b.idx);
+  for (let i = 0; i < panelStarts.length; i++) {
+    const start = panelStarts[i].idx;
+    const end = (i + 1 < panelStarts.length) ? panelStarts[i + 1].idx : gcHtml.length;
+    const slice = gcHtml.slice(start, end);
+    assert(slice.includes('class="dock-rail"'), '3AM-2: ' + panelStarts[i].id + ' must contain .dock-rail');
+    ['team', 'evo', 'catch', 'safety', 'ads'].forEach(k => {
+      assert(slice.includes('data-dock-panel="' + k + '"'), '3AM-2: ' + panelStarts[i].id + ' rail must include tab ' + k);
+    });
+  }
+
+  // 3AM-3: Safety cards relocated into #safetySettingsModal (not #navDropdown) & visible menu button
+  const navStart = htmlSrc.indexOf('id="navDropdown"');
+  const targetStart = htmlSrc.indexOf('id="targetModal"');
+  const navSlice = htmlSrc.slice(navStart, targetStart);
+  const safetyStart = htmlSrc.indexOf('id="safetySettingsModal"');
+  const safetySlice = htmlSrc.slice(safetyStart);
+  const safetyControlIds = [
+    'safetyAutoStopToggle', 'safetySpeedToggle', 'safetyMapRotationToggle',
+    'safetyBreakToggle', 'safetyDailyToggle', 'safetyAntiBotToggle', 'saveSafetySettingsBtn'
+  ];
+  safetyControlIds.forEach(id => {
+    assert(safetySlice.includes('id="' + id + '"'), '3AM-3: #' + id + ' must be inside #safetySettingsModal');
+    assert(!navSlice.includes('id="' + id + '"'), '3AM-3: #' + id + ' must NOT remain inside #navDropdown');
+  });
+  const menuBtnTagMatch = /<button[^>]*id="safetySettingsMenuBtn"[^>]*>/.exec(navSlice);
+  assert(menuBtnTagMatch && !/display\s*:\s*none/i.test(menuBtnTagMatch[0]), '3AM-3: #safetySettingsMenuBtn must be visible in #navDropdown');
+
+  // 3AM-4: Interactive headless VM checks for rail switching, collapse/restore, telemetry mirror & keyboard flows
+  const elMap = new Map();
+  const allElList = [];
+  function makeMockEl(id, tag, attrsStr) {
+    const listeners = {};
+    const clsMatch = /\bclass="([^"]*)"/.exec(attrsStr || '');
+    const clsSet = new Set((clsMatch ? clsMatch[1] : '').split(/\s+/).filter(Boolean));
+    const typeMatch = /\btype="([^"]*)"/.exec(attrsStr || '');
+    const valMatch = /\bvalue="([^"]*)"/.exec(attrsStr || '');
+    const dispMatch = /\bdisplay\s*:\s*([a-z-]+)/i.exec(attrsStr || '');
+    const dataAttrs = {};
+    for (const dm of (attrsStr || '').matchAll(/\bdata-([a-z0-9-]+)="([^"]*)"/gi)) dataAttrs[dm[1]] = dm[2];
+    const el = {
+      id: id || '', tagName: (tag || 'DIV').toUpperCase(), type: typeMatch ? typeMatch[1] : '',
+      value: valMatch ? valMatch[1] : '', checked: /\bchecked\b/.test(attrsStr || ''), disabled: /\bdisabled\b/.test(attrsStr || ''),
+      textContent: '', innerText: '', innerHTML: '', title: '', src: '',
+      dataset: Object.fromEntries(Object.entries(dataAttrs).map(([k, v]) => [k.replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v])),
+      style: { display: dispMatch ? dispMatch[1] : '', color: '', borderColor: '', background: '', width: '', flex: '', pointerEvents: '' },
+      children: [], options: [{ value: 'ALL', text: 'All', style: {} }], selectedIndex: 0,
+      _listeners: listeners, onclick: null, onchange: null,
+      classList: {
+        add: (...c) => c.forEach(x => clsSet.add(x)),
+        remove: (...c) => c.forEach(x => clsSet.delete(x)),
+        toggle: (x, f) => { const on = f === undefined ? !clsSet.has(x) : !!f; if (on) clsSet.add(x); else clsSet.delete(x); return on; },
+        contains: (x) => clsSet.has(x)
+      },
+      getAttribute: (k) => k === 'id' ? el.id : k === 'class' ? [...clsSet].join(' ') : k.startsWith('data-') ? (dataAttrs[k.slice(5)] || null) : null,
+      setAttribute: (k, v) => { if (k.startsWith('data-')) dataAttrs[k.slice(5)] = String(v); },
+      removeAttribute: () => {},
+      addEventListener: (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); },
+      removeEventListener: (ev, fn) => { if (listeners[ev]) listeners[ev] = listeners[ev].filter(f => f !== fn); },
+      dispatchEvent: (ev) => {
+        const name = typeof ev === 'string' ? ev : ev.type;
+        const evtObj = typeof ev === 'string' ? { type: ev, target: el, currentTarget: el, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} } : ev;
+        if (name === 'click' && typeof el.onclick === 'function') el.onclick(evtObj);
+        if (name === 'change' && typeof el.onchange === 'function') el.onchange(evtObj);
+        for (const fn of (listeners[name] || [])) fn(evtObj);
+        return true;
+      },
+      click: function () { return this.dispatchEvent('click'); },
+      focus: () => {}, blur: () => {}, select: () => {}, scrollIntoView: () => {},
+      closest: (sel) => (sel && sel.startsWith('.') && clsSet.has(sel.slice(1))) ? el : (sel && sel.startsWith('#') && el.id === sel.slice(1)) ? el : null,
+      contains: (child) => child === el,
+      querySelector: (sel) => queryAll(sel)[0] || null,
+      querySelectorAll: (sel) => queryAll(sel),
+      appendChild: (c) => { el.children.push(c); return c; },
+      removeChild: () => {},
+      insertBefore: (c) => c,
+      remove: () => {},
+      getBoundingClientRect: () => ({ top: 0, left: 0, bottom: 30, right: 100, width: 100, height: 30 }),
+      getURL: () => 'https://www.delugerpg.com/map/overworld1',
+      isLoading: () => false, send: () => {}, stop: () => {}, reload: () => {}, clearHistory: () => {},
+      loadURL: () => Promise.resolve(), executeJavaScript: () => Promise.resolve(true),
+      setZoomFactor: () => {}, getZoomFactor: () => 1, setAudioMuted: () => {}, openDevTools: () => {}
+    };
+    return el;
+  }
+  const tagRe = /<([a-z0-9]+)\b([^>]*)>/gi;
+  let tm;
+  while ((tm = tagRe.exec(htmlSrc)) !== null) {
+    const el = makeMockEl((/\bid="([^"]+)"/.exec(tm[2]) || [])[1] || '', tm[1].toLowerCase(), tm[2]);
+    allElList.push(el);
+    if (el.id && !elMap.has(el.id)) elMap.set(el.id, el);
+  }
+  function queryAll(sel) {
+    if (!sel) return [];
+    const out = [];
+    for (const p of sel.split(',').map(s => s.trim())) {
+      if (p.startsWith('#')) { const e = elMap.get(p.slice(1)); if (e) out.push(e); }
+      else if (p.startsWith('.')) { const cls = p.slice(1).split(/[\s.:\[]/)[0]; for (const e of allElList) if (e.classList.contains(cls)) out.push(e); }
+    }
+    return out;
+  }
+  const invokedIpc = [];
+  const sb = {
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
+    requestAnimationFrame: () => 1, cancelAnimationFrame: () => {},
+    Date, Math, JSON, Object, Array, String, Number, Boolean, RegExp, Map, Set, Promise, Error, TypeError, URL, URLSearchParams, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent,
+    Notification: function () {},
+    AudioContext: function () { return { state: 'running', currentTime: 0, destination: {}, createOscillator: () => ({ type: '', frequency: { setValueAtTime() {} }, connect() {}, start() {}, stop() {} }), createGain: () => ({ gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }), resume: () => Promise.resolve() }; },
+    navigator: { clipboard: { writeText: () => Promise.resolve() } },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {} },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {} },
+    document: {
+      getElementById: (id) => { if (!elMap.has(id)) elMap.set(id, makeMockEl(id, 'div', '')); return elMap.get(id); },
+      querySelector: (sel) => queryAll(sel)[0] || null,
+      querySelectorAll: queryAll,
+      createElement: (t) => makeMockEl('', t, ''),
+      createDocumentFragment: () => makeMockEl('', 'fragment', ''),
+      addEventListener: () => {}, removeEventListener: () => {},
+      body: makeMockEl('body', 'body', ''), activeElement: null
+    },
+    window: null,
+    require: (mod) => {
+      if (mod === 'electron') return {
+        ipcRenderer: {
+          invoke: (ch) => {
+            invokedIpc.push(ch);
+            if (ch === 'get-app-version') return Promise.resolve('2.0.0');
+            if (ch === 'apply-proxy') return Promise.resolve({ success: true });
+            return Promise.resolve({ success: true });
+          },
+          send: () => {}, on: () => {}, removeListener: () => {}
+        },
+        shell: { openPath: () => Promise.resolve(''), openExternal: () => Promise.resolve() },
+        clipboard: { writeText: () => {} }
+      };
+      if (mod === 'fs') return {
+        existsSync: (p) => fs.existsSync(p),
+        readFileSync: (p, enc) => fs.readFileSync(p, enc),
+        writeFileSync: () => {}, mkdirSync: () => {}, readdirSync: () => [],
+        copyFileSync: () => {}, renameSync: () => {}
+      };
+      if (mod === 'path') return path;
+      if (mod.startsWith('./')) return require(path.join(__dirname, mod));
+      return require(mod);
+    },
+    __dirname,
+    process: { env: process.env, platform: 'win32', versions: { electron: '38.3.0' } }
+  };
+  sb.window = sb;
+  sb.window.focus = () => {};
+  sb.window.addEventListener = () => {};
+  sb.window.removeEventListener = () => {};
+  sb.window.confirm = () => true;
+  sb.window.alert = () => {};
+  sb.globalThis = sb;
+
+  const ctx = vm.createContext(sb);
+  vm.runInContext(appSrc, ctx, { filename: 'app.js' });
+  vm.runInContext(roamSrc, ctx, { filename: 'roaming_telemetry_ui.js' });
+  vm.runInContext(evoSrc, ctx, { filename: 'evolution_ui.js' });
+
+  const keyToModal = {
+    team: elMap.get('teamBuilderModal'),
+    evo: elMap.get('aiAssistantModal'),
+    catch: elMap.get('catchLogModal'),
+    safety: elMap.get('safetySettingsModal'),
+    ads: elMap.get('adsInspectorModal')
+  };
+  const railTabs = queryAll('.dock-rail-tab');
+  for (const key of ['evo', 'catch', 'safety', 'ads', 'team']) {
+    const tab = railTabs.find(t => t.getAttribute('data-dock-panel') === key);
+    assert(tab, '3AM-4: missing rail tab for ' + key);
+    tab.click();
+    const visibleKeys = Object.keys(keyToModal).filter(k => keyToModal[k].style.display === 'flex');
+    assert.deepStrictEqual(visibleKeys, [key], '3AM-4: clicking tab ' + key + ' must show only ' + key);
+    assert.strictEqual(vm.runInContext('lastActiveDockedPanel', ctx), key, '3AM-4: lastActiveDockedPanel must update to ' + key);
+  }
+
+  // Collapse & restore via #dockToggleBtn
+  const dockBtn = elMap.get('dockToggleBtn');
+  const viewEl = elMap.get('delugeView');
+  dockBtn.click();
+  const afterCollapse = Object.keys(keyToModal).filter(k => keyToModal[k].style.display === 'flex');
+  assert.strictEqual(afterCollapse.length, 0, '3AM-4: #dockToggleBtn must collapse all docked panels');
+  assert.strictEqual(viewEl.style.width, '100%', '3AM-4: collapsing panel must expand #delugeView to 100%');
+  dockBtn.click();
+  assert.strictEqual(keyToModal.team.style.display, 'flex', '3AM-4: #dockToggleBtn must restore lastActiveDockedPanel');
+  assert.strictEqual(viewEl.style.width, '75%', '3AM-4: restoring panel must shrink #delugeView to 75%');
+
+  // Click #toolbarStepsPill -> opens Safety panel & mirrors telemetry
+  elMap.get('toolbarStepsPill').click();
+  assert.strictEqual(keyToModal.safety.style.display, 'flex', '3AM-4: #toolbarStepsPill must open #safetySettingsModal');
+  vm.runInContext('dailySafetyState.todaySteps = 42; dailySafetyState.dailyStepCeiling = 500; dailySafetyState.todayCatches = 3; dailySafetyState.dailyCatchCeiling = 15; updateSafetyTelemetryUI();', ctx);
+  assert.strictEqual(elMap.get('safetyPanelStepsMirror').textContent, elMap.get('safetyStatTodaySteps').textContent, '3AM-4: steps mirror must match toolbar');
+  assert.strictEqual(elMap.get('safetyPanelCatchesMirror').textContent, elMap.get('safetyStatTodayCatches').textContent, '3AM-4: catches mirror must match toolbar');
+  assert.strictEqual(elMap.get('safetyPanelBreakMirror').textContent, elMap.get('safetyStatNextBreak').textContent, '3AM-4: break mirror must match toolbar');
+  assert.strictEqual(elMap.get('safetyPanelStopMirror').textContent, elMap.get('safetyStatAutoStop').textContent, '3AM-4: auto-stop mirror must match toolbar');
+
+  // Enter on #accPass submits login modal
+  const accModal = elMap.get('accountModal');
+  accModal.style.display = 'block';
+  elMap.get('accUser').value = 'AshTest';
+  elMap.get('accPass').value = 'secret123';
+  elMap.get('accPass').dispatchEvent({ type: 'keydown', key: 'Enter', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} });
+  assert.strictEqual(vm.runInContext('config.dummyAccount.username', ctx), 'AshTest', '3AM-4: Enter on #accPass must save username via fillLoginBtn');
+  assert.strictEqual(accModal.style.display, 'none', '3AM-4: Enter on #accPass must close accountModal');
+
+  // Enter on #proxyRulesInput submits network modal
+  const netModal = elMap.get('networkModal');
+  netModal.style.display = 'block';
+  elMap.get('proxyRulesInput').value = 'socks5://127.0.0.1:9050';
+  invokedIpc.length = 0;
+  elMap.get('proxyRulesInput').dispatchEvent({ type: 'keydown', key: 'Enter', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} });
+  // Escape on non-empty #evoSearchInput clears search without closing #aiAssistantModal
+  railTabs.find(t => t.getAttribute('data-dock-panel') === 'evo').click();
+  const evoSearch = elMap.get('evoSearchInput');
+  evoSearch.value = 'charizard';
+  evoSearch.dispatchEvent({ type: 'keydown', key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} });
+  assert.strictEqual(evoSearch.value, '', '3AM-4: Escape on non-empty #evoSearchInput must clear search');
+  assert.strictEqual(keyToModal.evo.style.display, 'flex', '3AM-4: Escape clearing #evoSearchInput must keep #aiAssistantModal open');
+
+  console.log('[PASS] v2.0.0 Workspace Dock Rail, Full Docked Safety Panel, Telemetry Mirrors & Keyboard Flows verified.');
+}
+
+// 3AN: Standalone Branching Evolve Hidden #DModal Guard, Radio Submit Gate & Insufficient Data Self-Healing
+console.log('\n--- TEST 3AN: Standalone Branching Evolve Hidden #DModal Guard, Radio Submit Gate & Insufficient Data Self-Healing ---');
+{
+  const vm = require('vm');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+  const helperStart = preloadSrc.indexOf('function findModalEvolveButton(');
+  const helperEnd = preloadSrc.indexOf('\nfunction isModalElementOpen(', helperStart);
+  const radioStart = preloadSrc.indexOf('function getRadioOptionText(');
+  const radioEnd = preloadSrc.indexOf('\nasync function humanClickElementVerified(', radioStart);
+  const resStart = preloadSrc.indexOf('function resolveActiveEvolveContainer(');
+  const resEnd = preloadSrc.indexOf("\nipcRenderer.on('apply-recommended-moves-and-submit'", resStart);
+  const decStart = preloadSrc.indexOf('function detectEvolveCard(');
+  const decEnd = preloadSrc.indexOf('\nfunction syncEvolveCardState(', decStart);
+  assert(helperStart !== -1 && helperEnd !== -1 && radioStart !== -1 && radioEnd !== -1 && resStart !== -1 && resEnd !== -1 && decStart !== -1 && decEnd !== -1, '3AN: required game-preload.js evolve sections must exist');
+
+  // 3AN-1 & 3AN-2: Hidden empty #DModal ignored in favor of standalone <form action="/pokemon/evolve/changeattacks">
+  const makeRadio = (id, value, labelText) => {
+    const r = {
+      id, value, type: 'radio', checked: false, tagName: 'INPUT',
+      parentElement: null, nextSibling: { nodeType: 3, nodeValue: labelText, nextSibling: null },
+      closest: () => null, dispatchEvent: () => true
+    };
+    return r;
+  };
+  const rSlowbro = makeRadio('evo1', 'Mirage Galarian Slowbro', 'Mirage Galarian Slowbro');
+  const rSlowking = makeRadio('evo2', 'Mirage Galarian Slowking', 'Mirage Galarian Slowking');
+  const clickLog = [];
+  let submitCheckedState = null;
+  let evolveClicks = 0;
+  const submitBtn = {
+    tagName: 'INPUT', type: 'submit', value: 'Evolve', textContent: '',
+    closest: (sel) => (sel && sel.includes('form')) ? standaloneForm : null
+  };
+  const standaloneForm = {
+    tagName: 'FORM', style: { display: 'block' }, textContent: 'Your Mirage Galarian Slowpoke can evolve into',
+    getAttribute: () => null, hasAttribute: () => false, classList: { contains: () => false },
+    querySelector: (sel) => {
+      if (sel === 'input[type="radio"]') return rSlowbro;
+      return null;
+    },
+    querySelectorAll: (sel) => {
+      if (sel === 'input[type="radio"]') return [rSlowbro, rSlowking];
+      if (sel.includes('submit')) return [submitBtn];
+      return [];
+    }
+  };
+  const hiddenDModal = {
+    id: 'DModal', style: { display: 'none' }, textContent: '',
+    getAttribute: () => null, hasAttribute: () => false, classList: { contains: () => false },
+    querySelector: () => null, querySelectorAll: () => []
+  };
+  const listeners = {};
+  const sb = {
+    console, setTimeout: (fn) => { fn(); return 1; }, clearTimeout: () => {},
+    Promise, Array, String, Boolean, RegExp, Object, Date,
+    Event: function (t) { this.type = t; },
+    sessionStorage: { removeItem: () => {}, getItem: () => null, setItem: () => {} },
+    window: {
+      location: { pathname: '/pokemon/evolve/rjFx8', href: 'https://www.delugerpg.com/pokemon/evolve/rjFx8' },
+      __delugeInsufficientDataRecoveredId: ''
+    },
+    document: {
+      body: { offsetWidth: 1200, textContent: standaloneForm.textContent },
+      getElementById: (id) => (id === 'DModal' ? hiddenDModal : null),
+      querySelector: (sel) => {
+        if (sel && sel.includes('form[action*="evolve"')) return standaloneForm;
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel && sel.includes('submit')) return [submitBtn];
+        return [];
+      }
+    },
+    ipcRenderer: {
+      on: (ch, fn) => { listeners[ch] = fn; },
+      sendToHost: () => {}
+    },
+    lastClickedPokemonInfo: { id: 'rjFx8', name: 'Mirage Galarian Slowpoke' },
+    lastEvolveAttemptPokemonId: 'rjFx8',
+    isModalElementOpen: (el) => Boolean(el && el.style && el.style.display !== 'none'),
+    isModalEvolveSubmissionBlocked: () => false,
+    detectEvolveCard: () => ({ isOpen: true, isMoveSelection: false, isComplete: false, fullName: 'Mirage Galarian Slowpoke', options: [{ fullName: 'Mirage Galarian Slowbro', isOwned: false }, { fullName: 'Mirage Galarian Slowking', isOwned: false }] }),
+    parseEvolveOptionLabelAndReq: (t) => ({ name: String(t || '').trim(), requirement: '' }),
+    humanClickElementVerified: async (el) => {
+      clickLog.push(el.value || el.id);
+      if (el.type === 'radio') {
+        rSlowbro.checked = (el === rSlowbro);
+        rSlowking.checked = (el === rSlowking);
+      } else if (el === submitBtn) {
+        evolveClicks++;
+        submitCheckedState = { slowbro: rSlowbro.checked, slowking: rSlowking.checked };
+      }
+      return true;
+    },
+    getGaussianDelay: () => 0,
+    syncEvolveCardState: () => {},
+    autoSyncCurrentPokemonPage: () => {}
+  };
+  sb.globalThis = sb;
+  const ctx = vm.createContext(sb);
+  vm.runInContext(preloadSrc.slice(helperStart, helperEnd), ctx);
+  vm.runInContext(preloadSrc.slice(radioStart, radioEnd), ctx);
+  vm.runInContext(preloadSrc.slice(resStart, resEnd), ctx);
+
+  (async () => {
+    await listeners['submit-modal-evolve']({}, { targetBranch: 'Mirage Galarian Slowbro' });
+    assert.strictEqual(evolveClicks, 1, '3AN-1: Must click Evolve once after selecting standalone branch radio');
+    assert.deepStrictEqual(submitCheckedState, { slowbro: true, slowking: false }, '3AN-1: Mirage Galarian Slowbro radio MUST be checked before Evolve is clicked');
+
+    // 3AN-2: Hard submit gate refuses to submit when radios exist and targetBranch does not match
+    rSlowbro.checked = false;
+    rSlowking.checked = false;
+    evolveClicks = 0;
+    await listeners['submit-modal-evolve']({}, { targetBranch: 'NonExistent Branch' });
+    assert.strictEqual(evolveClicks, 0, '3AN-2: Hard submit gate MUST block Evolve click when branch radio is unmatched');
+
+    // 3AN-3: Insufficient Data self-healing redirects back to /pokemon/evolve/rjFx8 once (never loops)
+    let redirHref = 'https://www.delugerpg.com/pokemon/evolve/changeattacks';
+    const errNode = { textContent: 'YOUR\nInsufficient Data.', innerText: 'YOUR\nInsufficient Data.' };
+    const decSb = {
+      window: {
+        __delugeInsufficientDataRecoveredId: '',
+        location: {
+          pathname: '/pokemon/evolve/changeattacks',
+          get href() { return redirHref; },
+          set href(v) { redirHref = v; }
+        }
+      },
+      document: {
+        getElementById: () => null,
+        querySelectorAll: () => [],
+        querySelector: (sel) => (sel && sel.includes('#content') ? errNode : null)
+      },
+      sessionStorage: { removeItem: () => {} },
+      isModalElementOpen: () => true,
+      lastClickedPokemonInfo: { id: 'rjFx8', name: 'Mirage Galarian Slowbro' },
+      lastEvolveAttemptPokemonId: 'rjFx8',
+      setTimeout: (fn) => { fn(); return 1; }
+    };
+    vm.runInNewContext(preloadSrc.slice(decStart, decEnd), decSb);
+    const firstCard = decSb.detectEvolveCard();
+    assert.strictEqual(firstCard, null, '3AN-3: First Insufficient Data hit must return null while redirecting');
+    assert.strictEqual(redirHref, '/pokemon/evolve/rjFx8', '3AN-3: Must redirect back to /pokemon/evolve/rjFx8');
+    assert.strictEqual(decSb.window.__delugeInsufficientDataRecoveredId, 'rjFx8', '3AN-3: Must record recovered ID');
+
+    redirHref = 'https://www.delugerpg.com/pokemon/evolve/changeattacks';
+    const secondCard = decSb.detectEvolveCard();
+    assert(secondCard && secondCard.cannotEvolveFurther === true, '3AN-3: Second Insufficient Data hit for same ID must stop without looping');
+    assert.strictEqual(redirHref, 'https://www.delugerpg.com/pokemon/evolve/changeattacks', '3AN-3: Must NOT redirect a second time for same ID');
+
+    console.log('[PASS] Standalone Branching Evolve Hidden #DModal Guard, Radio Submit Gate & Insufficient Data Self-Healing verified.');
+  })().catch(err => {
+    console.error('[FAIL] TEST 3AN async error:', err);
+    process.exit(1);
+  });
+}
+
+// 3AO: Auto-Evolve Google Vignette Bounce Recovery, Direct-Nav Retry & 2500 Box Cap
+console.log('\n--- TEST 3AO: Auto-Evolve Google Vignette Bounce Recovery, Direct-Nav Retry & 2500 Box Cap ---');
+{
+  const vm = require('vm');
+  const evolutionEngine = require('./evolution_engine');
+  const teamEngine = require('./team_engine');
+  const evoUiSrc = fs.readFileSync(path.join(__dirname, 'evolution_ui.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+
+  const sentAO = [];
+  const scheduledAO = [];
+  const makeElAO = () => ({
+    style: {}, textContent: '', innerHTML: '', className: '', children: [], checked: false,
+    _listeners: {},
+    addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); },
+    click() { (this._listeners.click || []).forEach(fn => fn()); },
+    appendChild(c) { this.children.push(c); },
+    setAttribute() {}, getAttribute() { return ''; },
+    querySelector() { return null; }, querySelectorAll() { return []; }
+  });
+  const autoCheckAO = makeElAO();
+  autoCheckAO.checked = true;
+  const autoLabelAO = makeElAO();
+  const sbAO = {
+    Math, Date, JSON, Set, Array, String, Number, Boolean, Object, RegExp, URL, console,
+    delugeView: { send: (ch, p) => sentAO.push({ ch, p }), isLoading: () => false },
+    activeAiBattleData: null, activeEvolveCardData: null,
+    cachedEvolveReadyList: [], cachedBoxMovesList: [], cachedMegaList: [], selectedEvoPoke: null,
+    currentCollection: [
+      { id: 'mrCLbm', name: 'Ghostly Quaxwell', variant: 'Ghostly', level: 100, canEvolve: true },
+      { id: 'zgD2jN', name: 'Mirage Onix', variant: 'Mirage', level: 100, canEvolve: true }
+    ],
+    currentEvoFilter: 'UNIQUE', currentEvoSearch: '',
+    evolutionEngine, teamEngine,
+    aiAssistant: {
+      analyzeEvolutionPath: (n, c) => evolutionEngine.analyzeEvolutionPath(n, c),
+      getOptimalMoves: (n) => evolutionEngine.recommendOptimalMoves(n, [], sbAO.currentCollection)
+    },
+    getBaseSpecies: (n) => evolutionEngine.cleanSpeciesKey ? evolutionEngine.cleanSpeciesKey(n) : n,
+    aiBattleOpponentBadge: makeElAO(), aiStatusChip: makeElAO(), aiTacticalBriefing: makeElAO(),
+    aiInstantActionSlot: makeElAO(), evoReadyList: makeElAO(),
+    evoCountUnique: makeElAO(), evoCountMegas: makeElAO(), evoCountAll: makeElAO(), evoCountBlocked: makeElAO(),
+    evoListHeaderTitle: makeElAO(), evoReadyCountBadge: makeElAO(),
+    evoAutoCheck: autoCheckAO, evoAutoLabel: autoLabelAO,
+    aiAssistantModal: { style: { display: 'flex' } },
+    isUnlockChallengeActive: false, isCaptchaAlarmActive: false,
+    escapeHtml: (s) => String(s || ''),
+    document: {
+      createElement: () => makeElAO(),
+      getElementById: (id) => (id === 'evoAutoCheck' ? autoCheckAO : (id === 'evoAutoLabel' ? autoLabelAO : null))
+    },
+    fs: { writeFileSync: () => {} },
+    getWritableDataPath: (f) => f,
+    syncUserCollectionToGuest: () => {},
+    candidateListsCache: { gmaxLastDisplayedId: null },
+    updateStatus: () => {}, renderAiAssistantUI: () => {}, appendAiChatMessage: () => {},
+    lastAnnouncedEvolveSignature: '',
+    setTimeout: (fn, ms) => { const id = scheduledAO.length + 1; scheduledAO.push({ id, fn, ms, cleared: false }); return id; },
+    clearTimeout: (id) => { const item = scheduledAO.find(t => t.id === id); if (item) item.cleared = true; }
+  };
+  const flushAO = () => {
+    for (let pass = 0; pass < 4; pass++) {
+      const ready = scheduledAO.splice(0, scheduledAO.length).filter(t => !t.cleared && t.ms < 2500);
+      if (ready.length === 0) break;
+      ready.forEach(t => t.fn());
+    }
+  };
+  vm.runInNewContext(evoUiSrc, sbAO);
+  sbAO.renderEvolutionDecisionMakerUI();
+
+  // 3AO-1: Box cap raised to >= 2500
+  assert(sbAO.startAutoEvolveCycle({ pokemonId: 'mrCLbm', name: 'Ghostly Quaxly', targetBranch: 'Ghostly Quaxwell', level: 100 }));
+  assert(vm.runInNewContext('activeAutoEvolveCycle.maxTotalPokemon', sbAO) >= 2500, '3AO-1: maxTotalPokemon must be >= 2500');
+
+  // 3AO-2: Post-confirm continuation triggers Ghostly Quaxwell (mrCLbm) and arms awaitingEvolveOpen
+  vm.runInNewContext("activeAutoEvolveCycle.awaitingPostConfirm = true; activeAutoEvolveCycle.expectedEvolvedName = 'Ghostly Quaxwell';", sbAO);
+  sbAO.handleEvoAutoCyclePageLoaded('https://www.delugerpg.com/pokemon');
+  flushAO();
+  assert.strictEqual(sentAO.length, 1, '3AO-2: post-confirm must send trigger-evolve-pokemon for mrCLbm');
+  assert.strictEqual(sentAO[0].ch, 'trigger-evolve-pokemon');
+  assert.strictEqual(sentAO[0].p.pokemonId, 'mrCLbm');
+  assert.strictEqual(vm.runInNewContext('activeAutoEvolveCycle.awaitingEvolveOpen', sbAO), true, '3AO-2: awaitingEvolveOpen must be true');
+
+  // 3AO-3: #google_vignette reload bounce back to /pokemon retries mrCLbm with preferDirectNavigate: true
+  sentAO.length = 0;
+  sbAO.activeEvolveCardData = null;
+  sbAO.handleEvoAutoCyclePageLoaded('https://www.delugerpg.com/pokemon');
+  flushAO();
+  assert.strictEqual(sentAO.length, 1, '3AO-3: bounce to /pokemon must trigger retry 1');
+  assert.strictEqual(sentAO[0].p.pokemonId, 'mrCLbm');
+  assert.strictEqual(sentAO[0].p.preferDirectNavigate, true, '3AO-3: retry 1 must pass preferDirectNavigate: true');
+
+  // 3AO-4: Second bounce triggers retry 2; third bounce skips mrCLbm and advances to Mirage Onix (zgD2jN)
+  sentAO.length = 0;
+  sbAO.handleEvoAutoCyclePageLoaded('https://www.delugerpg.com/pokemon');
+  flushAO();
+  assert.strictEqual(sentAO.length, 1, '3AO-4: bounce 2 must trigger retry 2');
+  assert.strictEqual(sentAO[0].p.pokemonId, 'mrCLbm');
+  assert.strictEqual(sentAO[0].p.preferDirectNavigate, true);
+
+  sentAO.length = 0;
+  sbAO.handleEvoAutoCyclePageLoaded('https://www.delugerpg.com/pokemon');
+  flushAO();
+  assert.strictEqual(sentAO.length, 1, '3AO-4: bounce 3 must skip unreachable mrCLbm and advance to next box Pokemon');
+  assert.strictEqual(sentAO[0].p.pokemonId, 'zgD2jN', '3AO-4: must advance to Mirage Onix (zgD2jN)');
+  assert.strictEqual(sentAO[0].p.name, 'Mirage Onix');
+
+  // 3AO-5: game-preload.js preferDirectNavigate bypasses DOM <a> click and navigates directly
+  const trigStart = preloadSrc.indexOf("ipcRenderer.on('trigger-evolve-pokemon'");
+  const trigEnd = preloadSrc.indexOf("\nipcRenderer.on('trigger-change-attack'", trigStart);
+  const tListeners = {};
+  let tClicks = 0;
+  let tHref = 'https://www.delugerpg.com/pokemon';
+  const tStore = {};
+  const fakeLink = { getAttribute: () => '/pokemon/evolve/mrCLbm', scrollIntoView: () => {} };
+  const tSb = {
+    ipcRenderer: { on: (ch, fn) => { tListeners[ch] = fn; }, sendToHost: () => {} },
+    sessionStorage: { setItem: (k, v) => { tStore[k] = v; }, getItem: (k) => tStore[k] || null, removeItem: (k) => { delete tStore[k]; } },
+    document: { getElementById: () => null, querySelectorAll: () => [fakeLink], querySelector: () => fakeLink },
+    window: { location: { pathname: '/pokemon', get href() { return tHref; }, set href(v) { tHref = v; } } },
+    detectEvolveCard: () => null,
+    isElementVisible: () => true,
+    isSafeInteractableElement: () => true,
+    isSameEvolveSpeciesName: () => false,
+    isModalEvolveSubmissionBlocked: () => false,
+    dispatchHumanClick: () => { tClicks++; },
+    lastClickedPokemonInfo: null, lastEvolveAttemptPokemonId: '',
+    setTimeout: () => 1, clearTimeout: () => {},
+    Date, JSON, String, Boolean, Array, Object
+  };
+  vm.runInNewContext(preloadSrc.slice(trigStart, trigEnd), tSb);
+  tListeners['trigger-evolve-pokemon']({}, { pokemonId: 'mrCLbm', name: 'Ghostly Quaxwell', targetBranch: 'Ghostly Quaquaval', preferDirectNavigate: true, managedByHostAuto: true });
+  assert.strictEqual(tClicks, 0, '3AO-5: preferDirectNavigate must NOT click DOM <a> link');
+  assert.strictEqual(tHref, '/pokemon/evolve/mrCLbm', '3AO-5: preferDirectNavigate must navigate directly to /pokemon/evolve/mrCLbm');
+
+  console.log('[PASS] Auto-Evolve Google Vignette Bounce Recovery, Direct-Nav Retry & 2500 Box Cap verified.');
+}
+
+// 3AP: Evolution Duplicate Firewall (Hidden poketoevolve, Regional Parity & Shared-Target Sequential Protection)
+console.log('\n--- TEST 3AP: Evolution Duplicate Firewall (Hidden poketoevolve, Regional Parity & Shared-Target Protection) ---');
+{
+  const vm = require('vm');
+  const evolutionEngine = require('./evolution_engine');
+  const teamEngine = require('./team_engine');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+  const evoUiSrc = fs.readFileSync(path.join(__dirname, 'evolution_ui.js'), 'utf8');
+
+  const helperStart = preloadSrc.indexOf('function findModalEvolveButton(');
+  const helperEnd = preloadSrc.indexOf('\nfunction isModalElementOpen(', helperStart);
+  const radioStart = preloadSrc.indexOf('function getRadioOptionText(');
+  const radioEnd = preloadSrc.indexOf('\nasync function humanClickElementVerified(', radioStart);
+  const optStart = preloadSrc.indexOf('function buildPreloadEvolveOption(');
+  const optEnd = preloadSrc.indexOf('\nfunction detectEvolveCard(', optStart);
+  const decStart = preloadSrc.indexOf('function detectEvolveCard(');
+  const decEnd = preloadSrc.indexOf('\nfunction syncEvolveCardState(', decStart);
+  const resStart = preloadSrc.indexOf('function resolveActiveEvolveContainer(');
+  const resEnd = preloadSrc.indexOf("\nipcRenderer.on('apply-recommended-moves-and-submit'", resStart);
+  const parseOptStart = preloadSrc.indexOf('function parseEvolveOptionLabelAndReq(');
+  const parseOptEnd = preloadSrc.indexOf('\nfunction inspectPokeballImgElement(', parseOptStart);
+  assert(
+    helperStart !== -1 && helperEnd !== -1 && radioStart !== -1 && radioEnd !== -1 &&
+    optStart !== -1 && optEnd !== -1 && decStart !== -1 && decEnd !== -1 &&
+    resStart !== -1 && resEnd !== -1 && parseOptStart !== -1 && parseOptEnd !== -1,
+    '3AP: required game-preload.js sections must exist'
+  );
+
+  // 3AP-1: Exact yG1Frn Metallic Dewott reproduction (0 radios, hidden poketoevolve="Metallic Samurott", trailing #content text)
+  const ownedY = [
+    { id: 'j79Tkc', name: 'Metallic Samurott', variant: 'Metallic', level: 100 }
+  ];
+  const hiddenInputY = { type: 'hidden', name: 'poketoevolve', value: 'Metallic Samurott' };
+  const submitBtnY = {
+    tagName: 'INPUT', type: 'submit', value: 'Evolve', textContent: '',
+    closest: (sel) => (sel && sel.includes('form')) ? formY : null
+  };
+  const formY = {
+    tagName: 'FORM', style: { display: 'block' },
+    textContent: 'Your level 100 Metallic Dewott can evolve into\nMetallic Samurott\nBack to Your Pokemon\nHappy Holidays',
+    getAttribute: () => null, hasAttribute: () => false, classList: { contains: () => false },
+    querySelector: (sel) => (sel && sel.includes('input[name="poketoevolve"]')) ? hiddenInputY : null,
+    querySelectorAll: (sel) => {
+      if (sel === 'input[type="radio"]') return [];
+      if (sel && sel.includes('poketoevolve')) return [hiddenInputY];
+      if (sel && sel.includes('submit')) return [submitBtnY];
+      return [];
+    }
+  };
+  const listenersY = {};
+  const hostMsgsY = [];
+  let evolveClicksY = 0;
+  const sbY = {
+    console, Promise, Array, String, Boolean, Number, RegExp, Object, Date, Set,
+    Event: function (t) { this.type = t; },
+    setTimeout: (fn) => { fn(); return 1; }, clearTimeout: () => {},
+    sessionStorage: { removeItem: () => {}, getItem: () => null, setItem: () => {} },
+    window: {
+      location: { pathname: '/pokemon/evolve/yG1Frn', href: 'https://www.delugerpg.com/pokemon/evolve/yG1Frn' },
+      __delugeLastEvoAutoPickSig: '',
+      __delugeInsufficientDataRecoveredId: ''
+    },
+    document: {
+      body: { offsetWidth: 1200, textContent: formY.textContent },
+      getElementById: (id) => (id === 'content' ? formY : null),
+      querySelector: (sel) => (sel && sel.includes('form[action*="evolve"') && !sel.includes('poketoevolve') ? formY : (sel && sel.includes('poketoevolve') ? hiddenInputY : null)),
+      querySelectorAll: (sel) => {
+        if (sel && sel.includes('poketoevolve')) return [hiddenInputY];
+        if (sel && sel.includes('submit')) return [submitBtnY];
+        return [];
+      }
+    },
+    ipcRenderer: {
+      on: (ch, fn) => { listenersY[ch] = fn; },
+      sendToHost: (ch, payload) => { hostMsgsY.push({ ch, payload }); }
+    },
+    ownedUserCollection: ownedY,
+    isModalElementOpen: (el) => Boolean(el && el.style && el.style.display !== 'none'),
+    getEvolveOptionCaughtIndicator: () => ({ hasCaughtIcon: false, statusText: '' }),
+    evaluateOwnershipAndMegaEquivalence: (n, v) => evolutionEngine.evaluateOwnershipAndMegaEquivalence(n, ownedY, v),
+    isPreloadActualMega: (n) => /\bMega\s+/i.test(String(n || '')),
+    isPreloadAlreadyGmax: (p) => /\bG-?Max\b/i.test(String((p && p.name) || p || '')),
+    humanClickElementVerified: async (el) => {
+      if (el === submitBtnY) evolveClicksY++;
+      return true;
+    },
+    dispatchHumanClick: () => {},
+    getGaussianDelay: () => 0,
+    syncEvolveCardState: () => {},
+    autoSyncCurrentPokemonPage: () => {},
+    lastClickedPokemonInfo: { id: 'yG1Frn', name: 'Metallic Dewott' },
+    lastEvolveAttemptPokemonId: 'yG1Frn'
+  };
+  const ctxY = vm.createContext(sbY);
+  vm.runInContext(preloadSrc.slice(parseOptStart, parseOptEnd), ctxY);
+  vm.runInContext(preloadSrc.slice(helperStart, helperEnd), ctxY);
+  vm.runInContext(preloadSrc.slice(radioStart, radioEnd), ctxY);
+  vm.runInContext(preloadSrc.slice(optStart, optEnd), ctxY);
+  vm.runInContext(preloadSrc.slice(decStart, decEnd), ctxY);
+  vm.runInContext(preloadSrc.slice(resStart, resEnd), ctxY);
+
+  const cardY = sbY.detectEvolveCard();
+  assert(cardY && cardY.isOpen && Array.isArray(cardY.options), '3AP-1: detectEvolveCard must parse hidden poketoevolve form');
+  assert.strictEqual(cardY.options.length, 1, '3AP-1: Must extract ONLY 1 option from 0-radio hidden poketoevolve form (no phantom trailing lines)');
+  assert.strictEqual(cardY.options[0].fullName, 'Metallic Samurott', '3AP-1: Must read Metallic Samurott from hidden poketoevolve');
+  assert.strictEqual(cardY.options[0].isOwned, true, '3AP-1: Metallic Samurott must be marked owned via j79Tkc');
+  assert.strictEqual(cardY.allDirectDuplicates, true, '3AP-1: allDirectDuplicates must be true');
+
+  // 3AP-2: Regional & Forme parity matcher assertions (preload + evolution_ui)
+  assert.strictEqual(sbY.isSameEvolveTargetBranch('Metallic Samurott', 'Metallic Hisuian Samurott'), false, '3AP-2: Samurott != Hisuian Samurott');
+  assert.strictEqual(sbY.isSameEvolveTargetBranch('Samurott', 'Metallic Samurott'), true, '3AP-2: Samurott == Metallic Samurott');
+  assert.strictEqual(sbY.isSameEvolveTargetBranch('Raichu', 'Alolan Raichu'), false, '3AP-2: Raichu != Alolan Raichu');
+  assert.strictEqual(sbY.isSameEvolveTargetBranch('Slowbro', 'Galarian Slowbro'), false, '3AP-2: Slowbro != Galarian Slowbro');
+  assert.strictEqual(sbY.isSameEvolveTargetBranch('Mega Charizard X', 'Mega Charizard Y'), false, '3AP-2: Mega Charizard X != Y');
+  assert.strictEqual(sbY.isSameEvolveTargetBranch('Urshifu (Single Strike)', 'Urshifu (Rapid Strike)'), false, '3AP-2: Urshifu formes must differ');
+
+  const evoSameStart = evoUiSrc.indexOf('function isSameEvoBranchTarget(');
+  const evoSameEnd = evoUiSrc.indexOf('\nfunction evaluateModalOptionOwnership(', evoSameStart);
+  assert(evoSameStart !== -1 && evoSameEnd !== -1, '3AP-2: isSameEvoBranchTarget must exist in evolution_ui.js');
+  const cleanStart = evoUiSrc.indexOf('function cleanEvolveOptionLabel(');
+  const cleanEnd = evoUiSrc.indexOf('\nfunction isSameEvoBranchTarget(', cleanStart);
+  const evoMatchSb = {};
+  vm.runInNewContext(evoUiSrc.slice(cleanStart, cleanEnd) + '\n' + evoUiSrc.slice(evoSameStart, evoSameEnd), evoMatchSb);
+  assert.strictEqual(evoMatchSb.isSameEvoBranchTarget('Metallic Samurott', 'Metallic Hisuian Samurott'), false, '3AP-2: UI Samurott != Hisuian Samurott');
+  assert.strictEqual(evoMatchSb.isSameEvoBranchTarget('Raichu', 'Alolan Raichu'), false, '3AP-2: UI Raichu != Alolan Raichu');
+  assert.strictEqual(evoMatchSb.isSameEvoBranchTarget('Slowbro', 'Galarian Slowbro'), false, '3AP-2: UI Slowbro != Galarian Slowbro');
+  assert.strictEqual(evoMatchSb.isSameEvoBranchTarget('Mega Charizard X', 'Mega Charizard Y'), false, '3AP-2: UI Mega Charizard X != Y');
+  assert.strictEqual(evoMatchSb.isSameEvoBranchTarget('Urshifu (Single Strike)', 'Urshifu (Rapid Strike)'), false, '3AP-2: UI Urshifu formes must differ');
+
+  // 3AP-1 (host Auto skip): evolution_ui.js skips blocked yG1Frn and advances to next allowable box Pokemon
+  const sentAP = [];
+  const schedAP = [];
+  const makeElAP = () => ({
+    style: {}, textContent: '', innerHTML: '', className: '', children: [], checked: false, disabled: false,
+    _listeners: {},
+    addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); },
+    click() { (this._listeners.click || []).forEach(fn => fn()); },
+    appendChild(c) { this.children.push(c); },
+    setAttribute() {}, getAttribute() { return ''; },
+    querySelector() { return null; }, querySelectorAll() { return []; }
+  });
+  const autoCheckAP = makeElAP();
+  autoCheckAP.checked = true;
+  const sbAP = {
+    Math, Date, JSON, Set, Array, String, Number, Boolean, Object, RegExp, URL, console,
+    fs: { writeFileSync: () => {} },
+    getWritableDataPath: (f) => f,
+    syncUserCollectionToGuest: () => {},
+    refreshCandidateListsCache: () => {},
+    updateRosterModeUI: () => {},
+    delugeView: { send: (ch, p) => sentAP.push({ ch, p }), isLoading: () => false },
+    activeAiBattleData: null, activeEvolveCardData: null,
+    cachedEvolveReadyList: [], cachedBoxMovesList: [], cachedMegaList: [], selectedEvoPoke: null,
+    currentCollection: [
+      { id: 'yG1Frn', name: 'Metallic Dewott', variant: 'Metallic', level: 100, canEvolve: true },
+      { id: 'j79Tkc', name: 'Metallic Samurott', variant: 'Metallic', level: 100, canEvolve: false },
+      { id: 'zgD2jN', name: 'Mirage Onix', variant: 'Mirage', level: 100, canEvolve: true }
+    ],
+    currentEvoFilter: 'UNIQUE', currentEvoSearch: '',
+    evolutionEngine, teamEngine,
+    aiAssistant: {
+      analyzeEvolutionPath: (n, c) => evolutionEngine.analyzeEvolutionPath(n, c),
+      getOptimalMoves: (n) => evolutionEngine.recommendOptimalMoves(n, [], sbAP.currentCollection)
+    },
+    getBaseSpecies: (n) => teamEngine.getBaseSpecies(n),
+    aiBattleOpponentBadge: makeElAP(), aiStatusChip: makeElAP(), aiTacticalBriefing: makeElAP(),
+    aiInstantActionSlot: makeElAP(), evoReadyList: makeElAP(),
+    evoCountUnique: makeElAP(), evoCountMegas: makeElAP(), evoCountAll: makeElAP(), evoCountBlocked: makeElAP(),
+    evoListHeaderTitle: makeElAP(), evoReadyCountBadge: makeElAP(),
+    evoAutoCheck: autoCheckAP, evoAutoLabel: makeElAP(),
+    aiAssistantModal: { style: { display: 'flex' } },
+    candidateListsCache: { gmaxLastDisplayedId: null },
+    isUnlockChallengeActive: false, isCaptchaAlarmActive: false,
+    escapeHtml: (s) => String(s || ''),
+    document: { createElement: () => makeElAP(), getElementById: () => null, querySelectorAll: () => [] },
+    updateStatus: () => {}, appendAiChatMessage: () => {},
+    setTimeout: (fn) => { schedAP.push(fn); return schedAP.length; },
+    clearTimeout: () => {}
+  };
+  vm.runInNewContext(evoUiSrc, sbAP);
+  sbAP.renderEvolutionDecisionMakerUI();
+  assert(sbAP.startAutoEvolveCycle({ pokemonId: 'yG1Frn', name: 'Metallic Dewott', targetBranch: 'Metallic Hisuian Samurott', level: 100 }), '3AP-1: start auto cycle for yG1Frn');
+  sbAP.handleEvolveCardDetected(cardY);
+  while (schedAP.length > 0) schedAP.shift()();
+  assert(!sentAP.some(m => m.ch === 'submit-modal-evolve'), '3AP-1: Host Auto must NEVER call submit-modal-evolve for blocked yG1Frn');
+  const nextTrig = sentAP.find(m => m.ch === 'trigger-evolve-pokemon');
+  assert(nextTrig && nextTrig.p.pokemonId === 'zgD2jN', '3AP-1: Host Auto must skip yG1Frn and advance to zgD2jN (Mirage Onix)');
+
+  // 3AP-3 & 3AP-2 async checks in preload (submit blocked on hidden dup, 2-radio picks Hisuian, unhydrated does not auto-pick)
+  const makeRadioAP = (id, value, labelText) => ({
+    id, value, type: 'radio', checked: false, tagName: 'INPUT',
+    parentElement: null, nextSibling: { nodeType: 3, nodeValue: labelText, nextSibling: null },
+    closest: () => null, dispatchEvent: () => true
+  });
+  const rSam = makeRadioAP('dex1', 'Metallic Samurott', 'Metallic Samurott');
+  const rHis = makeRadioAP('dex2', 'Metallic Hisuian Samurott', 'Metallic Hisuian Samurott');
+  const submitBtn2 = { tagName: 'INPUT', type: 'submit', value: 'Evolve', textContent: '', closest: () => form2 };
+  const form2 = {
+    tagName: 'FORM', style: { display: 'block' },
+    textContent: 'Your level 100 Metallic Dewott can evolve into',
+    getAttribute: () => null, hasAttribute: () => false, classList: { contains: () => false },
+    querySelector: (sel) => (sel === 'input[type="radio"]' ? rSam : null),
+    querySelectorAll: (sel) => {
+      if (sel === 'input[type="radio"]') return [rSam, rHis];
+      if (sel && sel.includes('submit')) return [submitBtn2];
+      return [];
+    }
+  };
+  let autoClicksUnhydrated = 0;
+  let evolveClicks2 = 0;
+  let checkedAtSubmit2 = null;
+  const listeners2 = {};
+  const sb2 = {
+    console, Promise, Array, String, Boolean, Number, RegExp, Object, Date, Set,
+    Event: function (t) { this.type = t; },
+    setTimeout: (fn) => { fn(); return 1; }, clearTimeout: () => {},
+    sessionStorage: { removeItem: () => {}, getItem: () => null, setItem: () => {} },
+    window: {
+      location: { pathname: '/pokemon/evolve/yG1Frn', href: 'https://www.delugerpg.com/pokemon/evolve/yG1Frn' },
+      __delugeLastEvoAutoPickSig: '',
+      __delugeInsufficientDataRecoveredId: ''
+    },
+    document: {
+      body: { offsetWidth: 1200, textContent: form2.textContent },
+      getElementById: (id) => (id === 'content' ? form2 : null),
+      querySelector: (sel) => (sel && sel.includes('form[action*="evolve"') ? form2 : null),
+      querySelectorAll: (sel) => (sel && sel.includes('submit') ? [submitBtn2] : [])
+    },
+    ipcRenderer: { on: (ch, fn) => { listeners2[ch] = fn; }, sendToHost: () => {} },
+    ownedUserCollection: [],
+    isModalElementOpen: (el) => Boolean(el && el.style && el.style.display !== 'none'),
+    getEvolveOptionCaughtIndicator: () => ({ hasCaughtIcon: false, statusText: '' }),
+    evaluateOwnershipAndMegaEquivalence: (n, v) => evolutionEngine.evaluateOwnershipAndMegaEquivalence(n, sb2.ownedUserCollection, v),
+    isPreloadActualMega: (n) => /\bMega\s+/i.test(String(n || '')),
+    isPreloadAlreadyGmax: (p) => /\bG-?Max\b/i.test(String((p && p.name) || p || '')),
+    humanClickElementVerified: async (el) => {
+      if (el.type === 'radio') {
+        rSam.checked = (el === rSam);
+        rHis.checked = (el === rHis);
+      } else if (el === submitBtn2) {
+        evolveClicks2++;
+        checkedAtSubmit2 = { sam: rSam.checked, his: rHis.checked };
+      }
+      return true;
+    },
+    dispatchHumanClick: () => { autoClicksUnhydrated++; },
+    getGaussianDelay: () => 0,
+    syncEvolveCardState: () => {},
+    autoSyncCurrentPokemonPage: () => {},
+    lastClickedPokemonInfo: { id: 'yG1Frn', name: 'Metallic Dewott' },
+    lastEvolveAttemptPokemonId: 'yG1Frn'
+  };
+  const ctx2 = vm.createContext(sb2);
+  vm.runInContext(preloadSrc.slice(parseOptStart, parseOptEnd), ctx2);
+  vm.runInContext(preloadSrc.slice(helperStart, helperEnd), ctx2);
+  vm.runInContext(preloadSrc.slice(radioStart, radioEnd), ctx2);
+  vm.runInContext(preloadSrc.slice(optStart, optEnd), ctx2);
+  vm.runInContext(preloadSrc.slice(decStart, decEnd), ctx2);
+  vm.runInContext(preloadSrc.slice(resStart, resEnd), ctx2);
+
+  // 3AP-3: Unhydrated ownedUserCollection = [] must NOT auto-pick options[0]
+  sb2.detectEvolveCard();
+  assert.strictEqual(autoClicksUnhydrated, 0, '3AP-3: Unhydrated preload collection must NOT auto-click options[0]');
+
+  // 3AP-4: Shared-target back-to-back auto-evolve protection (3 Pikachu forms -> Alolan Raichu, Raichu already owned)
+  const sentPika = [];
+  const schedPika = [];
+  const autoCheckP = makeElAP();
+  autoCheckP.checked = true;
+  const sbP = {
+    Math, Date, JSON, Set, Array, String, Number, Boolean, Object, RegExp, URL, console,
+    fs: { writeFileSync: () => {} },
+    getWritableDataPath: (f) => f,
+    syncUserCollectionToGuest: () => {},
+    refreshCandidateListsCache: () => {},
+    updateRosterModeUI: () => {},
+    delugeView: { send: (ch, p) => sentPika.push({ ch, p }), isLoading: () => false },
+    activeAiBattleData: null, activeEvolveCardData: null,
+    cachedEvolveReadyList: [], cachedBoxMovesList: [], cachedMegaList: [], selectedEvoPoke: null,
+    currentCollection: [
+      { id: 's1M66N', name: 'Pikachu (Rock Star)', variant: 'Normal', level: 100, canEvolve: true },
+      { id: 'yG17yB', name: 'Pikachu', variant: 'Normal', level: 100, canEvolve: true },
+      { id: 'srVN74', name: 'Pikachu (Pop Star)', variant: 'Normal', level: 100, canEvolve: true },
+      { id: '5NqLC7', name: 'Raichu', variant: 'Normal', level: 100, canEvolve: false }
+    ],
+    currentEvoFilter: 'UNIQUE', currentEvoSearch: '',
+    evolutionEngine, teamEngine,
+    aiAssistant: {
+      analyzeEvolutionPath: (n, c) => evolutionEngine.analyzeEvolutionPath(n, c),
+      getOptimalMoves: (n) => evolutionEngine.recommendOptimalMoves(n, [], sbP.currentCollection)
+    },
+    getBaseSpecies: (n) => teamEngine.getBaseSpecies(n),
+    aiBattleOpponentBadge: makeElAP(), aiStatusChip: makeElAP(), aiTacticalBriefing: makeElAP(),
+    aiInstantActionSlot: makeElAP(), evoReadyList: makeElAP(),
+    evoCountUnique: makeElAP(), evoCountMegas: makeElAP(), evoCountAll: makeElAP(), evoCountBlocked: makeElAP(),
+    evoListHeaderTitle: makeElAP(), evoReadyCountBadge: makeElAP(),
+    evoAutoCheck: autoCheckP, evoAutoLabel: makeElAP(),
+    aiAssistantModal: { style: { display: 'flex' } },
+    candidateListsCache: { gmaxLastDisplayedId: null },
+    isUnlockChallengeActive: false, isCaptchaAlarmActive: false,
+    escapeHtml: (s) => String(s || ''),
+    document: { createElement: () => makeElAP(), getElementById: () => null, querySelectorAll: () => [] },
+    updateStatus: () => {}, appendAiChatMessage: () => {},
+    setTimeout: (fn) => { schedPika.push(fn); return schedPika.length; },
+    clearTimeout: () => {}
+  };
+  vm.runInNewContext(evoUiSrc, sbP);
+  sbP.renderEvolutionDecisionMakerUI();
+  assert(sbP.startAutoEvolveCycle({ pokemonId: 's1M66N', name: 'Pikachu (Rock Star)', targetBranch: 'Alolan Raichu', level: 100 }), '3AP-4: start auto cycle for s1M66N');
+  sbP.handleEvolveCardDetected({
+    isOpen: true, isComplete: true, isGmax: false,
+    fromPokemon: 'Pikachu', toPokemon: 'Alolan Raichu',
+    message: 'Pikachu evolved into Alolan Raichu!'
+  });
+  while (schedPika.length > 0) schedPika.shift()();
+  const s1After = sbP.currentCollection.find(p => p.id === 's1M66N');
+  assert(s1After && s1After.name === 'Alolan Raichu', '3AP-4: s1M66N must be mutated immediately to Alolan Raichu in currentCollection');
+  assert.strictEqual(sbP.getNextAllowableEvolvePokemon({ id: 's1M66N', name: 'Alolan Raichu' }), null, '3AP-4: yG17yB and srVN74 must be skipped now that Alolan Raichu and Raichu are both owned');
+  assert(!sentPika.some(m => m.ch === 'trigger-evolve-pokemon'), '3AP-4: Must NOT trigger another Pikachu after Alolan Raichu is owned');
+
+  (async () => {
+    await listenersY['submit-modal-evolve']({}, { targetBranch: 'Metallic Hisuian Samurott' });
+    await listenersY['submit-modal-evolve']({}, { targetBranch: 'Metallic Samurott' });
+    assert.strictEqual(evolveClicksY, 0, '3AP-1: submit-modal-evolve MUST block both mismatched Hisuian and owned Samurott on hidden-input form');
+    assert(hostMsgsY.length >= 2 && hostMsgsY.every(m => m.ch === 'evolve-card-detected'), '3AP-1: Must emit evolve-card-detected back to host when blocking');
+
+    // Hydrate sb2 with Metallic Samurott owned, verify Hisuian branch selects radio 2 and is NOT blocked by options[0]
+    sb2.ownedUserCollection = ownedY;
+    sb2.window.__delugeLastEvoAutoPickSig = '';
+    await listeners2['submit-modal-evolve']({}, { targetBranch: 'Metallic Hisuian Samurott' });
+    assert.strictEqual(evolveClicks2, 1, '3AP-2: Metallic Hisuian Samurott MUST submit when only Metallic Samurott is owned');
+    assert.deepStrictEqual(checkedAtSubmit2, { sam: false, his: true }, '3AP-2: Must strictly check Metallic Hisuian Samurott radio');
+
+    console.log('[PASS] Evolution Duplicate Firewall (Hidden poketoevolve, Regional Parity, Unhydrated Guard & Shared-Target Protection) verified.');
+  })().catch(err => {
+    console.error('[FAIL] TEST 3AP async error:', err);
+    process.exit(1);
+  });
+}
+
+// 3AQ: End-to-End Purple-Banner Immunity, Persistent actualEvoTargets/pokedexCaughtTargets, End-of-Queue Dismissal & Step-2 Firewall
+console.log('\n--- TEST 3AQ: Purple-Banner Immunity, Persistent Evolve Metadata, Blocked-Tail Dismissal & Step-2 Firewall ---');
+{
+  const vm = require('vm');
+  const evolutionEngine = require('./evolution_engine');
+  const teamEngine = require('./team_engine');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+  const evoUiSrc = fs.readFileSync(path.join(__dirname, 'evolution_ui.js'), 'utf8');
+
+  const parseOptStart = preloadSrc.indexOf('function parseEvolveOptionLabelAndReq(');
+  const parseOptEnd = preloadSrc.indexOf('\nfunction inspectPokeballImgElement(', parseOptStart);
+  const helperStart = preloadSrc.indexOf('function findModalEvolveButton(');
+  const helperEnd = preloadSrc.indexOf('\nfunction isModalElementOpen(', helperStart);
+  const radioStart = preloadSrc.indexOf('function getRadioOptionText(');
+  const radioEnd = preloadSrc.indexOf('\nasync function humanClickElementVerified(', radioStart);
+  const optStart = preloadSrc.indexOf('function buildPreloadEvolveOption(');
+  const optEnd = preloadSrc.indexOf('\nfunction detectEvolveCard(', optStart);
+  const decStart = preloadSrc.indexOf('function detectEvolveCard(');
+  const decEnd = preloadSrc.indexOf('\nfunction syncEvolveCardState(', decStart);
+  const resStart = preloadSrc.indexOf('function resolveActiveEvolveContainer(');
+  const resEnd = preloadSrc.indexOf("\nipcRenderer.on('apply-recommended-moves-and-submit'", resStart);
+  const step2Start = preloadSrc.indexOf("ipcRenderer.on('apply-recommended-moves-and-submit'");
+  const step2End = preloadSrc.indexOf("\nipcRenderer.on('close-modal-and-refresh'", step2Start);
+  assert(
+    parseOptStart !== -1 && helperStart !== -1 && radioStart !== -1 && optStart !== -1 &&
+    decStart !== -1 && resStart !== -1 && step2Start !== -1 && step2End !== -1,
+    '3AQ: required game-preload.js sections must exist'
+  );
+
+  // 3AQ-1: Scyther (5NqzsD) 0-radio page with NO hidden input + purple banner "A base-forme or female Scyther evolves into Scizor."
+  const scyOwned = [
+    { id: 'kl1', name: 'Kleavor', variant: 'Normal', level: 100 },
+    { id: 'ms1', name: 'Ghostly Mega Scizor', variant: 'Ghostly', level: 100 }
+  ];
+  const scyForm = {
+    tagName: 'FORM', style: { display: 'block' },
+    textContent: 'Your level 100 Scyther can evolve into the following.\nKleavor ( using Black Augurite )\nEvolutionary items will be automatically purchased and used at the time of evolution for the cost of 2,500\nA base-forme or female Scyther evolves into Scizor.\nEvolve',
+    getAttribute: () => null, hasAttribute: () => false, classList: { contains: () => false },
+    querySelector: () => null,
+    querySelectorAll: () => []
+  };
+  const scySb = {
+    console, Promise, Array, String, Boolean, Number, RegExp, Object, Date, Set,
+    setTimeout: (fn) => { fn(); return 1; }, clearTimeout: () => {},
+    sessionStorage: { removeItem: () => {}, getItem: () => null, setItem: () => {} },
+    window: {
+      location: { pathname: '/pokemon/evolve/5NqzsD', href: 'https://www.delugerpg.com/pokemon/evolve/5NqzsD' },
+      __delugeLastEvoAutoPickSig: '', __delugeInsufficientDataRecoveredId: ''
+    },
+    document: {
+      body: { offsetWidth: 1200, textContent: scyForm.textContent },
+      getElementById: (id) => (id === 'content' ? scyForm : null),
+      querySelector: (sel) => (sel && sel.includes('form[action*="evolve"') && !sel.includes('poketoevolve') && !sel.includes('uniqid') ? scyForm : null),
+      querySelectorAll: () => []
+    },
+    ownedUserCollection: scyOwned,
+    isModalElementOpen: (el) => Boolean(el && el.style && el.style.display !== 'none'),
+    getEvolveOptionCaughtIndicator: () => ({ hasCaughtIcon: true, statusText: 'Red Pokeball indicator' }),
+    evaluateOwnershipAndMegaEquivalence: (n, v) => evolutionEngine.evaluateOwnershipAndMegaEquivalence(n, scyOwned, v),
+    isPreloadActualMega: (n) => /\bMega\s+/i.test(String(n || '')),
+    isPreloadAlreadyGmax: (p) => /\bG-?Max\b/i.test(String((p && p.name) || p || '')),
+    dispatchHumanClick: () => {},
+    lastClickedPokemonInfo: null, lastEvolveAttemptPokemonId: ''
+  };
+  const scyCtx = vm.createContext(scySb);
+  vm.runInContext(preloadSrc.slice(parseOptStart, parseOptEnd), scyCtx);
+  vm.runInContext(preloadSrc.slice(optStart, optEnd), scyCtx);
+  vm.runInContext(preloadSrc.slice(decStart, decEnd), scyCtx);
+  const scyCard = scySb.detectEvolveCard();
+  assert(scyCard && scyCard.isOpen && Array.isArray(scyCard.options), '3AQ-1: detectEvolveCard must parse Scyther card');
+  assert.strictEqual(scyCard.options.length, 1, '3AQ-1: Purple banner MUST NOT create a second option');
+  assert.strictEqual(scyCard.options[0].fullName, 'Kleavor', '3AQ-1: Single option must be Kleavor');
+  assert.strictEqual(scyCard.pokemonId, '5NqzsD', '3AQ-1: Branch card must include pokemonId 5NqzsD');
+
+  // Test purple banner directly without "Evolutionary items" line either (level-up forme banner case like Goomy)
+  scyForm.textContent = 'Your level 100 Ghostly Goomy can evolve into the following.\nAn alternate-forme Goomy evolves into Hisuian Sliggoo.\nGhostly Sliggoo\nEvolve';
+  scySb.document.body.textContent = scyForm.textContent;
+  scySb.window.location.pathname = '/pokemon/evolve/rjFFj';
+  const goomyCard = scySb.detectEvolveCard();
+  assert(goomyCard && goomyCard.options.length === 1 && goomyCard.options[0].fullName === 'Ghostly Sliggoo', '3AQ-1: Must skip purple banner even without Evolutionary items banner');
+
+  // 3AQ-1 & 3AQ-2: evolution_ui persists actualEvoTargets & pokedexCaughtTargets on 5NqzsD, survives Scan Box clear, and dismisses blocked modal at queue end
+  const sentAQ = [];
+  const schedAQ = [];
+  const makeElAQ = () => ({
+    style: {}, textContent: '', innerHTML: '', className: '', children: [], checked: false, disabled: false,
+    _listeners: {},
+    addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); },
+    click() { (this._listeners.click || []).forEach(fn => fn()); },
+    appendChild(c) { this.children.push(c); },
+    setAttribute() {}, getAttribute() { return ''; },
+    querySelector() { return null; }, querySelectorAll() { return []; }
+  });
+  const autoCheckAQ = makeElAQ();
+  autoCheckAQ.checked = true;
+  const badgeAQ = makeElAQ();
+  const chipAQ = makeElAQ();
+  const sbAQ = {
+    Math, Date, JSON, Set, Array, String, Number, Boolean, Object, RegExp, URL, console,
+    fs: { writeFileSync: () => {} },
+    getWritableDataPath: (f) => f,
+    syncUserCollectionToGuest: () => {},
+    refreshCandidateListsCache: () => {},
+    updateRosterModeUI: () => {},
+    delugeView: { send: (ch, p) => sentAQ.push({ ch, p }), isLoading: () => false },
+    activeAiBattleData: null, activeEvolveCardData: null,
+    cachedEvolveReadyList: [], cachedBoxMovesList: [], cachedMegaList: [], selectedEvoPoke: null,
+    currentCollection: [
+      { id: '5NqzsD', name: 'Scyther', variant: 'Normal', level: 100, canEvolve: true },
+      { id: 'kl1', name: 'Kleavor', variant: 'Normal', level: 100, canEvolve: false }
+    ],
+    currentEvoFilter: 'UNIQUE', currentEvoSearch: '',
+    evolutionEngine, teamEngine,
+    aiAssistant: {
+      analyzeEvolutionPath: (n, c) => evolutionEngine.analyzeEvolutionPath(n, c),
+      getOptimalMoves: (n) => evolutionEngine.recommendOptimalMoves(n, [], sbAQ.currentCollection)
+    },
+    getBaseSpecies: (n) => teamEngine.getBaseSpecies(n),
+    aiBattleOpponentBadge: badgeAQ, aiStatusChip: chipAQ, aiTacticalBriefing: makeElAQ(),
+    aiInstantActionSlot: makeElAQ(), evoReadyList: makeElAQ(),
+    evoCountUnique: makeElAQ(), evoCountMegas: makeElAQ(), evoCountAll: makeElAQ(), evoCountBlocked: makeElAQ(),
+    evoListHeaderTitle: makeElAQ(), evoReadyCountBadge: makeElAQ(),
+    evoAutoCheck: autoCheckAQ, evoAutoLabel: makeElAQ(),
+    aiAssistantModal: { style: { display: 'flex' } },
+    candidateListsCache: { gmaxLastDisplayedId: null },
+    isUnlockChallengeActive: false, isCaptchaAlarmActive: false,
+    escapeHtml: (s) => String(s || ''),
+    document: { createElement: () => makeElAQ(), getElementById: () => null, querySelectorAll: () => [] },
+    updateStatus: () => {}, appendAiChatMessage: () => {},
+    setTimeout: (fn) => { schedAQ.push(fn); return schedAQ.length; },
+    clearTimeout: () => {}
+  };
+  vm.runInNewContext(evoUiSrc, sbAQ);
+  sbAQ.renderEvolutionDecisionMakerUI();
+  assert(sbAQ.startAutoEvolveCycle({ pokemonId: '5NqzsD', name: 'Scyther', targetBranch: 'Scizor', level: 100 }), '3AQ-2: start auto cycle for final blocked 5NqzsD');
+  sbAQ.handleEvolveCardDetected(scyCard);
+  while (schedAQ.length > 0) schedAQ.shift()();
+  const scyEntry = sbAQ.currentCollection.find(p => p.id === '5NqzsD');
+  assert.deepStrictEqual(Array.from(scyEntry.actualEvoTargets), ['Kleavor'], '3AQ-1: actualEvoTargets must persist as [Kleavor]');
+  assert.deepStrictEqual(Array.from(scyEntry.pokedexCaughtTargets), ['Kleavor'], '3AQ-1: pokedexCaughtTargets must persist as [Kleavor]');
+  // Even after clearing in-RAM disregard Sets (like Scan Box / app restart), evolution_engine must mark 5NqzsD non-allowable
+  const readyAfterScan = evolutionEngine.getEvolveReadyPokemon([
+    { id: '5NqzsD', name: 'Scyther', variant: 'Normal', level: 100, canEvolve: true, actualEvoTargets: ['Kleavor'], pokedexCaughtTargets: ['Kleavor'] }
+  ]);
+  assert(readyAfterScan.length === 1 && readyAfterScan[0].hasUnique === false, '3AQ-1: 5NqzsD must stay excluded (hasUnique=false) even without Kleavor/Scizor in box thanks to persisted pokedexCaughtTargets & actualEvoTargets');
+  assert(sentAQ.some(m => m.ch === 'close-modal-and-refresh'), '3AQ-2: Blocked final queue item must send close-modal-and-refresh');
+  assert.strictEqual(sbAQ.activeEvolveCardData, null, '3AQ-2: activeEvolveCardData must be cleared at blocked queue end');
+  assert.strictEqual(badgeAQ.textContent, 'No Pending Evolutions', '3AQ-2: Badge must reset to No Pending Evolutions');
+  assert.strictEqual(chipAQ.textContent, 'All Clear', '3AQ-2: Chip must reset to All Clear');
+
+  // 3AQ-3: Step-2 /pokemon/evolve/changeattacks hard duplicate firewall (both UI & preload)
+  const ownedGoo = [{ id: 'yyYkBd', name: 'Ghostly Sliggoo', variant: 'Ghostly', level: 100 }];
+  const hTarget = { type: 'hidden', name: 'poketoevolve', value: 'Ghostly Sliggoo' };
+  const hUniq = { type: 'hidden', name: 'uniqid', value: 'rjFFj' };
+  const cb1 = { type: 'checkbox', checked: true, value: '34', nextSibling: { nodeType: 3, nodeValue: 'Body Slam', nextSibling: null } };
+  const submitBtnGoo = { tagName: 'INPUT', type: 'submit', value: 'Evolve', textContent: '', closest: () => gooForm };
+  const gooForm = {
+    tagName: 'FORM', style: { display: 'block' },
+    textContent: 'Choose any four attacks to keep',
+    getAttribute: () => null, hasAttribute: () => false, classList: { contains: () => false },
+    querySelector: (sel) => {
+      if (sel && sel.includes('poketoevolve')) return hTarget;
+      if (sel && sel.includes('uniqid')) return hUniq;
+      if (sel && sel.includes('checkbox')) return cb1;
+      return null;
+    },
+    querySelectorAll: (sel) => {
+      if (sel && sel.includes('checkbox')) return [cb1];
+      if (sel && sel.includes('submit')) return [submitBtnGoo];
+      return [];
+    }
+  };
+  let gooClicks = 0;
+  const gooListeners = {};
+  const gooSb = {
+    console, Promise, Array, String, Boolean, Number, RegExp, Object, Date, Set,
+    Event: function (t) { this.type = t; },
+    setTimeout: (fn) => { fn(); return 1; }, clearTimeout: () => {},
+    sessionStorage: { removeItem: () => {}, getItem: () => null, setItem: () => {} },
+    window: { location: { pathname: '/pokemon/evolve/changeattacks', href: 'https://www.delugerpg.com/pokemon/evolve/changeattacks' } },
+    document: {
+      body: { offsetWidth: 1200, textContent: gooForm.textContent },
+      getElementById: (id) => (id === 'content' ? gooForm : null),
+      querySelector: (sel) => {
+        if (sel && sel.includes('poketoevolve')) return hTarget;
+        if (sel && sel.includes('uniqid')) return hUniq;
+        if (sel && sel.includes('form[action*="evolve"')) return gooForm;
+        return null;
+      },
+      querySelectorAll: (sel) => (sel && sel.includes('checkbox') ? [cb1] : (sel && sel.includes('submit') ? [submitBtnGoo] : []))
+    },
+    ipcRenderer: { on: (ch, fn) => { gooListeners[ch] = fn; }, sendToHost: () => {} },
+    ownedUserCollection: ownedGoo,
+    isModalElementOpen: (el) => Boolean(el && el.style && el.style.display !== 'none'),
+    extractMoveNameFromCheckbox: () => 'Body Slam',
+    getEvolveOptionCaughtIndicator: () => ({ hasCaughtIcon: false, statusText: '' }),
+    evaluateOwnershipAndMegaEquivalence: (n, v) => evolutionEngine.evaluateOwnershipAndMegaEquivalence(n, ownedGoo, v),
+    isPreloadActualMega: (n) => /\bMega\s+/i.test(String(n || '')),
+    isPreloadAlreadyGmax: (p) => /\bG-?Max\b/i.test(String((p && p.name) || p || '')),
+    applyModalMoveCheckboxes: async () => true,
+    humanClickElementVerified: async (el) => { if (el === submitBtnGoo) gooClicks++; return true; },
+    dispatchHumanClick: () => {},
+    getGaussianDelay: () => 0,
+    syncEvolveCardState: () => {},
+    autoSyncCurrentPokemonPage: () => {},
+    lastClickedPokemonInfo: null, lastEvolveAttemptPokemonId: ''
+  };
+  const gooCtx = vm.createContext(gooSb);
+  vm.runInContext(preloadSrc.slice(parseOptStart, parseOptEnd), gooCtx);
+  vm.runInContext(preloadSrc.slice(helperStart, helperEnd), gooCtx);
+  vm.runInContext(preloadSrc.slice(radioStart, radioEnd), gooCtx);
+  vm.runInContext(preloadSrc.slice(optStart, optEnd), gooCtx);
+  vm.runInContext(preloadSrc.slice(decStart, decEnd), gooCtx);
+  vm.runInContext(preloadSrc.slice(resStart, resEnd), gooCtx);
+  vm.runInContext(preloadSrc.slice(step2Start, step2End), gooCtx);
+
+  const gooCard = gooSb.detectEvolveCard();
+  assert(gooCard && gooCard.isMoveSelection === true, '3AQ-3: Must detect Step-2 move selection card');
+  assert.strictEqual(gooCard.poketoevolve, 'Ghostly Sliggoo', '3AQ-3: Must extract authoritative poketoevolve');
+  assert.strictEqual(gooCard.targetPokemon, 'Ghostly Sliggoo', '3AQ-3: targetPokemon must use hidden poketoevolve');
+  assert.strictEqual(gooCard.pokemonId, 'rjFFj', '3AQ-3: Must extract authoritative uniqid rjFFj');
+
+  // UI Step-2 firewall blocks Ghostly Sliggoo and dismisses modal at queue end
+  sentAQ.length = 0;
+  sbAQ.currentCollection = [
+    { id: 'rjFFj', name: 'Ghostly Goomy', variant: 'Ghostly', level: 100, canEvolve: true },
+    { id: 'yyYkBd', name: 'Ghostly Sliggoo', variant: 'Ghostly', level: 100, canEvolve: false }
+  ];
+  sbAQ.renderEvolutionDecisionMakerUI({ skipActiveCardReentry: true });
+  assert(sbAQ.startAutoEvolveCycle({ pokemonId: 'rjFFj', name: 'Ghostly Goomy', targetBranch: 'Ghostly Hisuian Sliggoo', level: 100 }), '3AQ-3: start auto cycle for rjFFj');
+  sbAQ.handleEvolveCardDetected(gooCard);
+  while (schedAQ.length > 0) schedAQ.shift()();
+  assert(!sentAQ.some(m => m.ch === 'apply-recommended-moves-and-submit'), '3AQ-3: Host UI MUST block apply-recommended-moves-and-submit for duplicate Ghostly Sliggoo');
+  assert(sentAQ.some(m => m.ch === 'close-modal-and-refresh'), '3AQ-3: Must dismiss blocked Step-2 modal when no next Pokemon exists');
+
+  (async () => {
+    await gooListeners['apply-recommended-moves-and-submit']({}, { recommendedMoves: ['Body Slam'], targetPokemon: 'Ghostly Sliggoo' });
+    assert.strictEqual(gooClicks, 0, '3AQ-3: Preload apply-recommended-moves-and-submit MUST refuse clicking Evolve when poketoevolve is owned');
+    console.log('[PASS] Purple-Banner Immunity, Persistent Evolve Metadata, Blocked-Tail Dismissal & Step-2 Firewall verified.');
+  })().catch(err => {
+    console.error('[FAIL] TEST 3AQ async error:', err);
+    process.exit(1);
+  });
+}
+
+// 3AR: Duplicates List GUI, Canonical Grouping, Webview Actions & Live Release Reconciliation
+console.log('\n--- TEST 3AR: Duplicates List GUI, Canonical Grouping, Webview Actions & Release Reconciliation ---');
+{
+  const vm = require('vm');
+  const evolutionEngine = require('./evolution_engine');
+  const teamEngine = require('./team_engine');
+  const evoUiSrc = fs.readFileSync(path.join(__dirname, 'evolution_ui.js'), 'utf8');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+
+  // 3AR-1: Canonical duplicate grouping (zero false positives on formes, regional forms, Mega X/Y)
+  const testCol = [
+    { id: 'yG1Frn', name: 'Metallic Samurott', variant: 'Metallic', level: 100, exp: '100,000', moves: [{ name: 'Hydro Pump', type: 'Water' }], inTeam: false, canEvolve: false },
+    { id: 'j79Tkc', name: 'Metallic Samurott', variant: 'Metallic', level: 100, exp: '100,000', moves: [{ name: 'Hydro Pump', type: 'Water' }], inTeam: false, canEvolve: false },
+    { id: 'rjFFj', name: 'Ghostly Sliggoo', variant: 'Ghostly', level: 100, exp: '100,000', moves: [{ name: 'Dragon Pulse', type: 'Dragon' }], inTeam: false, canEvolve: true },
+    { id: 'yyYkBd', name: 'Ghostly Sliggoo', variant: 'Ghostly', level: 100, exp: '100,000', moves: [{ name: 'Dragon Pulse', type: 'Dragon' }], inTeam: true, canEvolve: true },
+    { id: 'arc1', name: 'Arceus (Steel)', variant: 'Normal', level: 100 },
+    { id: 'arc2', name: 'Arceus (Dark)', variant: 'Normal', level: 100 },
+    { id: 'sam1', name: 'Samurott', variant: 'Normal', level: 100 },
+    { id: 'sam2', name: 'Hisuian Samurott', variant: 'Normal', level: 100 },
+    { id: 'mcx', name: 'Mega Charizard X', variant: 'Normal', level: 100 },
+    { id: 'mcy', name: 'Mega Charizard Y', variant: 'Normal', level: 100 }
+  ];
+  const groups = evolutionEngine.getDuplicatePokemonGroups(testCol);
+  assert.strictEqual(groups.length, 2, '3AR-1: Must find exactly 2 duplicate groups (0 false positives on formes/regionals/Mega X-Y)');
+  const totalExtra = groups.reduce((s, g) => s + g.extraCount, 0);
+  assert.strictEqual(totalExtra, 2, '3AR-1: Must report exactly 2 extra copies total');
+  const sligGroup = groups.find(g => /sliggoo/i.test(g.displayName));
+  const samGroup = groups.find(g => /samurott/i.test(g.displayName));
+  assert(sligGroup && samGroup, '3AR-1: Must include both Ghostly Sliggoo and Metallic Samurott groups');
+  assert.strictEqual(sligGroup.copies[0].id, 'yyYkBd', '3AR-1: inTeam copy yyYkBd must be ranked first (KEEP)');
+  assert.strictEqual(sligGroup.copies[0].dupeRole, 'KEEP', '3AR-1: yyYkBd must be tagged KEEP');
+  assert.strictEqual(sligGroup.copies[1].id, 'rjFFj', '3AR-1: non-team copy rjFFj must be ranked EXTRA');
+  assert.strictEqual(sligGroup.copies[1].dupeRole, 'EXTRA', '3AR-1: rjFFj must be tagged EXTRA');
+
+  // 3AR-2: evolution_ui.js DUPES filter tab, Active Decision buttons, inTeam guard, Evolve visibility & IPC payloads
+  const sentAR = [];
+  const makeElAR = (tag) => {
+    let _inner = '';
+    const el = {
+      tagName: (tag || 'DIV').toUpperCase(),
+      id: '', className: '', textContent: '', value: '',
+      get innerHTML() { return _inner; },
+      set innerHTML(v) { _inner = String(v); if (_inner === '') this.children = []; },
+      disabled: false, checked: false, style: {}, children: [], attrs: {},
+      isConnected: true,
+      _listeners: {},
+      addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); },
+      click() { if (!this.disabled) (this._listeners.click || []).forEach(fn => fn({ stopPropagation() {}, preventDefault() {} })); },
+      appendChild(c) { this.children.push(c); return c; },
+      setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') this.id = String(v); },
+      getAttribute(k) { return this.attrs[k] || ''; },
+      querySelector(sel) {
+        const list = this.querySelectorAll(sel);
+        return list.length > 0 ? list[0] : null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (node) => {
+          if (!node || !Array.isArray(node.children)) return;
+          for (const ch of node.children) {
+            if (!ch) continue;
+            if (sel.startsWith('#') && ch.id === sel.slice(1)) out.push(ch);
+            else if (sel.startsWith('.') && String(ch.className || '').split(/\s+/).includes(sel.slice(1))) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return out;
+      }
+    };
+    return el;
+  };
+  const slotAR = makeElAR('div');
+  const dupesBtnAR = makeElAR('button');
+  const dupesCountAR = makeElAR('span');
+  const badgeAR = makeElAR('span');
+  const chipAR = makeElAR('span');
+  const listAR = makeElAR('div');
+  const hdrTitleAR = makeElAR('span');
+  const countBadgeAR = makeElAR('span');
+
+  const sbAR = {
+    Math, Date, JSON, Set, Array, String, Number, Boolean, Object, RegExp, URL, console,
+    navigator: { clipboard: { writeText: async () => {} } },
+    delugeView: { send: (ch, p) => sentAR.push({ ch, p }), isLoading: () => false },
+    activeAiBattleData: null, activeEvolveCardData: null,
+    cachedEvolveReadyList: [], cachedBoxMovesList: [], cachedMegaList: [], selectedEvoPoke: null,
+    currentCollection: testCol,
+    currentEvoFilter: 'UNIQUE', currentEvoSearch: '',
+    evolutionEngine, teamEngine,
+    aiAssistant: {
+      analyzeEvolutionPath: (n, c) => evolutionEngine.analyzeEvolutionPath(n, c),
+      getOptimalMoves: (n) => evolutionEngine.recommendOptimalMoves(n, [], testCol)
+    },
+    getBaseSpecies: (n) => teamEngine.getBaseSpecies(n),
+    aiBattleOpponentBadge: badgeAR, aiStatusChip: chipAR, aiTacticalBriefing: makeElAR('div'),
+    aiInstantActionSlot: slotAR, evoReadyList: listAR,
+    evoCountUnique: makeElAR('span'), evoCountMegas: makeElAR('span'),
+    evoCountAll: makeElAR('span'), evoCountBlocked: makeElAR('span'),
+    evoCountDupes: dupesCountAR, evoFilterUniqueBtn: makeElAR('button'),
+    evoFilterMegasBtn: makeElAR('button'), evoFilterAllBtn: makeElAR('button'),
+    evoFilterBlockedBtn: makeElAR('button'), evoFilterDupesBtn: dupesBtnAR,
+    evoListHeaderTitle: hdrTitleAR, evoReadyCountBadge: countBadgeAR,
+    evoAutoCheck: makeElAR('input'), evoAutoLabel: makeElAR('label'),
+    aiAssistantModal: { style: { display: 'flex' } },
+    escapeHtml: (s) => String(s || ''),
+    document: { createElement: (t) => makeElAR(t), getElementById: () => null, querySelectorAll: () => [] },
+    updateStatus: () => {}, appendAiChatMessage: () => {},
+    setTimeout: () => 1, clearTimeout: () => {}
+  };
+  vm.runInNewContext(evoUiSrc, sbAR);
+  sbAR.setEvoFilter('DUPES');
+  assert.strictEqual(dupesCountAR.textContent, '2', '3AR-2: #evoCountDupes must show 2 extra duplicates');
+  assert.strictEqual(hdrTitleAR.textContent, 'Duplicate Box Pokemon', '3AR-2: Header title must update in DUPES mode');
+  assert.strictEqual(countBadgeAR.textContent, '2 Extra (2 Groups)', '3AR-2: Badge must show 2 Extra (2 Groups)');
+
+  // Check Ghostly Sliggoo EXTRA copy (rjFFj, canEvolve=true, inTeam=false)
+  sbAR.selectDuplicatePokemon(sligGroup, sligGroup.copies[1]);
+  assert.strictEqual(slotAR.querySelector('#dupeReleaseBtn').disabled, false, '3AR-2: Release must be enabled for non-team EXTRA copy');
+  assert.strictEqual(slotAR.querySelector('#dupeTradeBtn').disabled, false, '3AR-2: Trade must be enabled for non-team EXTRA copy');
+  assert(slotAR.querySelector('#dupeEvolveBtn'), '3AR-2: Evolve button must be shown when canEvolve is true');
+  sentAR.length = 0;
+  slotAR.querySelector('#dupeLocateBtn').click();
+  slotAR.querySelector('#dupeTradeBtn').click();
+  slotAR.querySelector('#dupeQuickTradeBtn').click();
+  slotAR.querySelector('#dupeReleaseBtn').click();
+  slotAR.querySelector('#dupeEvolveBtn').click();
+  slotAR.querySelector('#dupeMovesBtn').click();
+  assert(sentAR.some(m => m.ch === 'trigger-duplicate-box-action' && m.p.action === 'locate' && m.p.pokemonId === 'rjFFj'), '3AR-2: Locate must emit locate IPC');
+  assert(sentAR.some(m => m.ch === 'trigger-duplicate-box-action' && m.p.action === 'trade' && m.p.pokemonId === 'rjFFj'), '3AR-2: Trade must emit trade IPC');
+  assert(sentAR.some(m => m.ch === 'trigger-duplicate-box-action' && m.p.action === 'quicktrade' && m.p.pokemonId === 'rjFFj'), '3AR-2: Q-Trade must emit quicktrade IPC');
+  assert(sentAR.some(m => m.ch === 'trigger-duplicate-box-action' && m.p.action === 'release' && m.p.pokemonId === 'rjFFj'), '3AR-2: Release must emit release IPC');
+  assert(sentAR.some(m => m.ch === 'trigger-evolve-pokemon' && m.p.pokemonId === 'rjFFj'), '3AR-2: Evolve must emit trigger-evolve-pokemon IPC');
+  assert(sentAR.some(m => m.ch === 'trigger-change-attack' && m.p.pokemonId === 'rjFFj'), '3AR-2: Moves must emit trigger-change-attack IPC');
+
+  // Check inTeam KEEP copy (yyYkBd) disables Trade/Q-Trade/Release
+  sbAR.selectDuplicatePokemon(sligGroup, sligGroup.copies[0]);
+  assert.strictEqual(slotAR.querySelector('#dupeTradeBtn').disabled, true, '3AR-2: Trade must be disabled for inTeam copy');
+  assert.strictEqual(slotAR.querySelector('#dupeQuickTradeBtn').disabled, true, '3AR-2: Q-Trade must be disabled for inTeam copy');
+  assert.strictEqual(slotAR.querySelector('#dupeReleaseBtn').disabled, true, '3AR-2: Release must be disabled for inTeam copy');
+
+  // Check Metallic Samurott copy (canEvolve=false) omits Evolve button
+  sbAR.selectDuplicatePokemon(samGroup, samGroup.copies[0]);
+  assert.strictEqual(slotAR.querySelector('#dupeEvolveBtn'), null, '3AR-2: Evolve button must be omitted when canEvolve is false');
+
+  // 3AR-3: game-preload.js trigger-duplicate-box-action navigation & release confirmation watcher
+  const dupActStart = preloadSrc.indexOf('function checkPendingBoxLocate(');
+  const dupActEnd = preloadSrc.indexOf('\nlet lastSyncedPokemonPageSig = null;', dupActStart);
+  assert(dupActStart !== -1 && dupActEnd !== -1, '3AR-3: duplicate box action helpers must exist in game-preload.js');
+  const pListeners = {};
+  const pSent = [];
+  const pStore = {};
+  let pHref = 'https://www.delugerpg.com/map';
+  let pBodyText = '';
+  const pSb = {
+    Date, JSON, String, Boolean, encodeURIComponent, RegExp,
+    sessionStorage: {
+      getItem: (k) => pStore[k] || null,
+      setItem: (k, v) => { pStore[k] = String(v); },
+      removeItem: (k) => { delete pStore[k]; }
+    },
+    window: { location: { pathname: '/map', get href() { return pHref; }, set href(v) { pHref = v; } } },
+    document: {
+      body: { get innerText() { return pBodyText; }, get textContent() { return pBodyText; } },
+      getElementById: () => null,
+      querySelector: () => null
+    },
+    ipcRenderer: {
+      on: (ch, fn) => { pListeners[ch] = fn; },
+      sendToHost: (ch, p) => { pSent.push({ ch, p }); }
+    },
+    checkHasCaptchaElement: () => false,
+    isElementVisible: () => true,
+    dispatchHumanClick: () => {}
+  };
+  vm.runInNewContext(preloadSrc.slice(dupActStart, dupActEnd), pSb);
+
+  pListeners['trigger-duplicate-box-action']({}, { action: 'locate', pokemonId: 'yG1Frn', name: 'Metallic Samurott' });
+  assert.strictEqual(pHref, '/pokemon/?do=search&filter=Metallic%20Samurott', '3AR-3: locate must search /pokemon/?do=search&filter=...');
+  assert(Boolean(pStore.deluge_pending_box_locate), '3AR-3: locate must record deluge_pending_box_locate');
+
+  pListeners['trigger-duplicate-box-action']({}, { action: 'trade', pokemonId: 'yG1Frn', name: 'Metallic Samurott' });
+  assert.strictEqual(pHref, '/pokemon/trade/yG1Frn', '3AR-3: trade must navigate to /pokemon/trade/yG1Frn');
+
+  pListeners['trigger-duplicate-box-action']({}, { action: 'quicktrade', pokemonId: 'yG1Frn', name: 'Metallic Samurott' });
+  assert.strictEqual(pHref, '/quicktrade/add/yG1Frn', '3AR-3: quicktrade must navigate to /quicktrade/add/yG1Frn');
+
+  pListeners['trigger-duplicate-box-action']({}, { action: 'release', pokemonId: 'yG1Frn', name: 'Metallic Samurott' });
+  assert.strictEqual(pHref, '/pokemon/release/yG1Frn', '3AR-3: release must navigate to /pokemon/release/yG1Frn');
+  assert(Boolean(pStore.deluge_pending_release_watch), '3AR-3: release must arm deluge_pending_release_watch');
+
+  pBodyText = 'Your Metallic Samurott has been released into the wild.';
+  pSb.checkPendingReleaseConfirmation();
+  assert.strictEqual(pStore.deluge_pending_release_watch, undefined, '3AR-3: release watch must clear once confirmed');
+  assert(pSent.some(m => m.ch === 'pokemon-box-entry-removed' && m.p.pokemonId === 'yG1Frn'), '3AR-3: must emit pokemon-box-entry-removed for yG1Frn');
+
+  console.log('[PASS] Duplicates List GUI, Canonical Grouping, Webview Actions & Release Reconciliation verified.');
+}
+
+// 3AS. Verify npm start launcher hardening (ELECTRON_RUN_AS_NODE stripping, root wrapper & app.js syntax)
+console.log('\n--- TEST 3AS: Startup Launcher Hardening & app.js Syntax Integrity ---');
+{
+  const startClient = require('./start_client.js');
+  assert.strictEqual(typeof startClient.buildCleanElectronEnv, 'function', '3AS-1: start_client.js must export buildCleanElectronEnv');
+  assert.strictEqual(typeof startClient.resolveElectronBinary, 'function', '3AS-1: start_client.js must export resolveElectronBinary');
+
+  const dirtyEnv = { ELECTRON_RUN_AS_NODE: '1', PATH: process.env.PATH || '', APPDATA: process.env.APPDATA || '' };
+  const cleanedEnv = startClient.buildCleanElectronEnv(dirtyEnv);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(cleanedEnv, 'ELECTRON_RUN_AS_NODE'), false, '3AS-1: buildCleanElectronEnv must strip ELECTRON_RUN_AS_NODE');
+  assert.strictEqual(dirtyEnv.ELECTRON_RUN_AS_NODE, '1', '3AS-1: buildCleanElectronEnv must not mutate input env');
+
+  const resolvedBin = startClient.resolveElectronBinary(cleanedEnv);
+  assert(typeof resolvedBin === 'string' && resolvedBin.length > 0, '3AS-1: resolveElectronBinary must return a non-empty binary path or command');
+  if (resolvedBin !== 'electron') {
+    assert(fs.existsSync(resolvedBin), '3AS-1: resolved Electron binary path must exist: ' + resolvedBin);
+  }
+
+  const desktopPkgRaw = fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8');
+  const desktopPkg = JSON.parse(desktopPkgRaw);
+  assert.strictEqual(desktopPkg.scripts && desktopPkg.scripts.start, 'node start_client.js', '3AS-2: desktop-client/package.json scripts.start must invoke node start_client.js');
+
+  const rootPkgPath = path.join(__dirname, '..', 'package.json');
+  assert(fs.existsSync(rootPkgPath), '3AS-2: root workspace package.json must exist');
+  const rootPkgRaw = fs.readFileSync(rootPkgPath, 'utf8');
+  for (let i = 0; i < rootPkgRaw.length; i++) {
+    if (rootPkgRaw.charCodeAt(i) > 127) {
+      throw new Error('3AS-2: Non-ASCII character found in root package.json at index ' + i);
+    }
+  }
+  const rootPkg = JSON.parse(rootPkgRaw);
+  assert.strictEqual(rootPkg.scripts && rootPkg.scripts.start, 'node desktop-client/start_client.js', '3AS-2: root package.json scripts.start must invoke node desktop-client/start_client.js');
+
+  const appJsSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const vmMod = require('vm');
+  new vmMod.Script(appJsSrc, { filename: 'app.js' });
+  assert(/^function handlePostCaptchaMapStopoverLoaded\(/m.test(appJsSrc), '3AS-3: app.js must define top-level handlePostCaptchaMapStopoverLoaded');
+  assert(/^function recordTrainingBattleEntryAttempt\(/m.test(appJsSrc), '3AS-3: app.js must define top-level recordTrainingBattleEntryAttempt');
+  assert(/^function startTrainingMapStopoverFromTrainers\(/m.test(appJsSrc), '3AS-3: app.js must define top-level startTrainingMapStopoverFromTrainers');
+
+  assert.strictEqual(typeof startClient.validateClientScriptSource, 'function', '3AS-4: start_client.js must export validateClientScriptSource');
+  assert.strictEqual(typeof startClient.ensureClientScriptsIntegrity, 'function', '3AS-4: start_client.js must export ensureClientScriptsIntegrity');
+
+  const truncRes = startClient.validateClientScriptSource('app.js', 'const x = 1;\n... [truncated for diff preview]');
+  assert.strictEqual(truncRes.valid, false, '3AS-4: validateClientScriptSource must reject IDE truncation markers');
+
+  const osMod = require('os');
+  const tmpBase = fs.mkdtempSync(path.join(osMod.tmpdir(), 'deluge-start-guard-'));
+  try {
+    const tmpClientDir = path.join(tmpBase, 'client');
+    const tmpCacheDir = path.join(tmpBase, 'cache');
+    fs.mkdirSync(tmpClientDir, { recursive: true });
+    const validAppSrc = 'function bootSmoke() { return 42; }\n';
+    const tmpAppPath = path.join(tmpClientDir, 'app.js');
+    fs.writeFileSync(tmpAppPath, validAppSrc, 'utf8');
+
+    const firstPass = startClient.ensureClientScriptsIntegrity({ clientDir: tmpClientDir, cacheDir: tmpCacheDir });
+    assert.strictEqual(firstPass.ok, true, '3AS-5: initial integrity seed must succeed');
+    assert.strictEqual(firstPass.cachedCount, 1, '3AS-5: initial integrity seed must cache app.js');
+
+    fs.writeFileSync(tmpAppPath, 'function broken() {\n... [truncated for diff preview]', 'utf8');
+    const repairPass = startClient.ensureClientScriptsIntegrity({ clientDir: tmpClientDir, cacheDir: tmpCacheDir });
+    assert.strictEqual(repairPass.ok, true, '3AS-5: repair pass must succeed from verified cache');
+    assert.strictEqual(repairPass.repaired.length, 1, '3AS-5: repair pass must report 1 repaired file');
+    assert.strictEqual(repairPass.repaired[0].fileName, 'app.js', '3AS-5: repaired file must be app.js');
+    assert.strictEqual(fs.readFileSync(tmpAppPath, 'utf8'), validAppSrc, '3AS-5: app.js must be restored byte-for-byte');
+  } finally {
+    try { fs.rmSync(tmpBase, { recursive: true, force: true }); } catch (_) {}
+  }
+
+  console.log('[PASS] Startup launcher hardening, root wrapper, self-healing cache guard, and app.js syntax integrity verified.');
+}
+
+// 3AT. Verify Training Mode retains same-carry-species trainees while prioritizing distinct species
+console.log('\n--- TEST 3AT: Training Mode Same-Carry-Species Trainee Retention ---');
+{
+  const vmMod = require('vm');
+  const teMod = require('./team_engine.js');
+  const gymsDb = JSON.parse(fs.readFileSync(path.join(__dirname, 'gym_leaders.json'), 'utf8'));
+  const acerola = (gymsDb.VIP_TRAINERS || []).find(g => g && /Acerola/i.test(g.name));
+  assert(acerola, '3AT-0: Acerola must exist in VIP_TRAINERS');
+
+  const appSrc3AT = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const fnStart = appSrc3AT.indexOf('function executeTeamBuild(');
+  const fnEnd = appSrc3AT.indexOf('function executePvPTeamBuild(');
+  assert(fnStart !== -1 && fnEnd > fnStart, '3AT-0: executeTeamBuild source block must be extractable');
+  const execBuildSrc = appSrc3AT.slice(fnStart, fnEnd);
+
+  const runTrainingBuild = (collection) => {
+    const sb = {
+      currentCollection: collection,
+      teamRosterMode: 'TRAINING',
+      teamPoolFilter: 'ANY',
+      getEffectiveFilteredPool: (col) => col,
+      candidateListsCache: { trainingByPool: {}, trainingCursorsByPool: {}, lastTrainingBuiltCtx: null },
+      teamEngine: teMod,
+      teamResultContainer: { style: {} },
+      teamResultList: { innerHTML: '' },
+      teamActionStatus: { style: {}, innerHTML: '', textContent: '' },
+      lastRecommendedTeam: null,
+      syncTeamActionButtonsState: () => {},
+      loadTeamBuilderData: () => {},
+      renderTeamLineup: () => {},
+      targetLeader: acerola
+    };
+    vmMod.runInNewContext(execBuildSrc + '\nexecuteTeamBuild(targetLeader, {});', sb);
+    return sb.lastRecommendedTeam;
+  };
+
+  const sableyeOnlyBox = [
+    { id: 'c1', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], moves: [{ name: 'Astral Barrage', type: 'Ghost' }, { name: 'Gigaton Hammer', type: 'Steel' }] },
+    { id: 'BVs53H', name: 'Dark Sableye', variant: 'Dark', level: 13, types: ['Dark', 'Ghost'], moves: [{ name: 'Scratch', type: 'Normal' }, { name: 'Astonish', type: 'Ghost' }, { name: 'Fury Swipes', type: 'Normal' }, { name: 'Fake Out', type: 'Normal' }] },
+    { id: 'hGzY57', name: 'Sableye', variant: 'Normal', level: 2, types: ['Dark', 'Ghost'], moves: [{ name: 'Scratch', type: 'Normal' }, { name: 'Astonish', type: 'Ghost' }, { name: 'Fury Swipes', type: 'Normal' }, { name: 'Fake Out', type: 'Normal' }] },
+    { id: 'z2LcQ4', name: 'Mirage Sableye', variant: 'Mirage', level: 2, types: ['Dark', 'Ghost'], moves: [{ name: 'Scratch', type: 'Normal' }, { name: 'Astonish', type: 'Ghost' }, { name: 'Fury Swipes', type: 'Normal' }, { name: 'Fake Out', type: 'Normal' }] }
+  ];
+  const sameTeam = runTrainingBuild(sableyeOnlyBox);
+  assert(Array.isArray(sameTeam) && sameTeam.length === 4, '3AT-1: Expected Carry + 3 same-species Sableye trainees (got ' + (sameTeam && sameTeam.length) + ')');
+  assert.strictEqual(sameTeam[0].id, 'c1', '3AT-1: Slot 1 must be Dark Mega Sableye Carry');
+  assert.strictEqual(sameTeam[0].isCarry, true, '3AT-1: Slot 1 must be marked isCarry');
+  assert.strictEqual(sameTeam[1].targetName, 'Primary Trainee Partner', '3AT-1: Slot 2 must be Primary Trainee Partner');
+  assert.strictEqual(sameTeam[1].id, 'BVs53H', '3AT-1: Slot 2 must pick highest-ranked Dark Sableye (Lv 13)');
+  const restIds = Array.from(sameTeam.slice(2).map(m => m.id)).sort();
+  assert.deepStrictEqual(restIds, ['hGzY57', 'z2LcQ4'], '3AT-1: Slots 3-4 must include Sableye and Mirage Sableye');
+
+  const mixedBox = sableyeOnlyBox.concat([
+    { id: 'sn1', name: 'Metallic Snover', variant: 'Metallic', level: 15, types: ['Grass', 'Ice'], moves: [{ name: 'Icy Wind', type: 'Ice' }, { name: 'Razor Leaf', type: 'Grass' }] }
+  ]);
+  const mixedTeam = runTrainingBuild(mixedBox);
+  assert(Array.isArray(mixedTeam) && mixedTeam.length === 5, '3AT-2: Expected Carry + Snover + 3 Sableye trainees (got ' + (mixedTeam && mixedTeam.length) + ')');
+  assert.strictEqual(mixedTeam[0].id, 'c1', '3AT-2: Slot 1 must remain Dark Mega Sableye Carry');
+  assert.strictEqual(mixedTeam[1].id, 'sn1', '3AT-2: Slot 2 must prioritize distinct-species Metallic Snover ahead of same-species Sableyes');
+  assert.strictEqual(mixedTeam[1].targetName, 'Primary Trainee Partner', '3AT-2: Metallic Snover must be Primary Trainee Partner');
+  const mixedSableyeIds = Array.from(mixedTeam.slice(2).map(m => m.id)).sort();
+  assert.deepStrictEqual(mixedSableyeIds, ['BVs53H', 'hGzY57', 'z2LcQ4'], '3AT-2: Slots 3-5 must retain all 3 Sableye trainees');
+
+  console.log('[PASS] Training Mode retains same-carry-species trainees and prioritizes distinct species.');
+}
+
+// 3AU. Verify Unified Scan Box Hardening, Full-App Counter Sync & Preload Completeness Guard
+console.log('\n--- TEST 3AU: Unified Scan Box Hardening & All-Counter Sync ---');
+{
+  const vmMod = require('vm');
+  const appSrc3AU = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const evoUiSrc3AU = fs.readFileSync(path.join(__dirname, 'evolution_ui.js'), 'utf8').replace(/\r\n/g, '\n');
+  const preloadSrc3AU = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8').replace(/\r\n/g, '\n');
+
+  // 3AU-1: Lossless computeEvoCollectionSignature detects middle-move, variant, and inTeam changes
+  const sigStart = evoUiSrc3AU.indexOf('function computeEvoCollectionSignature(');
+  const sigEnd = evoUiSrc3AU.indexOf('function appendPaginatedCards(');
+  assert(sigStart !== -1 && sigEnd > sigStart, '3AU-1: computeEvoCollectionSignature must be extractable');
+  const sigSb = { disregardedEvoPokeIds: new Set(), disregardedEvoPokeNames: new Set() };
+  vmMod.runInNewContext(evoUiSrc3AU.slice(sigStart, sigEnd), sigSb);
+  const baseCol = [{
+    id: 'p1', name: 'Charizard', variant: 'Normal', level: 100, inTeam: false, canEvolve: false,
+    moves: [{ name: 'Flamethrower' }, { name: 'Scratch' }, { name: 'Ember' }, { name: 'Air Slash' }]
+  }];
+  const baseSig = sigSb.computeEvoCollectionSignature(baseCol);
+  const midMoveChangedCol = [{
+    id: 'p1', name: 'Charizard', variant: 'Normal', level: 100, inTeam: false, canEvolve: false,
+    moves: [{ name: 'Flamethrower' }, { name: 'Fire Blast' }, { name: 'Ember' }, { name: 'Air Slash' }]
+  }];
+  assert.notStrictEqual(sigSb.computeEvoCollectionSignature(midMoveChangedCol), baseSig, '3AU-1: middle move edit must change signature');
+  const varChangedCol = [{
+    id: 'p1', name: 'Charizard', variant: 'Dark', level: 100, inTeam: false, canEvolve: false,
+    moves: [{ name: 'Flamethrower' }, { name: 'Scratch' }, { name: 'Ember' }, { name: 'Air Slash' }]
+  }];
+  assert.notStrictEqual(sigSb.computeEvoCollectionSignature(varChangedCol), baseSig, '3AU-1: variant edit must change signature');
+  const teamChangedCol = [{
+    id: 'p1', name: 'Charizard', variant: 'Normal', level: 100, inTeam: true, canEvolve: false,
+    moves: [{ name: 'Flamethrower' }, { name: 'Scratch' }, { name: 'Ember' }, { name: 'Air Slash' }]
+  }];
+  assert.notStrictEqual(sigSb.computeEvoCollectionSignature(teamChangedCol), baseSig, '3AU-1: inTeam edit must change signature');
+
+  // 3AU-2: Unified Scan Box helpers sync ALL counters even when #aiAssistantModal is hidden, and preserve box on failure/partial
+  const helpersStart = appSrc3AU.indexOf('function resetBoxScanUiState(');
+  const helpersEnd = appSrc3AU.indexOf('function updateCategoryFilterCounts(');
+  assert(helpersStart !== -1 && helpersEnd > helpersStart, '3AU-2: unified scan helpers must be extractable');
+  const statusStart = appSrc3AU.indexOf("  if (event.channel === 'scan-pokemon-status') {");
+  const statusEnd = appSrc3AU.indexOf("  if (event.channel === 'pokemon-page-synced') {");
+  const completeStart = appSrc3AU.indexOf("  if (event.channel === 'pokemon-scan-complete') {");
+  const completeEnd = appSrc3AU.indexOf("  if (event.channel === 'team-apply-status') {");
+  assert(statusStart !== -1 && statusEnd > statusStart && completeStart !== -1 && completeEnd > completeStart, '3AU-2: scan IPC handlers must be extractable');
+
+  const mkBtn = (html) => ({ disabled: false, innerHTML: html, textContent: '', style: {}, click() { if (this._onClick) this._onClick(); }, addEventListener(ev, fn) { if (ev === 'click') this._onClick = fn; } });
+  const evoEngineMod = require('./evolution_engine.js');
+  const teamEngineMod = require('./team_engine.js');
+  const sentMsgs = [];
+  const resetTimers = [];
+  let savedDisk = '';
+  const uiSb = {
+    Map, Set, Array, Object, JSON, String, Number, Boolean, Date, Math,
+    boxScanWatchdogTimer: null,
+    BOX_SCAN_STALL_TIMEOUT_MS: 45000,
+    setTimeout: (fn, ms) => { const id = { fn, ms }; resetTimers.push(id); return id; },
+    clearTimeout: () => {},
+    scanPokesBtn: mkBtn('&#8635; Scan My Box'),
+    refreshEvoBoxBtn: mkBtn('&#8635; Scan Box'),
+    scanStatusDot: { style: {} },
+    scanStatusBadge: { style: {}, textContent: '' },
+    poolModeAllBtn: { textContent: '' },
+    poolModeTrainingBtn: { textContent: '' },
+    evoCountUnique: { textContent: '' },
+    evoCountMegas: { textContent: '' },
+    evoCountAll: { textContent: '' },
+    evoCountBlocked: { textContent: '' },
+    evoCountDupes: { textContent: '' },
+    evoReadyCountBadge: { textContent: '', style: {} },
+    aiAssistantModal: { style: { display: 'none' } },
+    buildTeamBtn: { innerHTML: '', style: {} },
+    teamActionStatus: { textContent: '', style: {} },
+    teamBattleMode: 'NPC',
+    teamRosterMode: 'ALL',
+    teamPoolFilter: 'ANY',
+    teamCategorySelect: { value: 'ALL' },
+    teamTrainerSelect: { value: '' },
+    isRunning: false,
+    isEncounterOnScreen: false,
+    userManuallyPaused: false,
+    wasHuntingBeforeBoxScan: false,
+    wasHuntingBeforeBoxScanUntil: 0,
+    isBuildSyncInProgress: false,
+    pendingBuildLeader: null,
+    pendingPreHuntingSyncCallback: null,
+    candidateListsCache: { gmaxLastDisplayedId: 'x', trainingCursorsByPool: { ANY: 1 }, lastTrainingBuiltCtx: { poolKey: 'ANY' } },
+    currentCollection: [
+      { id: 'd1', name: 'Metallic Samurott', variant: 'Metallic', level: 100, types: ['Water'], moves: [{ name: 'Hydro Pump' }], canEvolve: false },
+      { id: 'd2', name: 'Metallic Samurott', variant: 'Metallic', level: 100, types: ['Water'], moves: [{ name: 'Hydro Pump' }], canEvolve: false },
+      { id: 't1', name: 'Dark Gible', variant: 'Dark', level: 10, types: ['Dragon', 'Ground'], moves: [{ name: 'Tackle' }], canEvolve: true }
+    ],
+    resetEvoCount: 0,
+    evoRefreshCalls: 0,
+    resetEvoUiScanState: () => { uiSb.resetEvoCount++; },
+    syncUserCollectionToGuest: () => {},
+    refreshCandidateListsCache: () => {},
+    checkAndHandleAccountSwitch: () => {},
+    getWritableDataPath: (f) => f,
+    fs: { writeFileSync: (f, txt) => { savedDisk = txt; } },
+    updateStatus: () => {},
+    updateToggleButton: () => {},
+    backendLog: () => {},
+    isCurrentPageMap: () => false,
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    delugeView: { send: (ch, p) => sentMsgs.push({ ch, p }) },
+    updateRosterModeUI: () => {
+      const training = uiSb.currentCollection.filter(p => (p.level || 100) < 100).length;
+      const maxed = uiSb.currentCollection.filter(p => (p.level || 100) === 100).length;
+      uiSb.poolModeAllBtn.textContent = 'Maxed (' + maxed + ')';
+      uiSb.poolModeTrainingBtn.textContent = 'Training (' + training + ')';
+    },
+    renderEvolutionDecisionMakerUI: (opts) => {
+      uiSb.evoRefreshCalls++;
+      const ready = evoEngineMod.getEvolveReadyPokemon(uiSb.currentCollection);
+      const boxMoves = evoEngineMod.getBoxPokemonMovesCollection(uiSb.currentCollection);
+      const megas = boxMoves.filter(p => teamEngineMod.isActualMegaEvolution(p.name) || teamEngineMod.isAlreadyGmax(p));
+      const flawed = boxMoves.filter(p => p.moveStatus === 'NEEDS_OPTIMIZATION');
+      const dupes = evoEngineMod.getDuplicatePokemonGroups(uiSb.currentCollection);
+      const extra = dupes.reduce((s, g) => s + ((g && g.extraCount) || 0), 0);
+      uiSb.evoCountUnique.textContent = String(ready.filter(p => p.hasUnique).length);
+      uiSb.evoCountMegas.textContent = String(megas.length);
+      uiSb.evoCountAll.textContent = String(boxMoves.length);
+      uiSb.evoCountBlocked.textContent = String(flawed.length);
+      uiSb.evoCountDupes.textContent = String(extra);
+      uiSb.evoReadyCountBadge.textContent = String(ready.filter(p => p.hasUnique).length) + ' Available';
+      uiSb._lastEvoForceRefresh = Boolean(opts && opts.forceRefresh);
+    }
+  };
+  const ipcWrap = 'function handleIpcMsg(event) {\n' +
+    appSrc3AU.slice(statusStart, statusEnd) + '\n' +
+    appSrc3AU.slice(completeStart, completeEnd) + '\n}';
+  vmMod.runInNewContext(appSrc3AU.slice(helpersStart, helpersEnd) + '\n' + ipcWrap, uiSb);
+
+  // Trigger scan from Team Builder (#scanPokesBtn) while #aiAssistantModal is hidden
+  uiSb.scanPokesBtn.click();
+  assert.strictEqual(uiSb.scanPokesBtn.disabled, true, '3AU-2: scanPokesBtn must disable during scan');
+  assert.strictEqual(uiSb.refreshEvoBoxBtn.disabled, true, '3AU-2: refreshEvoBoxBtn must disable during scan');
+  assert(sentMsgs.some(m => m.ch === 'start-scan-pokemon'), '3AU-2: must send start-scan-pokemon');
+  assert.strictEqual(uiSb.resetEvoCount, 1, '3AU-2: must resetEvoUiScanState on scan start');
+
+  uiSb.handleIpcMsg({ channel: 'scan-pokemon-status', args: [{ step: 'reading-page', page: 2, total: 5 }] });
+  assert(uiSb.scanPokesBtn.innerHTML.includes('2/5') && uiSb.refreshEvoBoxBtn.innerHTML.includes('2/5'), '3AU-2: both buttons must mirror page progress');
+
+  const updatedBox = [
+    { id: 'd1', name: 'Metallic Samurott', variant: 'Metallic', level: 100, types: ['Water'], moves: [{ name: 'Hydro Pump' }], canEvolve: false },
+    { id: 't1', name: 'Dark Gible', variant: 'Dark', level: 100, types: ['Dragon', 'Ground'], moves: [{ name: 'Earthquake' }], canEvolve: true },
+    { id: 'm1', name: 'Mega Rayquaza', variant: 'Normal', level: 100, types: ['Dragon', 'Flying'], moves: [{ name: 'Dragon Ascent' }], canEvolve: false }
+  ];
+  uiSb.handleIpcMsg({ channel: 'pokemon-scan-complete', args: [{ success: true, pokemons: updatedBox, pageCount: 5 }] });
+  assert.strictEqual(uiSb.scanPokesBtn.disabled, false, '3AU-2: scanPokesBtn must re-enable on complete');
+  assert.strictEqual(uiSb.refreshEvoBoxBtn.disabled, false, '3AU-2: refreshEvoBoxBtn must re-enable on complete');
+  assert.strictEqual(uiSb.scanPokesBtn.innerHTML, '&#8635; Scan My Box', '3AU-2: scanPokesBtn label restored');
+  assert.strictEqual(uiSb.refreshEvoBoxBtn.innerHTML, '&#8635; Scan Box', '3AU-2: refreshEvoBoxBtn label restored');
+  assert.strictEqual(uiSb.scanStatusBadge.textContent, '3 Pokemon Synced (5 pgs)', '3AU-2: scanStatusBadge updated');
+  assert.strictEqual(uiSb.poolModeAllBtn.textContent, 'Maxed (3)', '3AU-2: Maxed counter updated');
+  assert.strictEqual(uiSb.poolModeTrainingBtn.textContent, 'Training (0)', '3AU-2: Training counter updated');
+  assert.strictEqual(uiSb.evoCountAll.textContent, '3', '3AU-2: Moves counter updated while panel hidden');
+  assert.strictEqual(uiSb.evoCountMegas.textContent, '1', '3AU-2: Megas counter updated while panel hidden');
+  assert.strictEqual(uiSb.evoCountDupes.textContent, '0', '3AU-2: Dupes counter updated to 0 while panel hidden');
+  assert.strictEqual(uiSb._lastEvoForceRefresh, true, '3AU-2: forceRefresh must be true after scan complete');
+  assert(savedDisk.includes('Mega Rayquaza'), '3AU-2: updated box persisted');
+
+  // Partial failure must preserve previous collection & re-enable both buttons
+  uiSb.scanPokesBtn.click();
+  uiSb.handleIpcMsg({ channel: 'pokemon-scan-complete', args: [{ success: false, partial: true, error: 'Incomplete box scan' }] });
+  assert.strictEqual(uiSb.currentCollection.length, 3, '3AU-3: partial scan failure must preserve previous box');
+  assert.strictEqual(uiSb.scanPokesBtn.disabled, false, '3AU-3: scanPokesBtn must re-enable on failure');
+  assert.strictEqual(uiSb.refreshEvoBoxBtn.disabled, false, '3AU-3: refreshEvoBoxBtn must re-enable on failure');
+  assert(uiSb.scanStatusBadge.textContent.includes('Incomplete scan'), '3AU-3: badge must indicate incomplete scan');
+
+  // 3AU-4: Preload start-scan-pokemon retry, CAPTCHA-start error, and partial-scan completeness guard
+  const scanStartIdx = preloadSrc3AU.indexOf('function isInvalidOrChallengeHtml(');
+  const scanEndIdx = preloadSrc3AU.indexOf('function parsePokemonFromTrainerProfile(');
+  assert(scanStartIdx !== -1 && scanEndIdx > scanStartIdx, '3AU-4: preload scanner block must be extractable');
+  const preloadScanBlock = preloadSrc3AU.slice(scanStartIdx, scanEndIdx);
+
+  const runPreloadScanTest = async (cfg) => {
+    const handlers = {};
+    const hostMsgs = [];
+    const psb = {
+      Map, Set, Array, Object, String, Number, Boolean, RegExp, Error, Promise, Math, parseInt, console: { log() {}, warn() {}, error() {} },
+      setTimeout: (fn) => { fn(); return 1; },
+      clearTimeout: () => {},
+      getGaussianDelay: () => 0,
+      ownedUserCollection: [],
+      window: { location: { pathname: '/map', search: '' } },
+      document: { querySelectorAll: () => [], documentElement: { outerHTML: '' } },
+      isCaptchaDetectedOnPage: () => Boolean(cfg.captchaActiveFn && cfg.captchaActiveFn()),
+      extractLoggedInUsername: () => 'TestUser',
+      parsePokemonRowsFromHtml: (html) => {
+        const m = html.match(/data-pkid="([^"]+)"/g) || [];
+        return m.map((tok, i) => ({ id: tok.replace(/[^a-z0-9]/gi, '') + '_' + i, name: 'Pikachu', level: 100 }));
+      },
+      ipcRenderer: {
+        on: (ch, fn) => { handlers[ch] = fn; },
+        sendToHost: (ch, p) => { hostMsgs.push({ ch, p }); }
+      },
+      fetch: cfg.fetchFn
+    };
+    vmMod.runInNewContext(preloadScanBlock, psb);
+    await handlers['start-scan-pokemon']({}, cfg.options || {});
+    return hostMsgs;
+  };
+
+  const page1Html = '<div class="row" data-pkid="p1"></div><a href="/pokemon/page/2">2</a><span>out of 2 matches</span>';
+  const page2Html = '<div class="row" data-pkid="p2"></div>';
+  const preloadTestsPromise = (async () => {
+    const captchaMsgs = await runPreloadScanTest({
+      captchaActiveFn: () => true,
+      fetchFn: async () => { throw new Error('should not fetch'); }
+    });
+    const capRes = captchaMsgs.find(m => m.ch === 'pokemon-scan-complete');
+    assert(capRes && capRes.p.success === false, '3AU-4a: active CAPTCHA at scan start must emit success:false (not silent return)');
+
+    let p2Calls = 0;
+    const retryMsgs = await runPreloadScanTest({
+      fetchFn: async (url) => {
+        if (url === '/pokemon/page/1') return { ok: true, status: 200, text: async () => page1Html };
+        p2Calls++;
+        if (p2Calls === 1) throw new Error('transient network blip');
+        return { ok: true, status: 200, text: async () => page2Html };
+      }
+    });
+    const retryRes = retryMsgs.find(m => m.ch === 'pokemon-scan-complete');
+    assert(retryRes && retryRes.p.success === true && retryRes.p.pokemons.length === 2 && p2Calls === 2, '3AU-4b: page 2 transient error must retry and succeed with full 2 Pokemon');
+
+    const partialMsgs = await runPreloadScanTest({
+      fetchFn: async (url) => {
+        if (url === '/pokemon/page/1') return { ok: true, status: 200, text: async () => page1Html };
+        throw new Error('persistent 500');
+      }
+    });
+    const partialRes = partialMsgs.find(m => m.ch === 'pokemon-scan-complete');
+    assert(partialRes && partialRes.p.success === false && partialRes.p.partial === true, '3AU-4c: failed page 2 must emit success:false partial:true (never overwrite box)');
+
+    let stepCheck = 0;
+    const midCapMsgs = await runPreloadScanTest({
+      captchaActiveFn: () => (++stepCheck) >= 2,
+      fetchFn: async (url) => ({ ok: true, status: 200, text: async () => (url === '/pokemon/page/1' ? page1Html : page2Html) })
+    });
+    const midCapRes = midCapMsgs.find(m => m.ch === 'pokemon-scan-complete');
+    assert(midCapRes && midCapRes.p.success === false && midCapRes.p.partial === true, '3AU-4d: mid-scan CAPTCHA must emit success:false partial:true');
+    console.log('[PASS] Preload Multi-Page Retry, CAPTCHA-Start Error & Completeness Guard verified.');
+  })();
+  preloadTestsPromise.catch((err) => {
+    console.error('[FAIL] TEST 3AU-4:', err);
+    process.exit(1);
+  });
+
+  console.log('[PASS] Unified Scan Box Hardening & Full-App Counter Sync verified.');
+}
+
+// 3AV. Verify Per-Tier Elemental Types Filtering (Parity with Variants Tab)
+console.log('\n--- TEST 3AV: Per-Tier Elemental Types Filtering & UI Wiring ---');
+{
+  const vmMod = require('vm');
+  const htmlSrc = fs.readFileSync(path.join(__dirname, 'app.html'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const preloadSrc = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+
+  const ALL_18 = [
+    'Normal', 'Fire', 'Water', 'Grass', 'Electric', 'Ice',
+    'Fighting', 'Poison', 'Ground', 'Flying', 'Psychic', 'Bug',
+    'Rock', 'Ghost', 'Dragon', 'Steel', 'Dark', 'Fairy'
+  ];
+  const ALL_10 = ['Normal', 'Shiny', 'Chrome', 'Retro', 'Metallic', 'Shadow', 'Ghostly', 'Dark', 'Mirage', 'Negative'];
+
+  // 3AV-1: All 4 tier type grids, 72 checkboxes, and 8 quick buttons exist in app.html
+  for (const wrapId of ['legTypesWrap', 'megaTypesWrap', 'pseudoTypesWrap', 'typesGridWrap']) {
+    assert(htmlSrc.includes('id="' + wrapId + '"'), '3AV-1: missing type grid #' + wrapId);
+  }
+  for (const btnId of ['btnLegAllTypes', 'btnLegClearTypes', 'btnMegaAllTypes', 'btnMegaClearTypes', 'btnPseudoAllTypes', 'btnPseudoClearTypes', 'btnAllTypes', 'btnClearTypes']) {
+    assert(htmlSrc.includes('id="' + btnId + '"'), '3AV-1: missing type quick button #' + btnId);
+  }
+  for (const prefix of ['legType_', 'megaType_', 'pseudoType_', 'type_']) {
+    for (const t of ALL_18) {
+      assert(htmlSrc.includes('id="' + prefix + t + '"'), '3AV-1: missing checkbox #' + prefix + t);
+    }
+  }
+
+  // 3AV-2: calculateTargetSummary formats per-tier type badges cleanly and omits All (18)
+  const fmtStart = appSrc.indexOf('function formatTierTypesBadge(');
+  const fmtEnd = appSrc.indexOf('function readCheckedTypesFromMap(');
+  const varFmtStart = appSrc.indexOf('function formatTierVariantsBadge(');
+  const varFmtEnd = appSrc.indexOf('function updateVariantTabCount(');
+  const sumStart = appSrc.indexOf('function calculateTargetSummary(');
+  const sumEnd = appSrc.indexOf('// Interactive GUI Mutual Exclusion');
+  assert(fmtStart !== -1 && fmtEnd > fmtStart && sumStart !== -1 && sumEnd > sumStart, '3AV-2: summary helpers must be extractable');
+  const sumSb = { ALL_ELEMENTAL_TYPES: ALL_18 };
+  vmMod.runInNewContext(
+    appSrc.slice(varFmtStart, varFmtEnd) + '\n' + appSrc.slice(fmtStart, fmtEnd) + '\n' + appSrc.slice(sumStart, sumEnd),
+    sumSb
+  );
+  const sumText = sumSb.calculateTargetSummary(true, true, true, false, 'min', 50, 'targets', {
+    classicLeg: true, ubLeg: true, paradoxLeg: true,
+    pseudo: true,
+    legendaryVariants: ALL_10, legendaryTypes: ['Psychic'],
+    megaVariants: ALL_10, megaTypes: ['Fire', 'Dragon'],
+    pseudoVariants: ALL_10, pseudoTypes: ALL_18,
+    selectedVariants: ALL_10, selectedTypes: ['Dragon']
+  });
+  assert(sumText.includes('[All (10) | Psychic]'), '3AV-2: Legendary summary must include Psychic type badge, got: ' + sumText);
+  assert(sumText.includes('[All (10) | Fire, Dragon]'), '3AV-2: Mega summary must include Fire, Dragon badge, got: ' + sumText);
+  assert(sumText.includes('10 Pseudo Lines [All (10)]'), '3AV-2: Pseudo summary with All (18) must omit type badge, got: ' + sumText);
+  assert(sumText.includes('Wild: [All 10 | Dragon]'), '3AV-2: Wild summary must include Dragon badge, got: ' + sumText);
+
+  // 3AV-3: End-to-end encounter simulation in game-preload.js verifying per-tier isolation
+  const TARGETS_DB = require('./targets.js');
+  const LEGENDARY_LOWER = TARGETS_DB.legendaries.map(l => l.toLowerCase());
+  const MEGAS_LOWER = TARGETS_DB.megas.map(m => m.toLowerCase());
+  const FORMS = TARGETS_DB.specialForms;
+  const VARIANTS = TARGETS_DB.specialVariants;
+  const ULTRA_BEASTS = [
+    'nihilego', 'buzzwole', 'pheromosa', 'xurkitree', 'celesteela', 'kartana', 'guzzlord',
+    'poipole', 'naganadel', 'stakataka', 'blacephalon'
+  ];
+  const PARADOX = [
+    'great tusk', 'scream tail', 'brute bonnet', 'flutter mane', 'slither wing', 'sandy shocks',
+    'iron treads', 'iron bundle', 'iron hands', 'iron jugulis', 'iron moth', 'iron thorns',
+    'roaring moon', 'iron valiant', 'walking wake', 'iron leaves',
+    'gouging fire', 'raging bolt', 'iron boulder', 'iron crown'
+  ];
+  const scanStart = preloadSrc.indexOf('const textLower = pageText.trim().toLowerCase();');
+  const scanEnd = preloadSrc.indexOf('// --- 4. TARGET FOUND HANDLER ---');
+  assert(scanStart !== -1 && scanEnd > scanStart, '3AV-3: scanForTargets body must be extractable');
+  const scanSource = preloadSrc.slice(scanStart, scanEnd);
+
+  const simulateEnc = (cfgOverrides, encText, encTypes) => {
+    let found = null;
+    const simConfig = Object.assign({
+      targetPreset: 'custom',
+      avoidDuplicates: false,
+      findLegendaries: true,
+      legendaryClassic: true,
+      legendaryUltraBeasts: true,
+      legendaryParadox: true,
+      findMegasAndGigantamax: true,
+      megaTierMegas: true,
+      megaTierGMax: true,
+      megaTierStarters: true,
+      findPseudoLegendaries: true,
+      findAnySpecialVariant: true,
+      enableVariantFilter: true,
+      selectedVariants: ALL_10.slice(),
+      legendaryVariants: ALL_10.slice(),
+      megaVariants: ALL_10.slice(),
+      pseudoVariants: ALL_10.slice(),
+      enableTypeFilter: true,
+      selectedTypes: ALL_18.slice(),
+      legendaryTypes: ALL_18.slice(),
+      megaTypes: ALL_18.slice(),
+      pseudoTypes: ALL_18.slice(),
+      dexCompletionMode: 'standard',
+      customTargetList: '',
+      blacklistList: '',
+      enableLevelFilter: false,
+      levelFilterMode: 'min',
+      levelFilterValue: 50,
+      levelFilterScope: 'targets'
+    }, cfgOverrides);
+
+    const fn = new Function(
+      'TARGETS', 'LEGENDARY_LOWER', 'MEGAS_LOWER', 'FORMS', 'VARIANTS', 'ULTRA_BEASTS', 'PARADOX',
+      'config', 'encounterBoxText', 'encTypes', 'currentLevel', 'onFound',
+      `
+      let lastEvaluatedEncounterSignature = '';
+      let lastFoundTarget = '';
+      let lastIgnoredEncounter = '';
+      const pageText = encounterBoxText + ' Level: ' + currentLevel;
+      const document = { body: { innerText: pageText }, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
+      function extractWildLevel() { return currentLevel; }
+      function getEncounterContainer() {
+        return {
+          innerText: encounterBoxText,
+          querySelectorAll: (sel) => String(sel).includes('tbtn-') ? (encTypes || []).map(t => ({ className: 'tbtn tbtn-' + t.toLowerCase() })) : []
+        };
+      }
+      function checkEncounterIsDuplicate() { return false; }
+      function isPreloadLegendaryOrSpecial(name) {
+        if (!name) return false;
+        const clean = String(name).toLowerCase().replace(/^(dark|shiny|shadow|ghostly|ghost|metallic|mirage|negative|chrome|retro|mega|primal|g-max|gigantamax)\s+/i, '').replace(/\s*\(lv\s*\d+[^)]*\)\s*/gi, '').replace(/\s*\([^)]*\)/g, '').trim();
+        return LEGENDARY_LOWER.some(l => clean === l || clean.includes(l));
+      }
+      function checkHasExplicitCaughtText() { return false; }
+      function triggerTargetFound(name, cat) { onFound({ name, cat }); }
+      const console = { log: () => {}, warn: () => {}, error: () => {} };
+      (function() {
+        ${scanSource}
+      )();
+      `
+    );
+    fn(TARGETS_DB, LEGENDARY_LOWER, MEGAS_LOWER, FORMS, VARIANTS, ULTRA_BEASTS, PARADOX, simConfig, encText, encTypes, 50, (res) => { found = res; });
+    return found;
+  };
+
+  const splitCfg = {
+    legendaryTypes: ALL_18.slice(),
+    megaTypes: ['Fire'],
+    pseudoTypes: ['Dragon'],
+    selectedTypes: ['Dragon']
+  };
+  assert(simulateEnc(splitCfg, 'A wild Mewtwo appeared!', ['Psychic']), '3AV-3a: Psychic Mewtwo MUST be caught (Wild Dragon filter must NOT block Legendaries)');
+  assert(simulateEnc(splitCfg, 'A wild Charmander appeared!', ['Fire']), '3AV-3b: Fire Charmander MUST be caught (Fire in megaTypes)');
+  assert.strictEqual(simulateEnc(splitCfg, 'A wild Squirtle appeared!', ['Water']), null, '3AV-3c: Water Squirtle MUST be skipped (Water not in megaTypes, must NOT leak to Wild)');
+  assert(simulateEnc(splitCfg, 'A wild Axew appeared!', ['Dragon']), '3AV-3d: Normal Axew (Dragon) MUST be caught by Wild Dragon subset');
+  assert.strictEqual(simulateEnc(splitCfg, 'A wild Shiny Rattata appeared!', ['Normal']), null, '3AV-3e: Shiny Rattata (Normal) MUST be skipped (Normal not in Wild Dragon types)');
+
+  const legPsychicCfg = Object.assign({}, splitCfg, { legendaryTypes: ['Psychic'] });
+  assert(simulateEnc(legPsychicCfg, 'A wild Mewtwo appeared!', ['Psychic']), '3AV-3f: Psychic Mewtwo MUST be caught with legendaryTypes=[Psychic]');
+  assert.strictEqual(simulateEnc(legPsychicCfg, 'A wild Entei appeared!', ['Fire']), null, '3AV-3g: Fire Entei MUST be skipped with legendaryTypes=[Psychic] (must NOT leak to Wild)');
+
+  const all18Cfg = {
+    legendaryTypes: ALL_18.slice(),
+    megaTypes: ALL_18.slice(),
+    pseudoTypes: ALL_18.slice(),
+    selectedTypes: ALL_18.slice()
+  };
+  assert.strictEqual(simulateEnc(all18Cfg, 'A wild Rattata appeared!', ['Normal']), null, '3AV-3h: All (18) types must NOT spam Normal wild Rattata');
+  assert(simulateEnc(all18Cfg, 'A wild Shiny Rattata appeared!', ['Normal']), '3AV-3i: Shiny Rattata MUST be caught with All (18) types');
+  assert(simulateEnc(all18Cfg, 'A wild Mewtwo appeared!', ['Psychic']), '3AV-3j: Mewtwo MUST be caught with All (18) types');
+
+  const legacyCfg = {
+    enableTypeFilter: true,
+    selectedTypes: ['Dragon'],
+    legendaryTypes: undefined,
+    megaTypes: undefined,
+    pseudoTypes: undefined
+  };
+  assert.strictEqual(simulateEnc(legacyCfg, 'A wild Mewtwo appeared!', ['Psychic']), null, '3AV-3k: legacy config without per-tier arrays preserves global type intersection');
+  assert(simulateEnc(legacyCfg, 'A wild Rayquaza appeared!', ['Dragon', 'Flying']), '3AV-3l: legacy config still catches matching Dragon Legendary');
+
+  console.log('[PASS] Per-Tier Elemental Types Filtering, Summary Badges, Isolation & Legacy Compat verified.');
+}
+
+// 3AW. Verify Training Mode Trainee Lock Button, Box Type Lock Picker & Locked Event Loop
+console.log('\n--- TEST 3AW: Training Mode Trainee Lock & Event Partner Loop ---');
+{
+  const vmMod = require('vm');
+  const htmlSrc = fs.readFileSync(path.join(__dirname, 'app.html'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const teMod = require('./team_engine.js');
+  const evoMod = require('./evolution_engine.js');
+  const gymsDb = JSON.parse(fs.readFileSync(path.join(__dirname, 'gym_leaders.json'), 'utf8'));
+  const acerola = (gymsDb.VIP_TRAINERS || []).find(g => g && /Acerola/i.test(g.name));
+
+  // 3AW-1: DOM elements exist in app.html
+  for (const id of ['trainingLockBar', 'trainingLockTypeSelect', 'trainingLockPokeSelect', 'trainingLockAddBtn']) {
+    assert(htmlSrc.includes('id="' + id + '"'), '3AW-1: missing #' + id + ' in app.html');
+  }
+
+  // Extract helpers, renderTeamLineup, and executeTeamBuild
+  const helperStart = appSrc.indexOf('function getLockedTrainingIds(');
+  const helperEnd = appSrc.indexOf("if (typeof trainingLockTypeSelect !== 'undefined' && trainingLockTypeSelect) {");
+  const renderStart = appSrc.indexOf('function renderTeamLineup(');
+  const renderEnd = appSrc.indexOf('function executeTeamBuild(');
+  const buildEnd = appSrc.indexOf('function executePvPTeamBuild(');
+  assert(helperStart !== -1 && helperEnd > helperStart && renderStart !== -1 && renderEnd > renderStart && buildEnd > renderEnd, '3AW-2: blocks must be extractable');
+
+  const mkEl = (tag) => ({
+    tagName: tag || 'DIV',
+    style: {},
+    className: '',
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    title: '',
+    type: '',
+    disabled: false,
+    children: [],
+    _listeners: {},
+    appendChild(c) { this.children.push(c); return c; },
+    addEventListener(ev, fn) { this._listeners[ev] = fn; }
+  });
+
+  const renderedRows = [];
+  const sb = {
+    Set, Map, Array, Object, String, Number, Boolean, Math, JSON,
+    MAX_LOCKED_TRAINING_SLOTS: 5,
+    config: { settings: { lockedTrainingIds: ['drg1'] } },
+    teamRosterMode: 'TRAINING',
+    teamPoolFilter: 'ANY',
+    isGMaxChallengeModeActive: () => false,
+    currentCollection: [],
+    lastRecommendedTeam: null,
+    lastKnownUserTeam: [],
+    activeAiBattleData: null,
+    isBattleLoopRunning: false,
+    candidateListsCache: { trainingByPool: {}, trainingCursorsByPool: {}, lastTrainingBuiltCtx: null },
+    teamEngine: teMod,
+    evolutionEngine: evoMod,
+    getEffectiveFilteredPool: (col) => col,
+    trainingLockBar: mkEl('DIV'),
+    trainingLockTypeSelect: Object.assign(mkEl('SELECT'), { value: 'Dragon' }),
+    trainingLockPokeSelect: mkEl('SELECT'),
+    trainingLockAddBtn: mkEl('BUTTON'),
+    teamEmptyPrompt: mkEl('DIV'),
+    teamResultContainer: mkEl('DIV'),
+    teamResultList: Object.assign(mkEl('DIV'), {
+      appendChild(c) { this.children.push(c); renderedRows.push(c); return c; }
+    }),
+    teamActionStatus: mkEl('DIV'),
+    document: { createElement: (t) => mkEl(t) },
+    saveLocalConfig: () => {},
+    syncTeamActionButtonsState: () => {},
+    updateTeamBuilderBattleAction: () => {},
+    loadTeamBuilderData: () => {},
+    targetLeader: acerola
+  };
+
+  vmMod.runInNewContext(
+    appSrc.slice(helperStart, helperEnd) + '\n' +
+    appSrc.slice(renderStart, renderEnd) + '\n' +
+    appSrc.slice(renderEnd, buildEnd),
+    sb
+  );
+
+  // 3AW-2: Type filter picker surfaces Lv 100 Dragonite even when types:[] and 0 <100 Dragons exist
+  const maxedOnlyBox = [
+    { id: 'c1', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], moves: [{ name: 'Astral Barrage', type: 'Ghost' }, { name: 'Gigaton Hammer', type: 'Steel' }] },
+    { id: 'drg1', name: 'Dragonite', variant: 'Normal', level: 100, types: [], moves: [{ name: 'Outrage', type: 'Dragon' }, { name: 'Dragon Claw', type: 'Dragon' }] }
+  ];
+  sb.currentCollection = maxedOnlyBox;
+  sb.config.settings.lockedTrainingIds = [];
+  sb.populateTrainingLockPicker();
+  assert.strictEqual(sb.trainingLockBar.style.display, 'flex', '3AW-2: trainingLockBar must show in TRAINING mode');
+  assert.strictEqual(sb.trainingLockPokeSelect.children.length, 1, '3AW-2: Dragon filter must find Lv 100 Dragonite even with types:[]');
+  assert.strictEqual(sb.trainingLockPokeSelect.children[0].value, 'drg1', '3AW-2: Dragon filter option must be drg1');
+
+  // 3AW-3: Locked Lv 100 Dragonite builds Carry + Locked Event Partner even with 0 <100 trainees
+  sb.config.settings.lockedTrainingIds = ['drg1'];
+  sb.executeTeamBuild(acerola, {});
+  assert(Array.isArray(sb.lastRecommendedTeam) && sb.lastRecommendedTeam.length === 2, '3AW-3: Expected Carry + Locked Lv 100 Dragonite');
+  assert.strictEqual(sb.lastRecommendedTeam[0].id, 'c1', '3AW-3: Slot 1 must be non-locked Carry');
+  assert.strictEqual(sb.lastRecommendedTeam[0].isCarry, true, '3AW-3: Slot 1 must be Carry');
+  assert.strictEqual(sb.lastRecommendedTeam[1].id, 'drg1', '3AW-3: Slot 2 must be locked Lv 100 Dragonite');
+  assert.strictEqual(sb.lastRecommendedTeam[1].isLockedTrainee, true, '3AW-3: Slot 2 must be marked isLockedTrainee');
+  assert.strictEqual(sb.hasLockedTrainingEventLoopActive(), true, '3AW-3: Event loop must stay active while locked partner is on team');
+
+  // 3AW-4: Right-side lock buttons render ONLY on non-Carry cards (&#128274; locked vs &#128275; unlocked)
+  const mixedBox = maxedOnlyBox.concat([
+    { id: 'BVs53H', name: 'Dark Sableye', variant: 'Dark', level: 13, types: ['Dark', 'Ghost'], moves: [{ name: 'Astonish', type: 'Ghost' }] },
+    { id: 'hGzY57', name: 'Sableye', variant: 'Normal', level: 2, types: ['Dark', 'Ghost'], moves: [{ name: 'Astonish', type: 'Ghost' }] },
+    { id: 'z2LcQ4', name: 'Mirage Sableye', variant: 'Mirage', level: 2, types: ['Dark', 'Ghost'], moves: [{ name: 'Astonish', type: 'Ghost' }] }
+  ]);
+  sb.currentCollection = mixedBox;
+  renderedRows.length = 0;
+  sb.teamResultList.children = [];
+  sb.executeTeamBuild(acerola, {});
+  assert.strictEqual(sb.lastRecommendedTeam.length, 5, '3AW-4: Expected Carry + Primary Trainee + Locked Dragonite + 2 Sableyes');
+  assert.strictEqual(sb.lastRecommendedTeam[1].id, 'BVs53H', '3AW-4: Primary Trainee leads EXP slot');
+  assert.strictEqual(sb.lastRecommendedTeam[2].id, 'drg1', '3AW-4: Locked Dragonite pinned in Slot 3');
+
+  const getLockBtn = (row) => (row.children[1] && row.children[1].children)
+    ? (row.children[1].children.find(c => c.className === 'team-trainee-lock-btn') || null)
+    : null;
+  assert.strictEqual(getLockBtn(renderedRows[0]), null, '3AW-4: Carry card must NOT have trainee lock button');
+  assert.strictEqual(getLockBtn(renderedRows[1]).innerHTML, '&#128275;', '3AW-4: Unlocked trainee card must show unlocked icon');
+  assert.strictEqual(getLockBtn(renderedRows[2]).innerHTML, '&#128274;', '3AW-4: Locked partner card must show locked icon');
+  assert.strictEqual(renderedRows[2].style.borderColor, '#f59e0b', '3AW-4: Locked partner card must use amber border');
+
+  // 3AW-5: Clicking lock button unlocks drg1 and disables event-loop override
+  getLockBtn(renderedRows[2])._listeners.click({ stopPropagation() {} });
+  assert.strictEqual(sb.config.settings.lockedTrainingIds.length, 0, '3AW-5: clicking locked icon must unlock drg1');
+  assert.strictEqual(sb.hasLockedTrainingEventLoopActive(), false, '3AW-5: unlocking drg1 must clear event loop override');
+
+  // 3AW-6: Prep screen deploys Locked Partner first even when Carry and <100 Trainee exist
+  const aiBridge3AW = require('./ai_agent_bridge.js');
+  const mainSrc3AW = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const lockBattleCol = [
+    { id: 'c_sab', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], moves: [{ name: 'Astral Barrage', type: 'Ghost' }, { name: 'Gigaton Hammer', type: 'Steel' }] },
+    { id: 't_cyc', name: 'Cyclizar', variant: 'Normal', level: 47, types: ['Dragon', 'Normal'], moves: [{ name: 'Bite', type: 'Dark' }, { name: 'Dragon Claw', type: 'Dragon' }] },
+    { id: 'l_art', name: 'Articuno', variant: 'Normal', level: 100, types: ['Ice', 'Flying'], moves: [{ name: 'Blizzard', type: 'Ice' }, { name: 'Aerial Ace', type: 'Flying' }] },
+    { id: 'l_drg', name: 'Dragonite', variant: 'Normal', level: 100, types: ['Dragon', 'Flying'], moves: [{ name: 'Outrage', type: 'Dragon' }, { name: 'Aerial Ace', type: 'Flying' }] },
+    { id: 'l_snx', name: 'Snorlax', variant: 'Normal', level: 100, types: ['Normal'], moves: [{ name: 'Body Slam', type: 'Normal' }, { name: 'Growl', type: 'Normal' }] }
+  ];
+  const oppMimikyu = { name: 'Mimikyu', variant: 'Normal', level: 56, types: ['Ghost', 'Fairy'], hp: 224, maxHp: 224, isFainted: false };
+  const oppSableye = { name: 'Sableye', variant: 'Normal', level: 56, types: ['Dark', 'Ghost'], hp: 224, maxHp: 224, isFainted: false };
+
+  const prep3AW = aiBridge3AW.analyzeBattle({
+    trainerName: 'Acerola',
+    battleUrl: 'https://www.delugerpg.com/battle/trainer/753',
+    isPreparationScreen: true,
+    isInActiveBattle: false,
+    isTrainingRosterMode: true,
+    lockedTrainingIds: ['l_art'],
+    roster: [Object.assign({}, oppMimikyu), Object.assign({}, oppSableye)],
+    userTeam: [
+      { id: 'c_sab', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], hp: 400, maxHp: 400, isCarry: true, isLockedTrainee: false, index: 0 },
+      { id: 't_cyc', name: 'Cyclizar', variant: 'Normal', level: 47, types: ['Dragon', 'Normal'], hp: 188, maxHp: 188, isCarry: false, isLockedTrainee: false, index: 1 },
+      { id: 'l_art', name: 'Articuno', variant: 'Normal', level: 100, types: ['Ice', 'Flying'], hp: 400, maxHp: 400, isCarry: false, isLockedTrainee: true, index: 2 }
+    ]
+  }, lockBattleCol);
+  assert.strictEqual(prep3AW.bestActiveLead && prep3AW.bestActiveLead.name, 'Articuno', '3AW-6: Prep screen must deploy Locked Articuno first');
+  assert.strictEqual(prep3AW.unattackedLockedCount, 1, '3AW-6: Prep screen must report 1 unattacked locked partner');
+
+  // Wire computeAiBattleActionConfig sandbox for 3AW-7/8/9
+  const actCfgStart3AW = appSrc.indexOf('function computeAiBattleActionConfig(');
+  const actCfgEnd3AW = appSrc.indexOf('\nfunction updateTeamBuilderBattleAction(', actCfgStart3AW);
+  assert(actCfgStart3AW !== -1 && actCfgEnd3AW !== -1, '3AW-7: computeAiBattleActionConfig must exist');
+  const dispatched3AW = [];
+  const actSb3AW = {
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    teamBattleMode: 'NPC',
+    teamRosterMode: 'TRAINING',
+    currentMatchItemCount: 0,
+    currentMatchSwitchCount: 0,
+    currentMatchParticipants: new Set(),
+    currentMatchAttackedPokemon: new Set(),
+    justSwitchedActivePokemon: new Set(),
+    lastTurnActionType: null,
+    aiAssistant: aiBridge3AW,
+    formatCompactBattleName: (n) => String(n || ''),
+    escapeHtml: (s) => String(s || ''),
+    backendLog: () => {},
+    executeAiBattleAction: (act, payload) => dispatched3AW.push({ act, payload })
+  };
+  vmMod.runInNewContext(appSrc.slice(actCfgStart3AW, actCfgEnd3AW), actSb3AW);
+
+  // 3AW-7: Locked Snorlax with only 0x Body Slam + status Growl vs Ghost Mimikyu MUST attack with Body Slam
+  const locked0xBattle = {
+    trainerName: 'Acerola',
+    battleUrl: 'https://www.delugerpg.com/battle/trainer/753',
+    isPreparationScreen: false,
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    lockedTrainingIds: ['l_snx'],
+    matchAttackedNames: [],
+    hasAttackBtn: true,
+    hasSwitchBtn: true,
+    hasBenchRadios: true,
+    hasForfeitBtn: true,
+    availableMoves: [{ name: 'Body Slam', type: 'Normal' }, { name: 'Growl', type: 'Normal' }],
+    roster: [Object.assign({}, oppMimikyu), Object.assign({}, oppSableye)],
+    userActivePokemon: { id: 'l_snx', name: 'Snorlax', variant: 'Normal', level: 100, types: ['Normal'], hp: 400, maxHp: 400, isFainted: false },
+    userTeam: [
+      { id: 'c_sab', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], hp: 400, maxHp: 400, isCarry: true, index: 0 },
+      { id: 'l_snx', name: 'Snorlax', variant: 'Normal', level: 100, types: ['Normal'], hp: 400, maxHp: 400, isLockedTrainee: true, checked: true, index: 1 }
+    ]
+  };
+  const snxAnalysis = aiBridge3AW.analyzeBattle(locked0xBattle, lockBattleCol);
+  assert.strictEqual(snxAnalysis.activeIsLockedAwaitingAttack, true, '3AW-7: Snorlax must be awaiting mandatory attack');
+  assert.strictEqual(snxAnalysis.shouldHandOffFromCurrentBattler, false, '3AW-7: Must NOT switch off locked Snorlax before it attacks');
+  assert.strictEqual(snxAnalysis.shouldForfeitBattle, false, '3AW-7: Must NOT forfeit while Carry and locked Snorlax are alive');
+  assert.strictEqual(snxAnalysis.bestMoveObj && snxAnalysis.bestMoveObj.name, 'Body Slam', '3AW-7: Must pick 0x attacking move Body Slam over status Growl');
+  dispatched3AW.length = 0;
+  actSb3AW.currentMatchAttackedPokemon = new Set();
+  const snxCfg = actSb3AW.computeAiBattleActionConfig(Object.assign({}, locked0xBattle), lockBattleCol);
+  snxCfg.action();
+  assert.strictEqual(dispatched3AW[0].act, 'execute-battle-move', '3AW-7: Action must execute move');
+  assert.strictEqual(dispatched3AW[0].payload.moveName, 'Body Slam', '3AW-7: Action must cast Body Slam');
+
+  // 3AW-8A: After Snorlax attacks (0 <100 trainees), hand off directly to True Carry Dark Mega Sableye
+  const snxAfterBattle = Object.assign({}, locked0xBattle, { matchAttackedNames: ['snorlax'] });
+  const snxAfterAnalysis = aiBridge3AW.analyzeBattle(snxAfterBattle, lockBattleCol);
+  assert.strictEqual(snxAfterAnalysis.shouldHandOffFromCurrentBattler, true, '3AW-8A: Must hand off after locked Snorlax attacks');
+  assert.strictEqual(snxAfterAnalysis.handoffTargetName, 'Dark Mega Sableye', '3AW-8A: Must hand off to Carry Dark Mega Sableye');
+  dispatched3AW.length = 0;
+  actSb3AW.currentMatchAttackedPokemon = new Set(['snorlax']);
+  actSb3AW.computeAiBattleActionConfig(Object.assign({}, snxAfterBattle), lockBattleCol).action();
+  assert.strictEqual(dispatched3AW[0].act, 'switch-pokemon', '3AW-8A: Must dispatch switch-pokemon');
+  assert.strictEqual(dispatched3AW[0].payload.pokemonName, 'Dark Mega Sableye', '3AW-8A: Must switch to Dark Mega Sableye');
+
+  // 3AW-8B: With <100 trainee Cyclizar alive, hand off to Cyclizar first; once Cyclizar faints, Carry takes over
+  const artWithTrainee = {
+    trainerName: 'Acerola',
+    battleUrl: 'https://www.delugerpg.com/battle/trainer/753',
+    isPreparationScreen: false,
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    lockedTrainingIds: ['l_art'],
+    matchAttackedNames: ['articuno'],
+    hasAttackBtn: true,
+    hasSwitchBtn: true,
+    hasBenchRadios: true,
+    availableMoves: [{ name: 'Blizzard', type: 'Ice' }],
+    roster: [Object.assign({}, oppMimikyu), Object.assign({}, oppSableye)],
+    userActivePokemon: { id: 'l_art', name: 'Articuno', variant: 'Normal', level: 100, types: ['Ice', 'Flying'], hp: 400, maxHp: 400, isFainted: false },
+    userTeam: [
+      { id: 'c_sab', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], hp: 400, maxHp: 400, isCarry: true, index: 0 },
+      { id: 't_cyc', name: 'Cyclizar', variant: 'Normal', level: 47, types: ['Dragon', 'Normal'], hp: 188, maxHp: 188, index: 1 },
+      { id: 'l_art', name: 'Articuno', variant: 'Normal', level: 100, types: ['Ice', 'Flying'], hp: 400, maxHp: 400, isLockedTrainee: true, checked: true, index: 2 }
+    ]
+  };
+  assert.strictEqual(aiBridge3AW.analyzeBattle(artWithTrainee, lockBattleCol).handoffTargetName, 'Cyclizar', '3AW-8B: Must hand off to Cyclizar trainee first');
+  const artTraineeDead = Object.assign({}, artWithTrainee, {
+    userTeam: artWithTrainee.userTeam.map(m => m.id === 't_cyc' ? Object.assign({}, m, { hp: 0, isFainted: true }) : m)
+  });
+  assert.strictEqual(aiBridge3AW.analyzeBattle(artTraineeDead, lockBattleCol).handoffTargetName, 'Dark Mega Sableye', '3AW-8B: Must hand off to Carry after Cyclizar faints');
+
+  // 3AW-8C: Two locked partners attack sequentially before Carry takes over
+  const twoLockedBase = {
+    trainerName: 'Acerola',
+    battleUrl: 'https://www.delugerpg.com/battle/trainer/753',
+    isPreparationScreen: false,
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    lockedTrainingIds: ['l_art', 'l_drg'],
+    hasAttackBtn: true,
+    hasSwitchBtn: true,
+    hasBenchRadios: true,
+    availableMoves: [{ name: 'Blizzard', type: 'Ice' }],
+    roster: [Object.assign({}, oppMimikyu), Object.assign({}, oppSableye)],
+    userActivePokemon: { id: 'l_art', name: 'Articuno', variant: 'Normal', level: 100, types: ['Ice', 'Flying'], hp: 400, maxHp: 400, isFainted: false },
+    userTeam: [
+      { id: 'c_sab', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], hp: 400, maxHp: 400, isCarry: true, index: 0 },
+      { id: 'l_art', name: 'Articuno', variant: 'Normal', level: 100, types: ['Ice', 'Flying'], hp: 400, maxHp: 400, isLockedTrainee: true, checked: true, index: 1 },
+      { id: 'l_drg', name: 'Dragonite', variant: 'Normal', level: 100, types: ['Dragon', 'Flying'], hp: 400, maxHp: 400, isLockedTrainee: true, index: 2 }
+    ]
+  };
+  assert.strictEqual(aiBridge3AW.analyzeBattle(Object.assign({}, twoLockedBase, { matchAttackedNames: ['articuno'] }), lockBattleCol).handoffTargetName, 'Dragonite', '3AW-8C: After Articuno attacks, must switch to locked Dragonite');
+  const drgDone = Object.assign({}, twoLockedBase, {
+    matchAttackedNames: ['articuno', 'dragonite'],
+    userActivePokemon: { id: 'l_drg', name: 'Dragonite', variant: 'Normal', level: 100, types: ['Dragon', 'Flying'], hp: 400, maxHp: 400, isFainted: false },
+    userTeam: twoLockedBase.userTeam.map(m => Object.assign({}, m, { checked: m.id === 'l_drg' }))
+  });
+  assert.strictEqual(aiBridge3AW.analyzeBattle(drgDone, lockBattleCol).handoffTargetName, 'Dark Mega Sableye', '3AW-8C: After both locked partners attack, Carry Dark Mega Sableye takes over');
+
+  // 3AW-9: Between KOs use Continue (preferSkipSelection: false) after locked partner attacks, Skip once Carry sweeps
+  const koAfterLocked = {
+    trainerName: 'Acerola',
+    battleUrl: 'https://www.delugerpg.com/battle/trainer/753',
+    isPreparationScreen: false,
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    lockedTrainingIds: ['l_art'],
+    matchAttackedNames: ['articuno'],
+    hasContinueBtn: true,
+    hasSkipSelectionBtn: true,
+    hasAttackBtn: false,
+    hasBenchRadios: false,
+    roster: [Object.assign({}, oppMimikyu, { hp: 0, isFainted: true }), Object.assign({}, oppSableye)],
+    userActivePokemon: { id: 'l_art', name: 'Articuno', variant: 'Normal', level: 100, types: ['Ice', 'Flying'], hp: 400, maxHp: 400, isFainted: false },
+    userTeam: [
+      { id: 'c_sab', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], hp: 400, maxHp: 400, isCarry: true, index: 0 },
+      { id: 'l_art', name: 'Articuno', variant: 'Normal', level: 100, types: ['Ice', 'Flying'], hp: 400, maxHp: 400, isLockedTrainee: true, checked: true, index: 1 }
+    ]
+  };
+  dispatched3AW.length = 0;
+  actSb3AW.currentMatchAttackedPokemon = new Set(['articuno']);
+  actSb3AW.computeAiBattleActionConfig(Object.assign({}, koAfterLocked), lockBattleCol).action();
+  assert.strictEqual(dispatched3AW[0].act, 'click-battle-button', '3AW-9: Must click Continue button after locked KO');
+  assert.strictEqual(dispatched3AW[0].payload.preferSkipSelection, false, '3AW-9: Must NOT Skip Pokemon Selection while Carry takeover is pending');
+
+  const koByCarry = Object.assign({}, koAfterLocked, {
+    userActivePokemon: { id: 'c_sab', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], hp: 400, maxHp: 400, isFainted: false },
+    userTeam: koAfterLocked.userTeam.map(m => Object.assign({}, m, { checked: m.id === 'c_sab' }))
+  });
+  dispatched3AW.length = 0;
+  actSb3AW.computeAiBattleActionConfig(Object.assign({}, koByCarry), lockBattleCol).action();
+  assert.strictEqual(dispatched3AW[0].act, 'click-battle-button', '3AW-9: Carry KO must click battle button');
+  assert.strictEqual(dispatched3AW[0].payload.preferSkipSelection, true, '3AW-9: Carry KO must use Skip Pokemon Selection once locked partners attacked');
+
+  // 3AW-10: Log hygiene (silent clearPendingGmaxLoopRotation when idle + main.js/app.js filters)
+  const clrStart = appSrc.indexOf('function clearPendingGmaxLoopRotation(');
+  const clrEnd = appSrc.indexOf('\nfunction markGmaxTargetEvolvedInCollection(', clrStart);
+  assert(clrStart !== -1 && clrEnd !== -1, '3AW-10: clearPendingGmaxLoopRotation must exist');
+  const gmaxLogs = [];
+  const clrSb = {
+    pendingGmaxLoopRotation: null,
+    postCaptchaGmaxResumeContext: null,
+    postCaptchaGmaxResumeTimer: null,
+    postCaptchaGmaxVerifyTimer: null,
+    lastActiveAutomationMode: 'TRAINING_BATTLE',
+    lastActiveAutomationModeUpdatedAt: 0,
+    delugeView: { send: () => {} },
+    clearTimeout: () => {},
+    backendLog: (tag, msg) => gmaxLogs.push({ tag, msg })
+  };
+  vmMod.runInNewContext(appSrc.slice(clrStart, clrEnd), clrSb);
+  clrSb.clearPendingGmaxLoopRotation('Switched to training battle mode');
+  assert.strictEqual(gmaxLogs.length, 0, '3AW-10: Must NOT emit [GMAX_LOOP] log when no G-Max state was active');
+  clrSb.pendingGmaxLoopRotation = { stage: 'EVOLVING' };
+  clrSb.clearPendingGmaxLoopRotation('Switched to training battle mode');
+  assert.strictEqual(gmaxLogs.length, 1, '3AW-10: Must emit [GMAX_LOOP] log when active G-Max state was cleared');
+  assert(mainSrc3AW.includes("m.includes('electron security warning')"), '3AW-10: main.js must filter Electron Security Warning');
+  assert(appSrc.includes("m.includes('electron security warning')"), '3AW-10: app.js must filter Electron Security Warning');
+  for (const tag of ['GMAX_LOOP', 'ROSTER_HARVESTER', 'MATCH TRACKER']) {
+    assert(mainSrc3AW.includes(tag), '3AW-10: main.js dedup regex must include ' + tag);
+  }
+
+  console.log('[PASS] Training Mode Trainee Lock Button, Box Type Picker & Event Partner Loop verified.');
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [
   'main.js',
   'app_updater.js',
+  'start_client.js',
   'app.js',
   'roaming_telemetry_ui.js',
   'ai_agent_bridge.js',
   'game-preload.js',
+  'evolution_ui.js',
+  'evolution_engine.js',
   'team_engine.js',
   'targets.js',
   'config.json',

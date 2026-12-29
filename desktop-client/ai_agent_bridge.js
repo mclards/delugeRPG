@@ -107,6 +107,18 @@ class DelugeAiAssistant {
       return 'Normal';
     };
 
+    const isChallLockedEarly = Boolean(
+      battleData.isChallengeLocked ||
+      battleData.isChallengePreview ||
+      battleData.isGmaxChallenge ||
+      (battleData.battleUrl && String(battleData.battleUrl).indexOf('challenge') !== -1)
+    );
+    const lockedIdSet = new Set(
+      (!isChallLockedEarly && battleData.isTrainingRosterMode !== false && Array.isArray(battleData.lockedTrainingIds))
+        ? battleData.lockedTrainingIds.map(x => String(x || '').trim()).filter(Boolean)
+        : []
+    );
+
     const resolveCand = (u, idx) => {
       const uClean = (u.name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
       const uLvl = u.level || null;
@@ -125,8 +137,14 @@ class DelugeAiAssistant {
            collection.find(nameMatches))
         : null;
       const slotIdx = u.index !== undefined ? u.index : (typeof idx === 'number' ? idx : 0);
+      const resolvedId = (u && u.id) ? String(u.id) : (matched && matched.id ? String(matched.id) : ('cand_' + slotIdx));
+      const isLockedByFlagOrId = Boolean(
+        !isChallLockedEarly &&
+        !u.isCarry &&
+        (u.isLockedTrainee || (lockedIdSet.size > 0 && lockedIdSet.has(resolvedId)))
+      );
       return {
-        id: matched ? matched.id : ('cand_' + slotIdx),
+        id: resolvedId,
         slotIndex: slotIdx,
         name: u.name,
         variant: uVar !== 'Normal' ? uVar : (matched ? (matched.variant || 'Normal') : 'Normal'),
@@ -136,6 +154,7 @@ class DelugeAiAssistant {
         maxHp: u.maxHp !== undefined ? u.maxHp : (matched ? matched.maxHp : 400),
         isFainted: Boolean(u.isFainted || (u.hp !== undefined && u.hp <= 0)),
         isCarry: Boolean(u.isCarry),
+        isLockedTrainee: isLockedByFlagOrId,
         checked: Boolean(u.checked),
         moves: (matched && Array.isArray(matched.moves) && matched.moves.length > 0) ? matched.moves : (u.moves || [])
       };
@@ -165,16 +184,42 @@ class DelugeAiAssistant {
     // Goal 1: Only the Primary Trainee and the Carry participate in battle to maximize shared EXP.
     // Goal 2: Primary Trainee (first non-Lv100 trainee on team) ALWAYS attacks first against all opponents while alive.
     // Goal 3: Once the Primary Trainee faints (dies), the Level 100 Carry immediately finishes the entire rest of the battle.
+    const lockedTraineesInTeam = isChallLockedEarly
+      ? []
+      : teamCandidates.filter(c => !c.isCarry && c.isLockedTrainee);
     const explicitCarries = teamCandidates.filter(c => c.isCarry);
-    const traineesInTeam = teamCandidates.filter(c => !c.isCarry && (c.level || 100) < 100);
+    const traineesInTeam = teamCandidates.filter(c => !c.isCarry && !c.isLockedTrainee && (c.level || 100) < 100);
     const carriesInTeam = explicitCarries.length > 0
       ? explicitCarries
-      : teamCandidates.filter(c => (c.level || 0) >= 100);
+      : teamCandidates.filter(c => !c.isLockedTrainee && (c.level || 0) >= 100);
     const isTrainingTeam = Boolean(
+      !isChallLockedEarly &&
       teamCandidates.length >= 2 &&
-      traineesInTeam.length > 0 &&
-      (carriesInTeam.length > 0 || traineesInTeam.length >= 2)
+      (traineesInTeam.length > 0 || lockedTraineesInTeam.length > 0) &&
+      (carriesInTeam.length > 0 || traineesInTeam.length >= 2 || lockedTraineesInTeam.length > 0)
     );
+
+    const attackedSet = new Set(
+      Array.isArray(battleData.matchAttackedNames)
+        ? battleData.matchAttackedNames.map(x => String(x || '').toLowerCase().trim()).filter(Boolean)
+        : []
+    );
+    const hasCandAttackedInMatch = (c) => {
+      if (!c || attackedSet.size === 0) return false;
+      const slotK = (String(c.id || c.name) + ':' + c.slotIndex).toLowerCase();
+      if (attackedSet.has(slotK)) return true;
+      const cLow = String(c.name || '').toLowerCase().trim();
+      const fLow = formatPokemonFullName(c.variant, c.name).toLowerCase().trim();
+      const cClean = cLow.replace(/[^a-z0-9]/g, '');
+      const fClean = fLow.replace(/[^a-z0-9]/g, '');
+      for (const k of attackedSet) {
+        const kClean = k.replace(/[^a-z0-9]/g, '');
+        if (k === cLow || k === fLow || (kClean && (kClean === cClean || kClean === fClean))) return true;
+      }
+      return false;
+    };
+    const aliveLockedTrainees = lockedTraineesInTeam.filter(c => !c.isFainted && (c.hp === undefined || c.hp > 0));
+    const unattackedAliveLocked = aliveLockedTrainees.filter(c => !hasCandAttackedInMatch(c));
 
     const MAX_POST_CARRY_ADDITIONAL = 2;
     const scorePostCarryWinChance = (cand, targetOpp, targetOppTypes, remOpps) => {
@@ -291,7 +336,9 @@ class DelugeAiAssistant {
       // 3. Once Primary Trainee (and Secondary Trainee when Primary >= Lv 85) have participated/fainted,
       //    Carry Anchor immediately sweeps the rest of the battle; Slots 4-6 babies are NEVER deployed while Carry is alive.
       // 4. Once Carry falls, rank alive non-Carry fighters strictly by highest chance to win.
-      if (isPrimaryAlive && !secondaryHasFainted) {
+      if (unattackedAliveLocked.length > 0) {
+        designatedTrainingBattler = unattackedAliveLocked[0];
+      } else if (isPrimaryAlive && !secondaryHasFainted) {
         designatedTrainingBattler = primaryTrainee;
       } else if (isHighLevelTrainee && isSecondaryAlive) {
         designatedTrainingBattler = secondaryTrainee;
@@ -406,6 +453,37 @@ class DelugeAiAssistant {
         rawBattler = { name: 'Active Pokemon', types: ['Normal'], level: 100 };
       }
       const activeBattler = resolveCand(rawBattler, 0);
+      const normFullName = (c) => c ? formatPokemonFullName(c.variant, c.name).toLowerCase().replace(/^your\s+/i, '').replace(/[^a-z0-9]/g, '') : '';
+      const activeCandMatch = teamCandidates.find(c => {
+        const cFull = normFullName(c);
+        const aFull = normFullName(activeBattler);
+        return cFull && aFull && cFull === aFull && (!activeBattler.level || c.level === activeBattler.level) && c.checked;
+      }) || teamCandidates.find(c => {
+        const cFull = normFullName(c);
+        const aFull = normFullName(activeBattler);
+        return cFull && aFull && cFull === aFull && (!activeBattler.level || c.level === activeBattler.level);
+      }) || teamCandidates.find(c => {
+        const cFull = normFullName(c);
+        const aFull = normFullName(activeBattler);
+        return cFull && aFull && cFull === aFull;
+      }) || teamCandidates.find(c => {
+        const cClean = String(c.name || '').toLowerCase().replace(/^your\s+/i, '').replace(/[^a-z0-9]/g, '');
+        const aClean = String(activeBattler.name || '').toLowerCase().replace(/^your\s+/i, '').replace(/[^a-z0-9]/g, '');
+        return cClean && aClean && cClean === aClean && (!activeBattler.level || c.level === activeBattler.level);
+      }) || teamCandidates.find(c => {
+        const cClean = String(c.name || '').toLowerCase().replace(/^your\s+/i, '').replace(/[^a-z0-9]/g, '');
+        const aClean = String(activeBattler.name || '').toLowerCase().replace(/^your\s+/i, '').replace(/[^a-z0-9]/g, '');
+        return cClean && aClean && cClean === aClean;
+      }) || null;
+      if (activeCandMatch) {
+        if (activeCandMatch.id) activeBattler.id = activeCandMatch.id;
+        activeBattler.slotIndex = activeCandMatch.slotIndex;
+        activeBattler.isCarry = Boolean(activeCandMatch.isCarry);
+        activeBattler.isLockedTrainee = Boolean(activeCandMatch.isLockedTrainee);
+      }
+      const activeIsLockedTrainee = Boolean(activeCandMatch ? activeCandMatch.isLockedTrainee : activeBattler.isLockedTrainee);
+      const activeHasAttackedInMatch = Boolean(hasCandAttackedInMatch(activeCandMatch || activeBattler));
+      const activeIsLockedAwaitingAttack = Boolean(isTrainingTeam && activeIsLockedTrainee && !activeHasAttackedInMatch);
       const activeOppEnriched = Object.assign({}, activeOpp, {
         variant: activeOpp.variant || detectVariantFromName(activeOpp.name),
         types: oppTypes
@@ -450,7 +528,7 @@ class DelugeAiAssistant {
             if (eff >= 4.0) score += 500;
             else if (eff >= 2.0) score += 200;
             else if (eff < 1.0) score -= 300;
-            if (eff === 0.0) score -= 2000;
+            if (eff === 0.0) score -= (activeIsLockedAwaitingAttack ? 900 : 2000);
             if (isStab) score += 75;
             else if (eff <= 1.0) score -= 50;
             if (canKoCurrentHp && !resolved.isRecharge && !resolved.isCharge && !resolved.isLocking) {
@@ -932,6 +1010,29 @@ class DelugeAiAssistant {
         }
       }
 
+      const activeMatchesDesignated = Boolean(
+        designatedTrainingBattler && (
+          (activeCandMatch && activeCandMatch.slotIndex === designatedTrainingBattler.slotIndex && (!activeCandMatch.id || !designatedTrainingBattler.id || activeCandMatch.id === designatedTrainingBattler.id)) ||
+          (normFullName(activeCandMatch || activeBattler) && normFullName(activeCandMatch || activeBattler) === normFullName(designatedTrainingBattler))
+        )
+      );
+      const shouldHandOffFromCurrentBattler = Boolean(
+        isTrainingTeam &&
+        !isActiveBattlerFainted &&
+        designatedTrainingBattler &&
+        !activeMatchesDesignated &&
+        (unattackedAliveLocked.length > 0 || (activeIsLockedTrainee && activeHasAttackedInMatch))
+      );
+      const handoffTargetName = shouldHandOffFromCurrentBattler
+        ? formatPokemonFullName(designatedTrainingBattler.variant, designatedTrainingBattler.name)
+        : null;
+      const unattackedLockedTarget = unattackedAliveLocked.length > 0
+        ? formatPokemonFullName(unattackedAliveLocked[0].variant, unattackedAliveLocked[0].name)
+        : null;
+      if (shouldHandOffFromCurrentBattler) {
+        willReuseActiveBattlerForNext = false;
+      }
+
       const isSoleAliveMember = Boolean(
         teamCandidates.length >= 2 &&
         aliveUserMembers.length === 1 &&
@@ -943,6 +1044,7 @@ class DelugeAiAssistant {
         activeBattlerHp > 0 &&
         battleData.hasSkipSelectionBtn &&
         !shouldForfeitBattle &&
+        !shouldHandOffFromCurrentBattler &&
         (willReuseActiveBattlerForNext || isSoleAliveMember)
       );
 
@@ -999,6 +1101,13 @@ class DelugeAiAssistant {
         isTrainingTeam: Boolean(isTrainingTeam),
         isHighLevelTrainee: Boolean(isHighLevelTrainee),
         designatedTrainingBattler: designatedTrainingBattler,
+        activeIsLockedTrainee: Boolean(activeIsLockedTrainee),
+        activeIsLockedAwaitingAttack: Boolean(activeIsLockedAwaitingAttack),
+        shouldHandOffFromCurrentBattler: Boolean(shouldHandOffFromCurrentBattler),
+        handoffTargetName: handoffTargetName,
+        unattackedLockedCount: unattackedAliveLocked.length,
+        unattackedLockedTarget: unattackedLockedTarget,
+        lockedTraineesCount: lockedTraineesInTeam.length,
         isPreparationScreen: false,
         isInActiveBattle: true,
         availableMoves: availableMoves,
@@ -1114,6 +1223,8 @@ class DelugeAiAssistant {
       isTrainingTeam: Boolean(isTrainingTeam),
       isHighLevelTrainee: Boolean(isHighLevelTrainee),
       designatedTrainingBattler: designatedTrainingBattler,
+      unattackedLockedCount: unattackedAliveLocked.length,
+      lockedTraineesCount: lockedTraineesInTeam.length,
       isPreparationScreen: Boolean(battleData.isPreparationScreen),
       isInActiveBattle: false,
       isChallengeLocked: isChallengeLocked,

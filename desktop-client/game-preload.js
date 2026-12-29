@@ -1654,6 +1654,9 @@ ipcRenderer.on('sync-user-collection', (event, collection) => {
                 window.localStorage.removeItem('deluge_cached_collection');
             }
         } catch (_) {}
+        if (typeof syncEvolveCardState === 'function') {
+            try { syncEvolveCardState(false); } catch (_) {}
+        }
     }
 });
 
@@ -2003,6 +2006,17 @@ function shouldOverrideDuplicateForMissingGmax(nameOrText, explicitVariant) {
 
     const baseSpecies = getPreloadBaseSpecies(candidate);
     if (!baseSpecies) return { shouldOverride: false, reason: '' };
+    if (Array.isArray(config.megaTypes) && config.megaTypes.length < 18) {
+        if (config.megaTypes.length === 0) return { shouldOverride: false, reason: 'No types checked for Mega/G-Max tier' };
+        const sDict = (typeof TARGETS !== 'undefined' && TARGETS.speciesTypes) ? TARGETS.speciesTypes : null;
+        const spTypes = sDict ? (sDict[baseSpecies] || sDict[candidate.toLowerCase().trim()]) : null;
+        if (Array.isArray(spTypes) && spTypes.length > 0) {
+            const allowLow = config.megaTypes.map(t => String(t || '').toLowerCase());
+            if (!spTypes.some(t => allowLow.includes(String(t || '').toLowerCase()))) {
+                return { shouldOverride: false, reason: 'Type unchecked for Mega/G-Max tier' };
+            }
+        }
+    }
     const family = PRELOAD_GMAX_FAMILY_BY_MEMBER.get(baseSpecies);
     if (!family) return { shouldOverride: false, reason: '' };
 
@@ -3687,6 +3701,56 @@ function scanForTargets() {
         return isVariantAcceptedForSpecies();
     }
 
+    const ALL_ELEMENTAL_TYPES_LOWER = [
+        'normal', 'fire', 'water', 'grass', 'electric', 'ice',
+        'fighting', 'poison', 'ground', 'flying', 'psychic', 'bug',
+        'rock', 'ghost', 'dragon', 'steel', 'dark', 'fairy'
+    ];
+    const hasPerTierTypeConfigs = Array.isArray(config.legendaryTypes) || Array.isArray(config.megaTypes) || Array.isArray(config.pseudoTypes);
+    const hasLegacyGlobalTypeFilter = !hasPerTierTypeConfigs && Boolean(config.enableTypeFilter && Array.isArray(config.selectedTypes) && config.selectedTypes.length > 0 && config.selectedTypes.length < 18);
+
+    const normalizeTypeArr = (arr, fallbackAll) => Array.isArray(arr)
+        ? arr.map(t => String(t || '').trim().toLowerCase()).filter(Boolean)
+        : fallbackAll;
+
+    const allowedWildTypes = Array.isArray(config.selectedTypes)
+        ? (config.enableTypeFilter === false && config.selectedTypes.length === 0 && !hasPerTierTypeConfigs
+            ? ALL_ELEMENTAL_TYPES_LOWER
+            : normalizeTypeArr(config.selectedTypes, ALL_ELEMENTAL_TYPES_LOWER))
+        : ALL_ELEMENTAL_TYPES_LOWER;
+    const allowedLegTypes = hasLegacyGlobalTypeFilter ? allowedWildTypes : normalizeTypeArr(config.legendaryTypes, ALL_ELEMENTAL_TYPES_LOWER);
+    const allowedMegaTypes = hasLegacyGlobalTypeFilter ? allowedWildTypes : normalizeTypeArr(config.megaTypes, ALL_ELEMENTAL_TYPES_LOWER);
+    const allowedPseudoTypes = hasLegacyGlobalTypeFilter ? allowedWildTypes : normalizeTypeArr(config.pseudoTypes, ALL_ELEMENTAL_TYPES_LOWER);
+
+    let cachedEncTypesLower = null;
+    function getEncounterTypesLower() {
+        if (cachedEncTypesLower === null) {
+            cachedEncTypesLower = extractEncounterTypes().map(t => String(t || '').trim().toLowerCase()).filter(Boolean);
+        }
+        return cachedEncTypesLower;
+    }
+
+    function isTypeListAccepted(allowedList) {
+        if (!Array.isArray(allowedList) || allowedList.length >= 18) return true;
+        if (allowedList.length === 0) return false;
+        const encTypesLower = getEncounterTypesLower();
+        return encTypesLower.some(t => allowedList.includes(t));
+    }
+
+    function isTypeAcceptedForSpecies() {
+        if (!hasPerTierTypeConfigs && !config.enableTypeFilter) return true;
+        return isTypeListAccepted(allowedWildTypes);
+    }
+    function isTypeAcceptedForLegendary() {
+        return isTypeListAccepted(allowedLegTypes);
+    }
+    function isTypeAcceptedForMega() {
+        return isTypeListAccepted(allowedMegaTypes);
+    }
+    function isTypeAcceptedForPseudo() {
+        return isTypeListAccepted(allowedPseudoTypes);
+    }
+
     const varPrefix = (detectedVariant !== 'normal') ? (detectedVariant.toUpperCase() + ' ') : '';
 
     // Helper: extracts clean Pokemon species name from encounter text
@@ -3719,21 +3783,7 @@ function scanForTargets() {
         return fallback.toLowerCase().indexOf('deluge realm') !== -1 ? '' : fallback;
     }
 
-    // D. Match against Tab 1 Target Tiers:
-    // D0. Elemental Types Qualifier Gate (Cross-Tier Intersection):
-    // When elemental type filtering is active and specific types are chosen, encounters MUST possess at least one matching element.
-    if (config.enableTypeFilter && Array.isArray(config.selectedTypes) && config.selectedTypes.length > 0 && config.selectedTypes.length < 18) {
-        const encTypes = extractEncounterTypes();
-        const selectedTypesLower = config.selectedTypes.map(t => t.toLowerCase());
-        const hasTypeMatch = encTypes.some(t => selectedTypesLower.includes(t.toLowerCase()));
-        if (!hasTypeMatch) {
-            if (isNewEncounter) {
-                const specName = extractEncounterSpeciesName();
-                console.log('[TargetEngine] IGNORED: Encounter skipped ("' + (specName || shortName) + '" types [' + (encTypes.join('/') || 'Unknown') + '] do not match selected elemental types: ' + config.selectedTypes.join(', ') + ')');
-            }
-            return;
-        }
-    }
+    // D. Match against Tab 1 Target Tiers (each tier enforces its own Variants + Types selectors independently):
 
     // 0. Dex Completionist Mode (Auto-target unowned Dex species or variants)
     if (config.dexCompletionMode && config.dexCompletionMode !== 'standard' && ownStatus) {
@@ -3756,7 +3806,7 @@ function scanForTargets() {
         for (let c = 0; c < customTargets.length; c++) {
             const targetName = customTargets[c];
             if (targetName && matchesSpeciesInText(textLower, targetName)) {
-                if (isVariantAcceptedForSpecies()) {
+                if (isVariantAcceptedForSpecies() && isTypeAcceptedForSpecies()) {
                     const foundName = 'Custom Target: ' + varPrefix + customTargets[c].toUpperCase() + lvlSuffix;
                     triggerTargetFound(foundName, 'Custom Target');
                     return;
@@ -3782,7 +3832,7 @@ function scanForTargets() {
             }
             const spec = extractEncounterSpeciesName();
             if (spec) {
-                if (isVariantAcceptedForLegendary()) {
+                if ((isVariantAcceptedForLegendary() && isTypeAcceptedForLegendary())) {
                     const foundName = varPrefix + 'Ultra Beast: ' + spec.toUpperCase() + lvlSuffix;
                     triggerTargetFound(foundName, 'Ultra Beast');
                 } else if (isNewEncounter) {
@@ -3800,7 +3850,7 @@ function scanForTargets() {
             }
             const spec = extractEncounterSpeciesName();
             if (spec) {
-                if (isVariantAcceptedForLegendary()) {
+                if ((isVariantAcceptedForLegendary() && isTypeAcceptedForLegendary())) {
                     const foundName = varPrefix + 'Paradox: ' + spec.toUpperCase() + lvlSuffix;
                     triggerTargetFound(foundName, 'Paradox Pokemon');
                 } else if (isNewEncounter) {
@@ -3813,7 +3863,7 @@ function scanForTargets() {
         const isAcceptedByActiveMegaOrGmax = (speciesLower) => {
             if (!findMegas || !speciesLower) return false;
             const cleanS = speciesLower.replace(/^(?:mega|primal|g-?max|gigantamax)\s+/i, '').replace(/\s*\([^)]*\)/g, '').trim();
-            if (!isVariantAcceptedForMega()) return false;
+            if (!(isVariantAcceptedForMega() && isTypeAcceptedForMega())) return false;
             if (subGMax && gmaxLinesList.includes(cleanS) && !isNonGmaxMeowth(cleanS)) return true;
             if (subMegas && MEGAS_LOWER.includes(cleanS)) return true;
             return false;
@@ -3830,7 +3880,7 @@ function scanForTargets() {
                     return;
                 }
             } else if (spec) {
-                if (isVariantAcceptedForLegendary()) {
+                if ((isVariantAcceptedForLegendary() && isTypeAcceptedForLegendary())) {
                     const foundName = varPrefix + 'Mythical: ' + spec.toUpperCase() + lvlSuffix;
                     triggerTargetFound(foundName, 'Mythical Pokemon');
                     return;
@@ -3856,7 +3906,7 @@ function scanForTargets() {
                     return;
                 }
             } else if (spec) {
-                if (isVariantAcceptedForLegendary()) {
+                if ((isVariantAcceptedForLegendary() && isTypeAcceptedForLegendary())) {
                     const foundName = varPrefix + 'Legendary: ' + spec.toUpperCase() + lvlSuffix;
                     triggerTargetFound(foundName, 'Rare/Legendary');
                     return;
@@ -3893,7 +3943,7 @@ function scanForTargets() {
                     return;
                 }
 
-                if (isVariantAcceptedForLegendary()) {
+                if ((isVariantAcceptedForLegendary() && isTypeAcceptedForLegendary())) {
                     const foundName = varPrefix + TARGETS.legendaries[k] + lvlSuffix;
                     triggerTargetFound(foundName, isParadox ? 'Paradox Pokemon' : (isUB ? 'Ultra Beast' : 'Rare/Legendary'));
                     return;
@@ -3916,11 +3966,11 @@ function scanForTargets() {
             const targetPseudo = pseudoLower[ps];
             if (LEGENDARY_LOWER.indexOf(targetPseudo) !== -1) continue;
             if (textLower.indexOf(targetPseudo) !== -1 && matchesSpeciesInText(textLower, targetPseudo)) {
-                if (isVariantAcceptedForPseudo()) {
+                if ((isVariantAcceptedForPseudo() && isTypeAcceptedForPseudo())) {
                     const foundName = varPrefix + 'Pseudo-Legendary: ' + pseudoList[ps] + lvlSuffix;
                     triggerTargetFound(foundName, 'Pseudo-Legendary', detectedVariant);
                     return;
-                } else if (subMegas && MEGAS_LOWER.includes(targetPseudo) && isVariantAcceptedForMega()) {
+                } else if (subMegas && MEGAS_LOWER.includes(targetPseudo) && (isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                     break; // Overlapping Pseudo/Mega family accepted by Mega tier
                 } else if (isNewEncounter) {
                     console.log('[TargetEngine] IGNORED: ' + pseudoList[ps] + ' matched Pseudo-Legendary tier, but ' + detectedVariant.toUpperCase() + ' variant is not checked for Pseudo tier');
@@ -3960,7 +4010,7 @@ function scanForTargets() {
             }
             const spec = extractEncounterSpeciesName();
             if (spec) {
-                if (isVariantAcceptedForMega()) {
+                if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                     const specLower = spec.toLowerCase();
                     let prefixTag = 'Mega: ';
                     let catTag = 'Mega Evolution';
@@ -3988,7 +4038,7 @@ function scanForTargets() {
             }
             const spec = extractEncounterSpeciesName();
             if (spec) {
-                if (isVariantAcceptedForMega()) {
+                if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                     const specLower = spec.toLowerCase();
                     let prefixTag = 'G-Max: ';
                     let catTag = 'G-Max';
@@ -4016,7 +4066,7 @@ function scanForTargets() {
             const targetLower = matchedExplicitForm.target.toLowerCase();
 
             if ((explicitIsGmax && subGMax) || (explicitIsMega && subMegas)) {
-                if (isVariantAcceptedForMega()) {
+                if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                     let formTag = matchedExplicitForm.form.toUpperCase() + ' ';
                     let catTag = explicitIsGmax ? 'G-Max' : 'Special Form';
                     if (gmaxMegaStarters.includes(targetLower)) {
@@ -4051,7 +4101,7 @@ function scanForTargets() {
             for (let gms = 0; gms < gmaxMegaStarters.length; gms++) {
                 const sp = gmaxMegaStarters[gms];
                 if (textLower.indexOf(sp) !== -1 && matchesSpeciesInText(textLower, sp)) {
-                    if (isVariantAcceptedForMega()) {
+                    if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                         const cap = sp.charAt(0).toUpperCase() + sp.slice(1);
                         const foundName = varPrefix + 'G-Max/Mega/Starter: ' + cap + lvlSuffix;
                         triggerTargetFound(foundName, 'G-Max/Mega/Starter');
@@ -4069,7 +4119,7 @@ function scanForTargets() {
             for (let ms = 0; ms < megaStarters.length; ms++) {
                 const sp = megaStarters[ms];
                 if (textLower.indexOf(sp) !== -1 && matchesSpeciesInText(textLower, sp)) {
-                    if (isVariantAcceptedForMega()) {
+                    if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                         const cap = sp.charAt(0).toUpperCase() + sp.slice(1);
                         const foundName = varPrefix + 'Mega/Starter: ' + cap + lvlSuffix;
                         triggerTargetFound(foundName, 'Mega/Starter');
@@ -4087,7 +4137,7 @@ function scanForTargets() {
             for (let gs = 0; gs < gmaxStarters.length; gs++) {
                 const sp = gmaxStarters[gs];
                 if (textLower.indexOf(sp) !== -1 && matchesSpeciesInText(textLower, sp)) {
-                    if (isVariantAcceptedForMega()) {
+                    if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                         const cap = sp.charAt(0).toUpperCase() + sp.slice(1);
                         const foundName = varPrefix + 'G-Max/Starter: ' + cap + lvlSuffix;
                         triggerTargetFound(foundName, 'G-Max/Starter');
@@ -4105,7 +4155,7 @@ function scanForTargets() {
             for (let mg = 0; mg < megaGMax.length; mg++) {
                 const sp = megaGMax[mg];
                 if (textLower.indexOf(sp) !== -1 && matchesSpeciesInText(textLower, sp)) {
-                    if (isVariantAcceptedForMega()) {
+                    if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                         const cap = sp.charAt(0).toUpperCase() + sp.slice(1);
                         const foundName = varPrefix + 'Mega/G-Max: ' + cap + lvlSuffix;
                         triggerTargetFound(foundName, 'Mega/G-Max');
@@ -4124,7 +4174,7 @@ function scanForTargets() {
                 const megaTarget = MEGAS_LOWER[mg];
                 if (LEGENDARY_LOWER.indexOf(megaTarget) !== -1 && !findLegend) continue;
                 if (textLower.indexOf(megaTarget) !== -1 && matchesSpeciesInText(textLower, megaTarget)) {
-                    if (isVariantAcceptedForMega()) {
+                    if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                         const foundName = varPrefix + 'Mega Line: ' + TARGETS.megas[mg] + lvlSuffix;
                         triggerTargetFound(foundName, 'Mega Evolution');
                         return;
@@ -4142,7 +4192,7 @@ function scanForTargets() {
                 const gmaxTarget = gmaxLinesList[gm];
                 if (isNonGmaxMeowth(gmaxTarget)) continue;
                 if (textLower.indexOf(gmaxTarget) !== -1 && matchesSpeciesInText(textLower, gmaxTarget)) {
-                    if (isVariantAcceptedForMega()) {
+                    if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                         const foundName = varPrefix + 'G-Max Line: ' + gmaxLinesDisplay[gm] + lvlSuffix;
                         triggerTargetFound(foundName, 'G-Max Line');
                         return;
@@ -4159,7 +4209,7 @@ function scanForTargets() {
             for (let st = 0; st < startersList.length; st++) {
                 const starterTarget = startersList[st];
                 if (textLower.indexOf(starterTarget) !== -1 && matchesSpeciesInText(textLower, starterTarget)) {
-                    if (isVariantAcceptedForMega()) {
+                    if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                         const foundName = varPrefix + 'Starter: ' + TARGETS.starters[st] + lvlSuffix;
                         triggerTargetFound(foundName, 'Starter');
                         return;
@@ -4172,7 +4222,7 @@ function scanForTargets() {
             for (let rl = 0; rl < rareLinesList.length; rl++) {
                 const rareTarget = rareLinesList[rl];
                 if (textLower.indexOf(rareTarget) !== -1 && matchesSpeciesInText(textLower, rareTarget)) {
-                    if (isVariantAcceptedForMega()) {
+                    if ((isVariantAcceptedForMega() && isTypeAcceptedForMega())) {
                         const foundName = varPrefix + 'Rare Line: ' + TARGETS.rareLines[rl] + lvlSuffix;
                         triggerTargetFound(foundName, 'Rare Line');
                         return;
@@ -4188,12 +4238,11 @@ function scanForTargets() {
         return;
     }
 
-    // 3.5 Tier: Elemental Types Filter
-    if (config.findAnySpecialVariant !== false && config.enableTypeFilter && Array.isArray(config.selectedTypes) && config.selectedTypes.length > 0) {
+    // 3.5 Tier: Wild Elemental Types Subset Match (fires only when Wild Types is narrowed to 1..17 types)
+    const isWildTypeSubsetActive = allowedWildTypes.length > 0 && allowedWildTypes.length < 18 && (hasPerTierTypeConfigs || config.enableTypeFilter);
+    if (findAnyVariant && isWildTypeSubsetActive) {
         const encTypes = extractEncounterTypes();
-        const selectedTypesLower = config.selectedTypes.map(t => t.toLowerCase());
-        const hasTypeMatch = encTypes.some(t => selectedTypesLower.includes(t.toLowerCase()));
-        if (hasTypeMatch && isVariantAcceptedForSpecies()) {
+        if (isTypeAcceptedForSpecies() && isVariantAcceptedForSpecies()) {
             const specName = extractEncounterSpeciesName();
             const foundName = varPrefix + 'Type Match (' + encTypes.join('/') + '): ' + (specName ? specName.toUpperCase() : 'WILD') + lvlSuffix;
             triggerTargetFound(foundName, 'Elemental Type Match', detectedVariant);
@@ -4219,9 +4268,9 @@ function scanForTargets() {
                 return;
             }
         }
-    } else if (((subMegas && isMegaFamilyOrForm) || (subGMax && isGmaxFamilySpecies) || !!matchedExplicitForm) && !isLegendarySpecies && !isVariantAcceptedForMega()) {
+    } else if (((subMegas && isMegaFamilyOrForm) || (subGMax && isGmaxFamilySpecies) || !!matchedExplicitForm) && !isLegendarySpecies && (!isVariantAcceptedForMega() || !isTypeAcceptedForMega())) {
         if (isNewEncounter) {
-            console.log('[TargetEngine] IGNORED: Mega/G-Max encounter skipped (' + detectedVariant.toUpperCase() + ' variant is not checked for Mega/G-Max tier)');
+            console.log('[TargetEngine] IGNORED: Mega/G-Max encounter skipped (variant/type not checked for Mega/G-Max tier)');
         }
         return;
     }
@@ -4235,9 +4284,9 @@ function scanForTargets() {
             }
             return;
         }
-    } else if (isLegendarySpecies && !isVariantAcceptedForLegendary()) {
+    } else if (isLegendarySpecies && (!isVariantAcceptedForLegendary() || !isTypeAcceptedForLegendary())) {
         if (isNewEncounter) {
-            console.log('[TargetEngine] IGNORED: Legendary encounter skipped (' + detectedVariant.toUpperCase() + ' variant is not checked for Legendary tier)');
+            console.log('[TargetEngine] IGNORED: Legendary encounter skipped (variant/type not checked for Legendary tier)');
         }
         return;
     }
@@ -4259,7 +4308,7 @@ function scanForTargets() {
     }
 
     if (allowGenericVariants && detectedVariant !== 'normal') {
-        if (allowedVariants.includes(detectedVariant)) {
+        if (allowedVariants.includes(detectedVariant) && isTypeAcceptedForSpecies()) {
             let specName = extractEncounterSpeciesName();
             if (specName) {
                 specName = ' ' + specName.charAt(0).toUpperCase() + specName.slice(1);
@@ -6413,26 +6462,67 @@ function parsePokemonRowsFromHtml(html) {
     return pokemons;
 }
 
+function isInvalidOrChallengeHtml(html) {
+    if (!html || typeof html !== 'string' || !html.trim()) return true;
+    if (/data-pkid=/i.test(html)) return false;
+    return /(?:g-recaptcha|cf-turnstile|h-captcha|\/login|session timed out|please log in)/i.test(html);
+}
+
 let isPokemonBoxScanActive = false;
 ipcRenderer.on('start-scan-pokemon', async (event, options) => {
-    if (isPokemonBoxScanActive) return;
+    if (isPokemonBoxScanActive) {
+        ipcRenderer.sendToHost('scan-pokemon-status', { step: 'already-scanning' });
+        return;
+    }
     isPokemonBoxScanActive = true;
     try {
         if (typeof isCaptchaDetectedOnPage === 'function' && isCaptchaDetectedOnPage()) {
-            isPokemonBoxScanActive = false;
+            ipcRenderer.sendToHost('pokemon-scan-complete', {
+                success: false,
+                error: 'CAPTCHA active on page'
+            });
             return;
         }
         console.log('[PokePreload] Starting automated pokemon collection scan...');
         ipcRenderer.sendToHost('scan-pokemon-status', { step: 'reading-page-1' });
 
         let html1 = '';
-        const curPath = (window.location.pathname || '').replace(/\/+$/, '').toLowerCase();
-        const hasLiveRows = document.querySelectorAll('.row[data-pkid]').length > 0;
-        if ((curPath === '/pokemon' || curPath === '/pokemon/page/1') && hasLiveRows && !window.location.search) {
-            html1 = document.documentElement.outerHTML;
-        } else {
-            const res1 = await fetch('/pokemon/page/1', { credentials: 'include' });
-            html1 = await res1.text();
+        let page1FetchErr = null;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+                const res1 = await fetch('/pokemon/page/1', { credentials: 'include', cache: 'no-store' });
+                if (res1 && res1.ok !== false) {
+                    const txt = await res1.text();
+                    if (txt && txt.trim()) {
+                        html1 = txt;
+                        break;
+                    }
+                } else {
+                    page1FetchErr = new Error('HTTP ' + (res1 ? res1.status : 'error') + ' on page 1');
+                }
+            } catch (err) {
+                page1FetchErr = err;
+            }
+            if (attempt < 2) {
+                await new Promise(r => setTimeout(r, 1200));
+            }
+        }
+        if (!html1) {
+            const curPath = (window.location.pathname || '').replace(/\/+$/, '').toLowerCase();
+            const hasLiveRows = document.querySelectorAll('.row[data-pkid]').length > 0;
+            if ((curPath === '/pokemon' || curPath === '/pokemon/page/1') && hasLiveRows && !window.location.search) {
+                html1 = document.documentElement.outerHTML;
+            } else if (page1FetchErr) {
+                throw page1FetchErr;
+            }
+        }
+
+        if (isInvalidOrChallengeHtml(html1)) {
+            ipcRenderer.sendToHost('pokemon-scan-complete', {
+                success: false,
+                error: 'Session expired or CAPTCHA challenge on page 1'
+            });
+            return;
         }
 
         let maxPages = 1;
@@ -6483,24 +6573,74 @@ ipcRenderer.on('start-scan-pokemon', async (event, options) => {
         }
 
         const page1Pokes = parsePokemonRowsFromHtml(html1);
+        if (totalMatches > 0 && page1Pokes.length === 0) {
+            ipcRenderer.sendToHost('pokemon-scan-complete', {
+                success: false,
+                error: 'Page 1 returned 0 rows despite totalMatches=' + totalMatches
+            });
+            return;
+        }
         const map = new Map();
         page1Pokes.forEach(p => map.set(p.id, p));
 
+        let abortedByCaptcha = false;
+        const failedPages = [];
         for (let page = 2; page <= maxPages; page++) {
-            if (typeof isCaptchaDetectedOnPage === 'function' && isCaptchaDetectedOnPage()) break;
+            if (typeof isCaptchaDetectedOnPage === 'function' && isCaptchaDetectedOnPage()) {
+                abortedByCaptcha = true;
+                break;
+            }
             ipcRenderer.sendToHost('scan-pokemon-status', { step: 'reading-page', page: page, total: maxPages });
             await new Promise(r => setTimeout(r, getGaussianDelay(1380, 260, 950)));
-            try {
-                const res = await fetch('/pokemon/page/' + page, { credentials: 'include' });
-                const html = await res.text();
-                const pokes = parsePokemonRowsFromHtml(html);
-                pokes.forEach(p => map.set(p.id, p));
-            } catch (err) {
-                console.warn('[PokePreload] Error fetching page ' + page + ':', err);
+            let pageOk = false;
+            for (let attempt = 1; attempt <= 3; attempt++) {
+                try {
+                    const res = await fetch('/pokemon/page/' + page, { credentials: 'include', cache: 'no-store' });
+                    const html = await res.text();
+                    if (isInvalidOrChallengeHtml(html)) {
+                        if (/captcha|turnstile/i.test(html || '')) {
+                            abortedByCaptcha = true;
+                            break;
+                        }
+                        if (attempt < 3) {
+                            await new Promise(r => setTimeout(r, 1500 * attempt));
+                        }
+                        continue;
+                    }
+                    const pokes = parsePokemonRowsFromHtml(html);
+                    if (res && res.ok !== false && (pokes.length > 0 || (page === maxPages && totalMatches === 0))) {
+                        pokes.forEach(p => map.set(p.id, p));
+                        pageOk = true;
+                        break;
+                    }
+                } catch (err) {
+                    console.warn('[PokePreload] Error fetching page ' + page + ' (attempt ' + attempt + '):', err);
+                }
+                if (attempt < 3) {
+                    await new Promise(r => setTimeout(r, 1500 * attempt));
+                }
+            }
+            if (abortedByCaptcha) break;
+            if (!pageOk) {
+                failedPages.push(page);
             }
         }
 
         const allPokes = Array.from(map.values());
+        if (abortedByCaptcha || allPokes.length === 0 || (failedPages.length > 0 && totalMatches > 0 && allPokes.length < totalMatches)) {
+            ipcRenderer.sendToHost('pokemon-scan-complete', {
+                success: false,
+                partial: true,
+                error: abortedByCaptcha
+                    ? 'CAPTCHA interrupted box scan'
+                    : ('Incomplete box scan (' + allPokes.length + '/' + (totalMatches || '?') + ' Pokemon; failed pages: ' + failedPages.join(',') + ')'),
+                scannedCount: allPokes.length,
+                totalMatches: totalMatches,
+                failedPages: failedPages
+            });
+            return;
+        }
+
         console.log('[PokePreload] Scan complete! Total pokemon found: ' + allPokes.length);
         let parsedUser = extractLoggedInUsername(document);
         if (!parsedUser && html1) {
@@ -6513,6 +6653,7 @@ ipcRenderer.on('start-scan-pokemon', async (event, options) => {
         ipcRenderer.sendToHost('pokemon-scan-complete', {
             success: true,
             pokemons: allPokes,
+            totalMatches: totalMatches || allPokes.length,
             pageCount: maxPages,
             username: parsedUser
         });
@@ -10481,6 +10622,7 @@ setInterval(runRealtimeBattleSensors, 500);
 // --- 7. LIVE EVOLVE CARD DETECTOR ---
 let lastEvolveCardSignature = null;
 let lastClickedPokemonInfo = null;
+let lastEvolveAttemptPokemonId = '';
 
 function extractMoveNameFromCheckbox(cb, container) {
     let name = '';
@@ -10734,9 +10876,10 @@ function findModalEvolveButton(container) {
     const roots = [];
     const dModal = document.getElementById('DModal');
     const dmBody = document.getElementById('DMbody');
-    if (dModal) roots.push(dModal);
+    const isOpen = (el) => Boolean(el && (typeof isModalElementOpen !== 'function' || isModalElementOpen(el)));
     if (container && roots.indexOf(container) === -1) roots.push(container);
-    if (dmBody && roots.indexOf(dmBody) === -1) roots.push(dmBody);
+    if (isOpen(dModal) && roots.indexOf(dModal) === -1) roots.push(dModal);
+    if (isOpen(dmBody) && roots.indexOf(dmBody) === -1) roots.push(dmBody);
     roots.push(document);
 
     for (let rIdx = 0; rIdx < roots.length; rIdx++) {
@@ -10744,8 +10887,13 @@ function findModalEvolveButton(container) {
         if (!root || typeof root.querySelectorAll !== 'function') continue;
         const btns = Array.from(root.querySelectorAll('input[type="submit"], input[type="button"], button'));
         const btn = btns.find(b => {
-            if (root === document && b.closest && !b.closest('#DModal, #DMbody, #delugemodal, .modal, form[action*="evolve" i]')) {
-                return false;
+            if (root === document) {
+                if (b.closest && !b.closest('#DModal, #DMbody, #delugemodal, .modal, form[action*="evolve" i], form[action*="attack" i]')) {
+                    return false;
+                }
+                if (typeof isModalElementOpen === 'function' && !isModalElementOpen(b)) {
+                    return false;
+                }
             }
             const v = (b.value || b.textContent || '').trim().toLowerCase();
             return v === 'evolve' || v.startsWith('evolve');
@@ -10765,7 +10913,10 @@ function clickModalEvolveButton(container) {
 }
 
 function clickModalCloseButton(container) {
-    const parent = container || document.getElementById('DModal') || document.getElementById('DMbody') || document;
+    const dModal = document.getElementById('DModal');
+    const dmBody = document.getElementById('DMbody');
+    const isOpen = (el) => Boolean(el && (typeof isModalElementOpen !== 'function' || isModalElementOpen(el)));
+    const parent = container || (isOpen(dModal) ? dModal : null) || (isOpen(dmBody) ? dmBody : null) || document;
     const btns = Array.from(parent.querySelectorAll('input[type="button"], button, a, #DMclose, .close'));
     const btn = btns.find(b => {
         if (typeof isElementVisible === 'function' && !isElementVisible(b)) return false;
@@ -10816,7 +10967,7 @@ function isModalElementOpen(el) {
 function parseEvolveOptionLabelAndReq(rawText) {
     let text = String(rawText || '').replace(/\s{2,}/g, ' ').trim();
     let req = '';
-    const parenReqRe = /\s*\((?:at\s+level\s+\d+|using\b|trade\b|holding\b|with\b|during\b|when\b|if\s+|level\s*up\b|happiness\b|friendship\b|daytime\b|nighttime\b|rain\b|high\b|low\b|(?:male|female)\s+only\b)[^)]*(?:\)|$)\s*/ig;
+    const parenReqRe = /\s*\(\s*(?:at\s+level\s+\d+|using\b|trade\b|holding\b|with\b|during\b|when\b|if\s+|level\s*up\b|happiness\b|friendship\b|daytime\b|nighttime\b|rain\b|high\b|low\b|(?:male|female)\s+only\b)[^)]*(?:\)|$)\s*/ig;
     const parenMatches = text.match(parenReqRe);
     if (parenMatches && parenMatches.length > 0) {
         req = parenMatches.map(s => s.trim().replace(/^\(|\)$/g, '').trim()).filter(Boolean).join(', ');
@@ -10989,12 +11140,17 @@ function isModalEvolveSubmissionBlocked(card, targetBranchLower) {
     if (targetBranchLower && /\bg-?max\b/i.test(targetBranchLower)) {
         return true;
     }
-    if (targetBranchLower && Array.isArray(card.options)) {
+    if (targetBranchLower && Array.isArray(card.options) && card.options.length > 0) {
         const matchedOpt = card.options.find(o => {
-            const oName = String(o.fullName || o.name || '').toLowerCase();
-            return oName === targetBranchLower || oName.includes(targetBranchLower) || targetBranchLower.includes(oName);
+            const oName = String((o && (o.fullName || o.name)) || '').toLowerCase();
+            return (typeof isSameEvolveTargetBranch === 'function')
+                ? isSameEvolveTargetBranch(oName, targetBranchLower)
+                : (oName === targetBranchLower);
         });
-        if (matchedOpt && (matchedOpt.isOwned || matchedOpt.hasCaughtIcon || matchedOpt.requiresGmaxChallenge)) {
+        if (!matchedOpt) {
+            return true;
+        }
+        if (matchedOpt.isOwned || matchedOpt.hasCaughtIcon || matchedOpt.requiresGmaxChallenge) {
             return true;
         }
     }
@@ -11050,6 +11206,23 @@ function detectEvolveCard() {
             const errContainer = document.querySelector('#content, body');
             const errText = errContainer ? (errContainer.innerText || errContainer.textContent || '') : '';
             if (/cannot evolve any further/i.test(errText)) {
+                return buildCannotEvolveCard(errText);
+            }
+            if (/insufficient\s+data/i.test(errText)) {
+                const recoverId = (typeof lastEvolveAttemptPokemonId === 'string' && lastEvolveAttemptPokemonId)
+                    ? lastEvolveAttemptPokemonId
+                    : ((typeof lastClickedPokemonInfo !== 'undefined' && lastClickedPokemonInfo && lastClickedPokemonInfo.id)
+                        ? String(lastClickedPokemonInfo.id)
+                        : '');
+                if (recoverId && !/^(changeattacks|confirm|multiselect)$/i.test(recoverId) && window.__delugeInsufficientDataRecoveredId !== recoverId) {
+                    window.__delugeInsufficientDataRecoveredId = recoverId;
+                    if (typeof setTimeout === 'function') {
+                        setTimeout(() => { window.location.href = '/pokemon/evolve/' + recoverId; }, 320);
+                    } else {
+                        window.location.href = '/pokemon/evolve/' + recoverId;
+                    }
+                    return null;
+                }
                 return buildCannotEvolveCard(errText);
             }
         }
@@ -11199,6 +11372,9 @@ function detectEvolveCard() {
 
         // CASE 0.5: Evolution Complete (Success Screen)
         if (hasEvolvedSuccess && !hasMoveSelectionPrompt) {
+            try {
+                if (typeof window !== 'undefined') window.__delugeInsufficientDataRecoveredId = '';
+            } catch (_) {}
             const successLine = bodyText.split(/[\r\n]+/).map(s => s.trim()).find(s => /\bevolved into\b/i.test(s)) || '';
             const successMatch = successLine.match(/^(?:(?:congratulations!?\s*)?your[ \t]+(?:level[ \t]+\d+[ \t]+)?)?([a-zA-Z0-9 \t\(\)\-\.':]+?)[ \t]+evolved into[ \t]+([a-zA-Z0-9 \t\(\)\-\.':]+?)(?:[ \t]*[!\.]?[ \t]*(?:close|ok|continue)\b.*|[!\.]?[ \t]*$)/i);
             const fromPoke = successMatch ? successMatch[1].replace(/^(?:evolve|close)\s+/i, '').trim() : '';
@@ -11275,10 +11451,24 @@ function detectEvolveCard() {
                 }
             });
 
+            const pokeToEvoEl = (modalContainer && typeof modalContainer.querySelector === 'function' && modalContainer.querySelector('input[name="poketoevolve"]')) ||
+                (typeof document !== 'undefined' && typeof document.querySelector === 'function' && document.querySelector('form[action*="evolve" i] input[name="poketoevolve"], input[name="poketoevolve"]'));
+            const uniqEl = (modalContainer && typeof modalContainer.querySelector === 'function' && modalContainer.querySelector('input[name="uniqid"]')) ||
+                (typeof document !== 'undefined' && typeof document.querySelector === 'function' && document.querySelector('form[action*="evolve" i] input[name="uniqid"], input[name="uniqid"]'));
+            const authoritativeTarget = (pokeToEvoEl && pokeToEvoEl.value && String(pokeToEvoEl.value).trim().length >= 3)
+                ? String(pokeToEvoEl.value).trim()
+                : '';
+            const authoritativeId = (uniqEl && uniqEl.value)
+                ? String(uniqEl.value).trim()
+                : ((lastClickedPokemonInfo && lastClickedPokemonInfo.id) || '');
+
             let pName = (lastClickedPokemonInfo && lastClickedPokemonInfo.name) || '';
             const evolvedMatch = bodyText.match(/evolved into\s+([A-Za-z0-9\s\(\)\-':.]+?)(?:\s*!|\s*Choose|\r|\n|$)/i);
             if (evolvedMatch && evolvedMatch[1]) {
                 pName = evolvedMatch[1].trim();
+            }
+            if (authoritativeTarget) {
+                pName = authoritativeTarget;
             }
             if (!pName || /^(close\s*evolve|evolve|close|cancel|submit|pokemon|evolving\s*pokemon)$/i.test(pName.trim())) {
                 pName = (lastClickedPokemonInfo && lastClickedPokemonInfo.sourceName) || '';
@@ -11295,6 +11485,8 @@ function detectEvolveCard() {
             return {
                 isOpen: true,
                 isMoveSelection: true,
+                pokemonId: authoritativeId || '',
+                poketoevolve: authoritativeTarget || '',
                 targetPokemon: pName || 'Evolving Pokemon',
                 fullName: pName || 'Evolving Pokemon',
                 sourcePokemon: (lastClickedPokemonInfo && lastClickedPokemonInfo.sourceName) || pName || '',
@@ -11377,27 +11569,66 @@ function detectEvolveCard() {
         }
 
         if (options.length === 0) {
-            const lines = bodyText.split(/[\r\n]+/);
-            let afterPrompt = false;
             const singleFallbackCaught = getEvolveOptionCaughtIndicator(null, modalContainer, 1);
-            for (let i = 0; i < lines.length; i++) {
-                const line = lines[i].trim();
-                if (!line) continue;
-                if (/can evolve into/i.test(line)) {
-                    afterPrompt = true;
-                    continue;
+            const hiddenTargets = [];
+            if (modalContainer && typeof modalContainer.querySelectorAll === 'function') {
+                const hList = modalContainer.querySelectorAll('input[type="hidden"][name="poketoevolve"]');
+                for (let hIdx = 0; hIdx < hList.length; hIdx++) hiddenTargets.push(hList[hIdx]);
+            }
+            if (hiddenTargets.length === 0 && path.indexOf('/evolve') !== -1 && typeof document.querySelectorAll === 'function') {
+                const fList = document.querySelectorAll('form[action*="evolve" i] input[type="hidden"][name="poketoevolve"]');
+                for (let fIdx = 0; fIdx < fList.length; fIdx++) hiddenTargets.push(fList[fIdx]);
+            }
+            for (let hIdx = 0; hIdx < hiddenTargets.length; hIdx++) {
+                const rawVal = String(hiddenTargets[hIdx].value || '').trim();
+                if (!rawVal || rawVal.length < 3 || /^(?:on|1|true|evolve|close|cancel|submit)$/i.test(rawVal)) continue;
+                const parsedHidden = parseEvolveOptionLabelAndReq(rawVal);
+                const optName = parsedHidden.name;
+                if (!optName || optName.length < 3) continue;
+                const optFullName = (variant !== 'Normal' && !optName.match(VARIANT_PREFIX_REGEX))
+                    ? `${variant} ${optName}`
+                    : optName;
+                let optReq = parsedHidden.requirement || '';
+                if (!optReq) {
+                    const hLines = bodyText.split(/[\r\n]+/);
+                    let seenPrompt = false;
+                    for (let lIdx = 0; lIdx < hLines.length; lIdx++) {
+                        const ln = hLines[lIdx].trim();
+                        if (!ln) continue;
+                        if (/can evolve into/i.test(ln)) { seenPrompt = true; continue; }
+                        if (seenPrompt && ln.toLowerCase().indexOf(optName.toLowerCase()) !== -1) {
+                            optReq = parseEvolveOptionLabelAndReq(ln).requirement || '';
+                            break;
+                        }
+                    }
                 }
-                if (afterPrompt) {
-                    if (/^(?:evolve|close|cancel|submit|evolutionary|pokedex|pokemon|homepage|news|update log|about|mobile)/i.test(line)) break;
-                    if (!line.includes('(') && /\)$/.test(line)) continue;
-                    const parsedLine = parseEvolveOptionLabelAndReq(line);
-                    const optName = parsedLine.name;
-                    const optReq = parsedLine.requirement;
-                    if (optName.length < 3 || /^(?:evolve|close|cancel|submit|evolutionary|ad|homepage|news|about|mobile|sweet|berry|item|stone)\b/i.test(optName)) continue;
-                    const optFullName = (variant !== 'Normal' && !optName.match(VARIANT_PREFIX_REGEX))
-                        ? `${variant} ${optName}`
-                        : optName;
-                    options.push(buildPreloadEvolveOption(optFullName, optReq, singleFallbackCaught, variant));
+                options.push(buildPreloadEvolveOption(optFullName, optReq, singleFallbackCaught, variant, rawVal));
+                break;
+            }
+            if (options.length === 0) {
+                const lines = bodyText.split(/[\r\n]+/);
+                let afterPrompt = false;
+                for (let i = 0; i < lines.length; i++) {
+                    const line = lines[i].trim();
+                    if (!line) continue;
+                    if (/can evolve into/i.test(line)) {
+                        afterPrompt = true;
+                        continue;
+                    }
+                    if (afterPrompt) {
+                        if (/^(?:evolve|close|cancel|submit|back\b|<<|return\b|your pokemon|remove from|change attacks?|evolutionary|pokedex|pokemon|homepage|news|update log|about|mobile|happy holidays|cookie|privacy)/i.test(line)) break;
+                        if (!line.includes('(') && /\)$/.test(line)) continue;
+                        if (/\bevolves\s+into\b/i.test(line) || /^(?:a\s+|an\s+|only\s+|note[:\s]|tip[:\s]|warning[:\s])/i.test(line)) continue;
+                        const parsedLine = parseEvolveOptionLabelAndReq(line);
+                        const optName = parsedLine.name;
+                        const optReq = parsedLine.requirement;
+                        if (optName.length < 3 || /^(?:evolve|close|cancel|submit|evolutionary|ad|homepage|news|about|mobile|sweet|berry|item|stone)\b/i.test(optName)) continue;
+                        const optFullName = (variant !== 'Normal' && !optName.match(VARIANT_PREFIX_REGEX))
+                            ? `${variant} ${optName}`
+                            : optName;
+                        options.push(buildPreloadEvolveOption(optFullName, optReq, singleFallbackCaught, variant));
+                        break;
+                    }
                 }
             }
         }
@@ -11518,7 +11749,7 @@ function detectEvolveCard() {
 
         // Auto-select in live webview modal ONCE cleanly via hardware click (only for directly evolvable unowned non-G-Max options):
         const modalPickSig = `${rawFullName}|${options.map(o => o.fullName).join(',')}`;
-        if (!isLevelLocked && !isBlockedForGmax && !isGmaxChallengeOnly && !(typeof checkHasCaptchaElement === 'function' && checkHasCaptchaElement()) && window.__delugeLastEvoAutoPickSig !== modalPickSig) {
+        if (!isLevelLocked && !isBlockedForGmax && !isGmaxChallengeOnly && Array.isArray(ownedUserCollection) && ownedUserCollection.length > 0 && !(typeof checkHasCaptchaElement === 'function' && checkHasCaptchaElement()) && window.__delugeLastEvoAutoPickSig !== modalPickSig) {
             let pickRadio = null;
             if (radios && radios.length > 1) {
                 const firstUnownedIdx = options.findIndex(o => !o.isOwned && !o.requiresGmaxChallenge);
@@ -11528,7 +11759,8 @@ function detectEvolveCard() {
             }
             if (pickRadio) {
                 window.__delugeLastEvoAutoPickSig = modalPickSig;
-                dispatchHumanClick(pickRadio, null, { skipScroll: true });
+                const isOverlayPick = Boolean(pickRadio.closest && pickRadio.closest('#DModal, #DMbody, #delugemodal, .modal'));
+                dispatchHumanClick(pickRadio, null, { skipScroll: isOverlayPick });
             }
         }
 
@@ -11555,7 +11787,17 @@ function detectEvolveCard() {
                 if (firstUnowned && firstUnowned.fullName) activeTargetName = firstUnowned.fullName;
             }
         }
+        const pathEvoIdMatch = (window.location.pathname || '').match(/\/pokemon\/evolve\/([a-zA-Z0-9_\-]+)/i);
+        const hiddenUniqEl = (modalContainer && typeof modalContainer.querySelector === 'function' && modalContainer.querySelector('input[name="uniqid"]')) ||
+            (typeof document !== 'undefined' && typeof document.querySelector === 'function' && document.querySelector('form[action*="evolve" i] input[name="uniqid"], input[name="uniqid"]'));
+        const activeEvoId = (pathEvoIdMatch && !/^(changeattacks|confirm|multiselect)$/i.test(pathEvoIdMatch[1]))
+            ? pathEvoIdMatch[1]
+            : ((hiddenUniqEl && hiddenUniqEl.value) ? String(hiddenUniqEl.value).trim() : ((lastClickedPokemonInfo && lastClickedPokemonInfo.id) || ''));
+        if (activeEvoId && typeof lastEvolveAttemptPokemonId !== 'undefined') {
+            lastEvolveAttemptPokemonId = activeEvoId;
+        }
         lastClickedPokemonInfo = {
+            id: activeEvoId,
             name: activeTargetName || rawFullName,
             sourceName: rawFullName,
             variant: variant,
@@ -11572,6 +11814,7 @@ function detectEvolveCard() {
         // Strict Zero-DOM-Interference: Evolve card analysis is strictly read-only and never disables native buttons/radios or alters cursors
         return {
             isOpen: true,
+            pokemonId: activeEvoId || '',
             fullName: rawFullName,
             baseSpecies: baseSpecies,
             variant: variant,
@@ -11651,24 +11894,252 @@ ipcRenderer.on('apply-recommended-moves', async (event, data) => {
             return;
         }
 
-        const dModal = document.getElementById('DModal');
-        const dmBody = document.getElementById('DMbody');
-        let modalContainer = dModal || dmBody || document.querySelector('#delugemodal, .modal, div[id*="modal" i], form[action*="evolve" i], form[action*="attack" i]');
-        if (!modalContainer || !modalContainer.querySelector('input[type="checkbox"]')) {
-            modalContainer = document.querySelector('form[action*="evolve" i], form[action*="attack" i], body');
-        }
+        const modalContainer = resolveActiveEvolveContainer('input[type="checkbox"]') || resolveActiveEvolveContainer();
         if (!modalContainer) return;
+
+        const pokeToEvoEl = (modalContainer && typeof modalContainer.querySelector === 'function' && modalContainer.querySelector('input[name="poketoevolve"]')) ||
+            (typeof document !== 'undefined' && typeof document.querySelector === 'function' && document.querySelector('form[action*="evolve" i] input[name="poketoevolve"], input[name="poketoevolve"]'));
+        const confirmTarget = (pokeToEvoEl && pokeToEvoEl.value ? String(pokeToEvoEl.value).trim() : '') ||
+            (data && data.targetPokemon ? String(data.targetPokemon).trim() : '');
+        if (confirmTarget && (/\bg-?max\b/i.test(confirmTarget) || (
+            typeof buildPreloadEvolveOption === 'function' &&
+            typeof ownedUserCollection !== 'undefined' &&
+            Array.isArray(ownedUserCollection) &&
+            ownedUserCollection.length > 0
+        ))) {
+            if (/\bg-?max\b/i.test(confirmTarget)) {
+                syncEvolveCardState(true);
+                return;
+            }
+            const varM = confirmTarget.match(/^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i);
+            const rawVar = varM ? varM[1] : 'Normal';
+            const normVar = rawVar.toLowerCase() === 'ghost' ? 'Ghostly' : (rawVar.charAt(0).toUpperCase() + rawVar.slice(1).toLowerCase());
+            const confirmCheck = buildPreloadEvolveOption(confirmTarget, '', { hasCaughtIcon: false }, normVar);
+            if (confirmCheck && (confirmCheck.isOwned || confirmCheck.requiresGmaxChallenge)) {
+                syncEvolveCardState(true);
+                return;
+            }
+        }
 
         await applyModalMoveCheckboxes(modalContainer, data);
     } catch (_) {}
 });
 
+function resolveActiveEvolveContainer(requireSelector) {
+    const isOpen = (el) => Boolean(el && (typeof isModalElementOpen !== 'function' || isModalElementOpen(el)));
+    const overlayCandidates = [
+        document.getElementById('DModal'),
+        document.getElementById('DMbody'),
+        document.querySelector('#delugemodal'),
+        document.querySelector('.modal')
+    ];
+    for (let i = 0; i < overlayCandidates.length; i++) {
+        const el = overlayCandidates[i];
+        if (!isOpen(el)) continue;
+        if (requireSelector) {
+            if (el.querySelector && el.querySelector(requireSelector)) return el;
+        } else {
+            const hasFormInput = Boolean(el.querySelector && el.querySelector('input[type="radio"], input[type="checkbox"], form[action*="evolve" i], form[action*="attack" i]'));
+            if (hasFormInput || /can evolve into|choose any four attacks|evolved into/i.test(el.textContent || '')) {
+                return el;
+            }
+        }
+    }
+    const standaloneCandidates = [
+        document.querySelector('form[action*="evolve" i]'),
+        document.querySelector('form[action*="attack" i]'),
+        document.getElementById('content'),
+        document.body
+    ];
+    if (requireSelector) {
+        for (let i = 0; i < standaloneCandidates.length; i++) {
+            const el = standaloneCandidates[i];
+            if (el && el.querySelector && el.querySelector(requireSelector)) return el;
+        }
+    }
+    for (let i = 0; i < standaloneCandidates.length; i++) {
+        if (standaloneCandidates[i]) return standaloneCandidates[i];
+    }
+    return null;
+}
+
+function normalizeEvolveBranchSpec(rawName) {
+    let s = String(rawName || '').replace(/\s+/g, ' ').trim();
+    if (typeof parseEvolveOptionLabelAndReq === 'function') {
+        s = String(parseEvolveOptionLabelAndReq(s).name || s).trim();
+    }
+    s = s.replace(/^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i, '').trim();
+    const isGmax = /\bg-?max\b/i.test(s);
+    if (isGmax) s = s.replace(/\bg-?max\s+/ig, '').trim();
+    const isMega = /\bmega\b/i.test(s);
+    let megaXY = '';
+    if (isMega) {
+        s = s.replace(/\bmega\s+/ig, '').trim();
+        const xyM = s.match(/\s+([xy])$/i);
+        if (xyM) {
+            megaXY = xyM[1].toLowerCase();
+            s = s.slice(0, -xyM[0].length).trim();
+        }
+    }
+    const regM = s.match(/\b(alolan|galarian|hisuian|paldean)\b/i);
+    const regional = regM ? regM[1].toLowerCase() : '';
+    if (regional) {
+        s = s.replace(/\b(?:alolan|galarian|hisuian|paldean)\b/ig, ' ').replace(/\s+/g, ' ').trim();
+    }
+    const formeM = s.match(/\(([^)]+)\)/);
+    const forme = formeM ? formeM[1].toLowerCase().replace(/[^a-z0-9]/g, '') : '';
+    if (formeM) {
+        s = s.replace(/\s*\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    const species = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return { species, regional, isMega, megaXY, isGmax, forme };
+}
+
+function isSameEvolveTargetBranch(nameA, nameB) {
+    const a = normalizeEvolveBranchSpec(nameA);
+    const b = normalizeEvolveBranchSpec(nameB);
+    if (!a.species || !b.species) return false;
+    if (a.species !== b.species) return false;
+    if (a.regional !== b.regional) return false;
+    if (a.isMega !== b.isMega) return false;
+    if (a.megaXY !== b.megaXY) return false;
+    if (a.isGmax !== b.isGmax) return false;
+    if (a.forme && b.forme && a.forme !== b.forme) return false;
+    return true;
+}
+
+async function selectEvolveBranchRadioCleanly(modalContainer, targetBranchRaw, modalCardCheck) {
+    const radios = (modalContainer && modalContainer.querySelectorAll)
+        ? Array.from(modalContainer.querySelectorAll('input[type="radio"]'))
+        : [];
+    if (radios.length === 0) {
+        return { ok: true, hasRadios: false, radio: null };
+    }
+    const stripVarPrefix = (str) => String(str || '').toLowerCase()
+        .replace(/^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    const targetBranch = String(targetBranchRaw || '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+    const parsedRadios = radios.map((r) => {
+        const rawText = String(getRadioOptionText(r, modalContainer) || '').replace(/\s+/g, ' ').trim();
+        const rVal = String(r.value || '').replace(/\s+/g, ' ').trim();
+        const parsedName = (typeof parseEvolveOptionLabelAndReq === 'function')
+            ? String(parseEvolveOptionLabelAndReq(rawText).name || rawText).trim()
+            : rawText;
+        return {
+            radio: r,
+            rTextLower: rawText.toLowerCase(),
+            rValLower: rVal.toLowerCase(),
+            rNameLower: parsedName.toLowerCase(),
+            rClean: stripVarPrefix(parsedName || rVal)
+        };
+    });
+
+    let matched = null;
+    if (targetBranch) {
+        matched = parsedRadios.find(p => isSameEvolveTargetBranch(p.rValLower || p.rNameLower, targetBranch) || isSameEvolveTargetBranch(p.rNameLower, targetBranch)) || null;
+    } else if (radios.length === 1) {
+        matched = parsedRadios[0];
+    } else if (modalCardCheck && Array.isArray(modalCardCheck.options)) {
+        const firstIdx = modalCardCheck.options.findIndex(o => o && !o.isOwned && !o.requiresGmaxChallenge);
+        if (firstIdx !== -1) {
+            const opt = modalCardCheck.options[firstIdx];
+            if (opt.radioValue !== undefined) {
+                const rv = String(opt.radioValue).toLowerCase().trim();
+                matched = parsedRadios.find(p => p.rValLower === rv) || null;
+            }
+            if (!matched && parsedRadios[firstIdx]) {
+                matched = parsedRadios[firstIdx];
+            }
+        }
+    }
+
+    if (!matched || !matched.radio) {
+        return { ok: false, hasRadios: true, radio: null };
+    }
+
+    const matchedRadio = matched.radio;
+    const isOverlay = Boolean(matchedRadio.closest && matchedRadio.closest('#DModal, #DMbody, #delugemodal, .modal'));
+    if (!matchedRadio.checked) {
+        await humanClickElementVerified(matchedRadio, { skipScroll: isOverlay });
+    }
+    if (!matchedRadio.checked && modalContainer.querySelector) {
+        const lbl = (matchedRadio.id ? modalContainer.querySelector(`label[for="${matchedRadio.id}"]`) : null) ||
+                    (matchedRadio.closest ? matchedRadio.closest('label') : null);
+        if (lbl) {
+            await humanClickElementVerified(lbl, { skipScroll: isOverlay });
+        }
+    }
+    if (!matchedRadio.checked) {
+        matchedRadio.checked = true;
+        try {
+            matchedRadio.dispatchEvent(new Event('input', { bubbles: true }));
+            matchedRadio.dispatchEvent(new Event('change', { bubbles: true }));
+        } catch (_) {}
+    }
+
+    return {
+        ok: Boolean(matchedRadio.checked || radios.some(r => r.checked)),
+        hasRadios: true,
+        radio: matchedRadio
+    };
+}
+
+function validateActualEvolveSubmissionTarget(modalContainer, targetBranchRaw, modalCardCheck) {
+    const radios = (modalContainer && modalContainer.querySelectorAll)
+        ? Array.from(modalContainer.querySelectorAll('input[type="radio"]'))
+        : [];
+    let actualTarget = '';
+    if (radios.length > 0) {
+        const checkedRadio = radios.find(r => r && r.checked);
+        if (!checkedRadio) {
+            return { ok: false, reason: 'no_checked_radio', actualTarget: '' };
+        }
+        const rv = String(checkedRadio.value || '').trim();
+        actualTarget = (rv && !/^(on|1|true)$/i.test(rv))
+            ? rv
+            : String((typeof getRadioOptionText === 'function' ? getRadioOptionText(checkedRadio, modalContainer) : '') || '').trim();
+    } else {
+        let hiddenEl = null;
+        if (modalContainer && typeof modalContainer.querySelector === 'function') {
+            hiddenEl = modalContainer.querySelector('input[name="poketoevolve"]');
+        }
+        if (!hiddenEl && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+            hiddenEl = document.querySelector('form[action*="evolve" i] input[name="poketoevolve"]');
+        }
+        if (hiddenEl && hiddenEl.value) {
+            actualTarget = String(hiddenEl.value).trim();
+        } else if (modalCardCheck && Array.isArray(modalCardCheck.options) && modalCardCheck.options.length === 1 && modalCardCheck.options[0].fullName) {
+            actualTarget = String(modalCardCheck.options[0].fullName).trim();
+        }
+    }
+
+    if (targetBranchRaw && actualTarget && !isSameEvolveTargetBranch(actualTarget, targetBranchRaw)) {
+        return { ok: false, reason: 'target_mismatch', actualTarget };
+    }
+    if (actualTarget && /\bg-?max\b/i.test(actualTarget)) {
+        return { ok: false, reason: 'gmax_challenge_required', actualTarget };
+    }
+    if (actualTarget && modalCardCheck && Array.isArray(modalCardCheck.options)) {
+        const matchedOpt = modalCardCheck.options.find(o => o && isSameEvolveTargetBranch(o.fullName || o.name || '', actualTarget));
+        if (matchedOpt && (matchedOpt.isOwned || matchedOpt.hasCaughtIcon || matchedOpt.requiresGmaxChallenge)) {
+            return { ok: false, reason: 'option_owned', actualTarget };
+        }
+    }
+    if (actualTarget && typeof buildPreloadEvolveOption === 'function' && typeof ownedUserCollection !== 'undefined' && Array.isArray(ownedUserCollection) && ownedUserCollection.length > 0) {
+        const liveOpt = buildPreloadEvolveOption(actualTarget, '', { hasCaughtIcon: false }, (modalCardCheck && modalCardCheck.variant) || 'Normal');
+        if (liveOpt && (liveOpt.isOwned || liveOpt.requiresGmaxChallenge)) {
+            return { ok: false, reason: 'collection_owned', actualTarget };
+        }
+    }
+    return { ok: true, actualTarget };
+}
+
 ipcRenderer.on('submit-modal-evolve', async (event, data) => {
     try {
         try { sessionStorage.removeItem('deluge_auto_evolve_target'); } catch (_) {}
-        const dModal = document.getElementById('DModal');
-        const dmBody = document.getElementById('DMbody');
-        const modalContainer = dModal || dmBody || document.querySelector('#delugemodal, .modal, form[action*="evolve" i], body');
+        const modalContainer = resolveActiveEvolveContainer('input[type="radio"]') || resolveActiveEvolveContainer();
         if (!modalContainer) return;
 
         const targetBranchRaw = data && data.targetBranch ? String(data.targetBranch).trim() : '';
@@ -11680,32 +12151,24 @@ ipcRenderer.on('submit-modal-evolve', async (event, data) => {
         }
         if (targetBranchRaw) {
             if (!lastClickedPokemonInfo) {
-                lastClickedPokemonInfo = { name: targetBranchRaw, sourceName: targetBranchRaw, level: 100, types: [] };
+                lastClickedPokemonInfo = { id: lastEvolveAttemptPokemonId || '', name: targetBranchRaw, sourceName: targetBranchRaw, level: 100, types: [] };
             } else {
                 lastClickedPokemonInfo.name = targetBranchRaw;
             }
         }
 
-        const radios = Array.from(modalContainer.querySelectorAll('input[type="radio"]'));
-        if (radios.length > 0 && targetBranch) {
-            const cleanTarget = targetBranch.replace(/^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i, '').trim();
-            for (let i = 0; i < radios.length; i++) {
-                const r = radios[i];
-                const rText = getRadioOptionText(r, modalContainer).toLowerCase();
-                const rVal = (r.value || '').toLowerCase();
-                if (rText.includes(cleanTarget) || rVal.includes(cleanTarget)) {
-                    if (!r.checked) {
-                        await humanClickElementVerified(r, { skipScroll: true });
-                        if (!r.checked) {
-                            r.checked = true;
-                            try { r.dispatchEvent(new Event('change', { bubbles: true })); } catch (_) {}
-                        }
-                    }
-                    break;
-                }
-            }
-        } else if (radios.length === 1 && !radios[0].checked) {
-            await humanClickElementVerified(radios[0], { skipScroll: true });
+        const radioRes = await selectEvolveBranchRadioCleanly(modalContainer, targetBranchRaw, modalCardCheck);
+        if (radioRes.hasRadios && !radioRes.ok) {
+            if (modalCardCheck) ipcRenderer.sendToHost('evolve-card-detected', modalCardCheck);
+            else syncEvolveCardState(true);
+            return;
+        }
+
+        const valRes = validateActualEvolveSubmissionTarget(modalContainer, targetBranchRaw, modalCardCheck);
+        if (!valRes.ok) {
+            if (modalCardCheck) ipcRenderer.sendToHost('evolve-card-detected', modalCardCheck);
+            else syncEvolveCardState(true);
+            return;
         }
 
         await new Promise(r => setTimeout(r, getGaussianDelay(260, 65, 170)));
@@ -11758,13 +12221,32 @@ ipcRenderer.on('apply-recommended-moves-and-submit', async (event, data) => {
             return;
         }
 
-        const dModal = document.getElementById('DModal');
-        const dmBody = document.getElementById('DMbody');
-        let modalContainer = dModal || dmBody || document.querySelector('#delugemodal, .modal, div[id*="modal" i], form[action*="evolve" i], form[action*="attack" i]');
-        if (!modalContainer || !modalContainer.querySelector('input[type="checkbox"]')) {
-            modalContainer = document.querySelector('form[action*="evolve" i], form[action*="attack" i], body');
-        }
+        const modalContainer = resolveActiveEvolveContainer('input[type="checkbox"]') || resolveActiveEvolveContainer();
         if (!modalContainer) return;
+
+        const pokeToEvoEl = (modalContainer && typeof modalContainer.querySelector === 'function' && modalContainer.querySelector('input[name="poketoevolve"]')) ||
+            (typeof document !== 'undefined' && typeof document.querySelector === 'function' && document.querySelector('form[action*="evolve" i] input[name="poketoevolve"], input[name="poketoevolve"]'));
+        const confirmTarget = (pokeToEvoEl && pokeToEvoEl.value ? String(pokeToEvoEl.value).trim() : '') ||
+            (data && data.targetPokemon ? String(data.targetPokemon).trim() : '');
+        if (confirmTarget && (/\bg-?max\b/i.test(confirmTarget) || (
+            typeof buildPreloadEvolveOption === 'function' &&
+            typeof ownedUserCollection !== 'undefined' &&
+            Array.isArray(ownedUserCollection) &&
+            ownedUserCollection.length > 0
+        ))) {
+            if (/\bg-?max\b/i.test(confirmTarget)) {
+                syncEvolveCardState(true);
+                return;
+            }
+            const varM = confirmTarget.match(/^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i);
+            const rawVar = varM ? varM[1] : 'Normal';
+            const normVar = rawVar.toLowerCase() === 'ghost' ? 'Ghostly' : (rawVar.charAt(0).toUpperCase() + rawVar.slice(1).toLowerCase());
+            const confirmCheck = buildPreloadEvolveOption(confirmTarget, '', { hasCaughtIcon: false }, normVar);
+            if (confirmCheck && (confirmCheck.isOwned || confirmCheck.requiresGmaxChallenge)) {
+                syncEvolveCardState(true);
+                return;
+            }
+        }
 
         await applyModalMoveCheckboxes(modalContainer, data);
         await new Promise(r => setTimeout(r, getGaussianDelay(280, 70, 180)));
@@ -11778,9 +12260,7 @@ ipcRenderer.on('apply-recommended-moves-and-submit', async (event, data) => {
 ipcRenderer.on('close-modal-and-refresh', () => {
     try {
         try { sessionStorage.removeItem('deluge_auto_evolve_target'); } catch (_) {}
-        const dModal = document.getElementById('DModal');
-        const dmBody = document.getElementById('DMbody');
-        const modalContainer = dModal || dmBody || document.querySelector('#delugemodal, .modal, form[action*="evolve" i], body');
+        const modalContainer = resolveActiveEvolveContainer();
         clickModalCloseButton(modalContainer);
     } catch (_) {}
 });
@@ -11842,38 +12322,34 @@ function checkPendingAutoEvolve() {
                 ipcRenderer.sendToHost('evolve-card-detected', openCard);
                 return;
             }
-            const targetBranch = (pending.targetBranch || '').toLowerCase();
+            const targetBranchRaw = String(pending.targetBranch || '').trim();
+            const targetBranch = targetBranchRaw.toLowerCase();
             if (isModalEvolveSubmissionBlocked(openCard, targetBranch)) {
                 ipcRenderer.sendToHost('evolve-card-detected', openCard);
                 return;
             }
             const dModal = document.getElementById('DModal');
             const dmBody = document.getElementById('DMbody');
-            const modalContainer = dModal || dmBody || document.querySelector('#delugemodal, .modal, div[id*="modal" i], form[action*="evolve" i], #content, body');
+            const modalContainer = (typeof resolveActiveEvolveContainer === 'function')
+                ? (resolveActiveEvolveContainer('input[type="radio"]') || resolveActiveEvolveContainer())
+                : (((dModal && (typeof isModalElementOpen !== 'function' || isModalElementOpen(dModal)) && dModal.querySelector && dModal.querySelector('input[type="radio"]')) ? dModal : null) ||
+                   ((dmBody && (typeof isModalElementOpen !== 'function' || isModalElementOpen(dmBody)) && dmBody.querySelector && dmBody.querySelector('input[type="radio"]')) ? dmBody : null) ||
+                   document.querySelector('form[action*="evolve" i], #delugemodal, .modal, #content, body'));
             if (modalContainer) {
-                const radios = Array.from(modalContainer.querySelectorAll('input[type="radio"]'));
-                let matchedRadio = null;
-                if (targetBranch && radios.length > 0) {
-                    const cleanTarget = targetBranch.replace(/^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i, '').trim();
-                    for (let rIdx = 0; rIdx < radios.length; rIdx++) {
-                        const rText = getRadioOptionText(radios[rIdx], modalContainer).toLowerCase();
-                        if (rText.includes(targetBranch) || (cleanTarget && rText.includes(cleanTarget))) {
-                            matchedRadio = radios[rIdx];
-                            break;
-                        }
+                selectEvolveBranchRadioCleanly(modalContainer, targetBranchRaw, openCard).then((radioRes) => {
+                    if (radioRes && radioRes.hasRadios && !radioRes.ok) {
+                        ipcRenderer.sendToHost('evolve-card-detected', openCard);
+                        return;
                     }
-                }
-                if (!matchedRadio && radios.length === 1) {
-                    matchedRadio = radios[0];
-                }
-                if (matchedRadio) {
-                    if (!matchedRadio.checked) {
-                        humanClickElementVerified(matchedRadio, { skipScroll: true });
+                    const valRes = validateActualEvolveSubmissionTarget(modalContainer, targetBranchRaw, openCard);
+                    if (!valRes.ok) {
+                        ipcRenderer.sendToHost('evolve-card-detected', openCard);
+                        return;
                     }
                     const stepDelay = (typeof getGaussianDelay === 'function') ? getGaussianDelay(260, 65, 160) : 240;
                     setTimeout(() => clickModalEvolveButton(modalContainer), stepDelay);
-                    return;
-                }
+                }).catch(() => {});
+                return;
             }
             return;
         }
@@ -11908,6 +12384,9 @@ ipcRenderer.on('trigger-evolve-pokemon', async (event, data) => {
         const targetBranchRaw = (data && data.targetBranch ? String(data.targetBranch).trim() : '');
         const targetBranch = targetBranchRaw.toLowerCase();
 
+        if (pokeId && typeof lastEvolveAttemptPokemonId !== 'undefined') {
+            lastEvolveAttemptPokemonId = String(pokeId);
+        }
         if (data && data.name) {
             lastClickedPokemonInfo = {
                 id: pokeId || '',
@@ -11932,31 +12411,25 @@ ipcRenderer.on('trigger-evolve-pokemon', async (event, data) => {
             }
             const dModal = document.getElementById('DModal');
             const dmBody = document.getElementById('DMbody');
-            const modalContainer = dModal || dmBody || document.querySelector('#delugemodal, .modal, div[id*="modal" i], form[action*="evolve" i], #content, body');
+            const modalContainer = (typeof resolveActiveEvolveContainer === 'function')
+                ? (resolveActiveEvolveContainer('input[type="radio"]') || resolveActiveEvolveContainer())
+                : (((dModal && (typeof isModalElementOpen !== 'function' || isModalElementOpen(dModal)) && dModal.querySelector && dModal.querySelector('input[type="radio"]')) ? dModal : null) ||
+                   ((dmBody && (typeof isModalElementOpen !== 'function' || isModalElementOpen(dmBody)) && dmBody.querySelector && dmBody.querySelector('input[type="radio"]')) ? dmBody : null) ||
+                   document.querySelector('form[action*="evolve" i], #delugemodal, .modal, #content, body'));
             if (modalContainer) {
-                const radios = Array.from(modalContainer.querySelectorAll('input[type="radio"]'));
-                let matchedRadio = null;
-                if (targetBranch && radios.length > 0) {
-                    const cleanTarget = targetBranch.replace(/^(normal|shiny|metallic|ghostly|ghost|dark|shadow|mirage|chrome|negative|retro)\s+/i, '').trim();
-                    for (let rIdx = 0; rIdx < radios.length; rIdx++) {
-                        const rText = getRadioOptionText(radios[rIdx], modalContainer).toLowerCase();
-                        if (rText.includes(targetBranch) || (cleanTarget && rText.includes(cleanTarget))) {
-                            matchedRadio = radios[rIdx];
-                            break;
-                        }
-                    }
-                }
-                if (!matchedRadio && radios.length === 1) {
-                    matchedRadio = radios[0];
-                }
-                if (matchedRadio) {
-                    if (!matchedRadio.checked) {
-                        await humanClickElementVerified(matchedRadio, { skipScroll: true });
-                    }
-                    const stepDelay = (typeof getGaussianDelay === 'function') ? getGaussianDelay(260, 65, 160) : 240;
-                    setTimeout(() => clickModalEvolveButton(modalContainer), stepDelay);
+                const radioRes = await selectEvolveBranchRadioCleanly(modalContainer, targetBranchRaw, openCard);
+                if (radioRes.hasRadios && !radioRes.ok) {
+                    ipcRenderer.sendToHost('evolve-card-detected', openCard);
                     return;
                 }
+                const valRes = validateActualEvolveSubmissionTarget(modalContainer, targetBranchRaw, openCard);
+                if (!valRes.ok) {
+                    ipcRenderer.sendToHost('evolve-card-detected', openCard);
+                    return;
+                }
+                const stepDelay = (typeof getGaussianDelay === 'function') ? getGaussianDelay(260, 65, 160) : 240;
+                setTimeout(() => clickModalEvolveButton(modalContainer), stepDelay);
+                return;
             }
         }
 
@@ -11991,18 +12464,42 @@ ipcRenderer.on('trigger-evolve-pokemon', async (event, data) => {
             return true;
         };
 
-        if (pokeId) {
+        const preferDirectNavigate = Boolean(data && data.preferDirectNavigate);
+
+        if (pokeId && !preferDirectNavigate) {
             const linkList = (typeof document.querySelectorAll === 'function')
                 ? Array.from(document.querySelectorAll(`a[href*="/pokemon/evolve/${pokeId}"], a.evolve[href*="${pokeId}"]`))
                 : [document.querySelector(`a[href*="/pokemon/evolve/${pokeId}"]`), document.querySelector(`a.evolve[href*="${pokeId}"]`)].filter(Boolean);
             const link = linkList.find(l => tryScrollAndVerifyEvolveLink(l));
             if (link) {
                 dispatchHumanClick(link);
+                if (data && data.managedByHostAuto && typeof setTimeout === 'function') {
+                    setTimeout(() => {
+                        try {
+                            const curP = String((window && window.location && window.location.pathname) || '').toLowerCase();
+                            if (curP.indexOf('/evolve') !== -1) return;
+                            if (typeof checkHasCaptchaElement === 'function' && checkHasCaptchaElement()) return;
+                            const openNow = (typeof detectEvolveCard === 'function') ? detectEvolveCard() : null;
+                            if (openNow && openNow.isOpen) return;
+                            try {
+                                sessionStorage.setItem('deluge_auto_evolve_target', JSON.stringify({
+                                    id: pokeId,
+                                    name: data.name || '',
+                                    targetBranch: targetBranchRaw,
+                                    navigatedDirectly: true,
+                                    managedByHostAuto: true,
+                                    timestamp: Date.now()
+                                }));
+                            } catch (_) {}
+                            window.location.href = `/pokemon/evolve/${pokeId}`;
+                        } catch (_) {}
+                    }, 2600);
+                }
                 return;
             }
         }
 
-        if (pokeName && !pokeId) {
+        if (pokeName && !pokeId && !preferDirectNavigate) {
             const rows = document.querySelectorAll('.row, tr, div[data-pkid], .prow, .pkmn');
             for (let i = 0; i < rows.length; i++) {
                 const row = rows[i];
@@ -12098,17 +12595,142 @@ ipcRenderer.on('trigger-change-attack', (event, data) => {
     } catch (_) {}
 });
 
+function checkPendingBoxLocate() {
+    try {
+        const raw = sessionStorage.getItem('deluge_pending_box_locate');
+        if (!raw) return;
+        const pending = JSON.parse(raw);
+        if (!pending || !pending.id || !pending.timestamp || (Date.now() - pending.timestamp > 20000)) {
+            sessionStorage.removeItem('deluge_pending_box_locate');
+            return;
+        }
+        const path = (window.location.pathname || '').toLowerCase();
+        if (path.indexOf('/pokemon') === -1 || path.indexOf('/evolve') !== -1) return;
+        const row = document.getElementById('poke' + pending.id) ||
+                    document.querySelector(`.row[data-pkid="${pending.id}"], div[data-pkid="${pending.id}"]`);
+        if (row) {
+            sessionStorage.removeItem('deluge_pending_box_locate');
+            if (typeof row.scrollIntoView === 'function') {
+                row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+    } catch (_) {}
+}
+
+function checkPendingReleaseConfirmation() {
+    try {
+        const raw = sessionStorage.getItem('deluge_pending_release_watch');
+        if (!raw) return;
+        const pending = JSON.parse(raw);
+        if (!pending || !pending.id || !pending.timestamp || (Date.now() - pending.timestamp > 45000)) {
+            sessionStorage.removeItem('deluge_pending_release_watch');
+            return;
+        }
+        const roots = [
+            document.getElementById('DModal'),
+            document.getElementById('DMbody'),
+            document.getElementById('content'),
+            document.body
+        ].filter(Boolean);
+        let text = '';
+        for (let i = 0; i < roots.length; i++) {
+            text += ' ' + String(roots[i].innerText || roots[i].textContent || '');
+        }
+        if (/\bhas been released\b|\breleased\s+into\s+the\s+wild\b|\bsuccessfully\s+released\b/i.test(text)) {
+            sessionStorage.removeItem('deluge_pending_release_watch');
+            ipcRenderer.sendToHost('pokemon-box-entry-removed', { pokemonId: pending.id, name: pending.name || '' });
+        }
+    } catch (_) {}
+}
+
+ipcRenderer.on('trigger-duplicate-box-action', (event, data) => {
+    try {
+        if (typeof checkHasCaptchaElement === 'function' && checkHasCaptchaElement()) return;
+        const action = String((data && data.action) || 'locate').toLowerCase();
+        const pokeId = String((data && data.pokemonId) || '').trim();
+        const pokeName = String((data && data.name) || '').trim();
+        const liveRow = pokeId
+            ? (document.getElementById('poke' + pokeId) || document.querySelector(`.row[data-pkid="${pokeId}"], div[data-pkid="${pokeId}"]`))
+            : null;
+
+        if (action === 'locate') {
+            if (liveRow && typeof liveRow.scrollIntoView === 'function') {
+                liveRow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
+            }
+            try {
+                sessionStorage.setItem('deluge_pending_box_locate', JSON.stringify({
+                    id: pokeId,
+                    name: pokeName,
+                    timestamp: Date.now()
+                }));
+            } catch (_) {}
+            window.location.href = pokeName
+                ? ('/pokemon/?do=search&filter=' + encodeURIComponent(pokeName))
+                : '/pokemon';
+            return;
+        }
+
+        if (action === 'trade') {
+            const link = (liveRow && liveRow.querySelector('a.trade, a[href*="/pokemon/trade/"]')) ||
+                         (pokeId ? document.querySelector(`a.trade[href*="${pokeId}"], a[href*="/pokemon/trade/${pokeId}"]`) : null);
+            if (link && (typeof isElementVisible !== 'function' || isElementVisible(link))) {
+                dispatchHumanClick(link);
+            } else if (pokeId) {
+                window.location.href = '/pokemon/trade/' + encodeURIComponent(pokeId);
+            }
+            return;
+        }
+
+        if (action === 'quicktrade') {
+            const link = (liveRow && liveRow.querySelector('a.quicktradeadd, a[href*="/quicktrade/add/"]')) ||
+                         (pokeId ? document.querySelector(`a.quicktradeadd[href*="${pokeId}"], a[href*="/quicktrade/add/${pokeId}"]`) : null);
+            if (link && (typeof isElementVisible !== 'function' || isElementVisible(link))) {
+                dispatchHumanClick(link);
+            } else if (pokeId) {
+                window.location.href = '/quicktrade/add/' + encodeURIComponent(pokeId);
+            }
+            return;
+        }
+
+        if (action === 'release') {
+            try {
+                sessionStorage.setItem('deluge_pending_release_watch', JSON.stringify({
+                    id: pokeId,
+                    name: pokeName,
+                    timestamp: Date.now()
+                }));
+            } catch (_) {}
+            const link = (liveRow && liveRow.querySelector('a.release, a[href*="/pokemon/release/"]')) ||
+                         (pokeId ? document.querySelector(`a.release[href*="${pokeId}"], a[href*="/pokemon/release/${pokeId}"]`) : null);
+            if (link && (typeof isElementVisible !== 'function' || isElementVisible(link))) {
+                dispatchHumanClick(link);
+            } else if (pokeId) {
+                window.location.href = '/pokemon/release/' + encodeURIComponent(pokeId);
+            }
+            return;
+        }
+    } catch (_) {}
+});
+
 let lastSyncedPokemonPageSig = null;
 function autoSyncCurrentPokemonPage() {
     try {
         const path = (window.location.pathname || '').toLowerCase();
         if (path.indexOf('/pokemon') === -1 || path.indexOf('/evolve') !== -1) return;
 
+        const params = new URLSearchParams(window.location.search || '');
+        const isSearch = (params.get('do') === 'search') && Boolean((params.get('filter') || '').trim());
+        const searchFilter = isSearch ? String(params.get('filter') || '').trim() : '';
+        const cleanPath = path.replace(/\/+$/, '');
+        const hasPage2 = Boolean(document.querySelector('a[href*="/pokemon/page/2"]'));
+        const isCompleteSinglePageNameSearch = Boolean(isSearch && (cleanPath === '/pokemon') && !hasPage2 && document.getElementById('filterform'));
+
         const rows = document.querySelectorAll('.row[data-pkid], div[data-pkid]');
-        if (!rows || rows.length === 0) return;
+        if ((!rows || rows.length === 0) && !isCompleteSinglePageNameSearch) return;
 
         const pokesOnPage = [];
-        let sig = '';
+        let sig = `sf:${searchFilter}|`;
         for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
             const id = row.getAttribute('data-pkid');
@@ -12172,11 +12794,13 @@ function autoSyncCurrentPokemonPage() {
             sig += `${id}:${name}:${canEvolve ? 1 : 0}:${level};`;
         }
 
-        if (pokesOnPage.length > 0 && sig !== lastSyncedPokemonPageSig) {
+        if ((pokesOnPage.length > 0 || isCompleteSinglePageNameSearch) && sig !== lastSyncedPokemonPageSig) {
             lastSyncedPokemonPageSig = sig;
             ipcRenderer.sendToHost('pokemon-page-synced', {
                 pokemons: pokesOnPage,
-                pathname: window.location.pathname
+                pathname: window.location.pathname,
+                isCompleteSinglePageNameSearch,
+                searchFilter
             });
         }
     } catch (_) {}
@@ -13032,11 +13656,15 @@ setInterval(() => {
     syncEvolveCardState(false);
     autoSyncCurrentPokemonPage();
     checkPendingAutoEvolve();
+    checkPendingBoxLocate();
+    checkPendingReleaseConfirmation();
     processGmaxChallengeEntryStep();
     processGmaxEvolveStep();
 }, 500);
 
 setTimeout(() => checkPendingAutoEvolve(), 200);
+setTimeout(() => checkPendingBoxLocate(), 210);
+setTimeout(() => checkPendingReleaseConfirmation(), 215);
 setTimeout(() => processGmaxChallengeEntryStep(), 220);
 setTimeout(() => processGmaxEvolveStep(), 240);
 

@@ -266,6 +266,7 @@ function isAdOrTrackerNoise(msg) {
          m.includes('requestadapter()') ||
          m.includes('ots parsing error') ||
          m.includes('font-size:0;color:transparent') ||
+         m.includes('electron security warning') ||
          m.includes('typeerror: failed to fetch');
 }
 
@@ -373,6 +374,93 @@ const typeQuickGroup = document.getElementById('typeQuickGroup');
 const btnAllTypes = document.getElementById('btnAllTypes');
 const btnClearTypes = document.getElementById('btnClearTypes');
 const typesGridWrap = document.getElementById('typesGridWrap');
+const legTypesWrap = document.getElementById('legTypesWrap');
+const megaTypesWrap = document.getElementById('megaTypesWrap');
+const pseudoTypesWrap = document.getElementById('pseudoTypesWrap');
+const btnLegAllTypes = document.getElementById('btnLegAllTypes');
+const btnLegClearTypes = document.getElementById('btnLegClearTypes');
+const btnMegaAllTypes = document.getElementById('btnMegaAllTypes');
+const btnMegaClearTypes = document.getElementById('btnMegaClearTypes');
+const btnPseudoAllTypes = document.getElementById('btnPseudoAllTypes');
+const btnPseudoClearTypes = document.getElementById('btnPseudoClearTypes');
+
+const ALL_ELEMENTAL_TYPES = [
+  'Normal', 'Fire', 'Water', 'Grass', 'Electric', 'Ice',
+  'Fighting', 'Poison', 'Ground', 'Flying', 'Psychic', 'Bug',
+  'Rock', 'Ghost', 'Dragon', 'Steel', 'Dark', 'Fairy'
+];
+
+const legTypeMap = {};
+const legTypeIds = ALL_ELEMENTAL_TYPES.map(t => {
+  const id = 'legType_' + t;
+  legTypeMap[id] = t;
+  return id;
+});
+const megaTypeMap = {};
+const megaTypeIds = ALL_ELEMENTAL_TYPES.map(t => {
+  const id = 'megaType_' + t;
+  megaTypeMap[id] = t;
+  return id;
+});
+const pseudoTypeMap = {};
+const pseudoTypeIds = ALL_ELEMENTAL_TYPES.map(t => {
+  const id = 'pseudoType_' + t;
+  pseudoTypeMap[id] = t;
+  return id;
+});
+const wildTypeMap = {};
+const wildTypeIds = ALL_ELEMENTAL_TYPES.map(t => {
+  const id = 'type_' + t;
+  wildTypeMap[id] = t;
+  return id;
+});
+
+function formatTierTypesBadge(typesArr) {
+  if (!Array.isArray(typesArr)) return '';
+  if (typesArr.length >= ALL_ELEMENTAL_TYPES.length) return '';
+  if (typesArr.length === 0) return '0 Types';
+  if (typesArr.length <= 3) return typesArr.join(', ');
+  return typesArr.length + ' Types';
+}
+
+function readCheckedTypesFromMap(ids, mapObj) {
+  const out = [];
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && el.checked) out.push(mapObj[id]);
+  });
+  return out;
+}
+
+function setTierTypesCheckboxes(ids, mapObj, values) {
+  const allowLower = Array.isArray(values)
+    ? new Set(values.map(v => String(v || '').toLowerCase()))
+    : new Set(ALL_ELEMENTAL_TYPES.map(v => v.toLowerCase()));
+  ids.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.checked = allowLower.has(String(mapObj[id] || '').toLowerCase());
+    }
+  });
+}
+
+function resolveTierTypesFromConfig(settings, key, isWild = false) {
+  const s = settings || {};
+  if (Array.isArray(s[key])) {
+    if (
+      isWild &&
+      s.enableTypeFilter === false &&
+      s[key].length === 0 &&
+      !Array.isArray(s.legendaryTypes) &&
+      !Array.isArray(s.megaTypes) &&
+      !Array.isArray(s.pseudoTypes)
+    ) {
+      return ALL_ELEMENTAL_TYPES.slice();
+    }
+    return s[key].slice();
+  }
+  return ALL_ELEMENTAL_TYPES.slice();
+}
 const dexCompletionMode = document.getElementById('dexCompletionMode');
 const avoidDuplicatesWrap = document.getElementById('avoidDuplicatesWrap');
 const dexModeLockChip = document.getElementById('dexModeLockChip');
@@ -677,9 +765,26 @@ let pendingSessionAutoStopAt = 0;
 const PENDING_SESSION_AUTO_STOP_TTL_MS = 10 * 60 * 1000;
 let nativeTeamSaveFallback = null;
 let teamApplyWatchdogTimer = null;
+let boxScanWatchdogTimer = null;
+const BOX_SCAN_STALL_TIMEOUT_MS = 45 * 1000;
 let lastRequestedTeamIds = [];
 const NATIVE_TEAM_SAVE_FALLBACK_TTL_MS = 18 * 1000;
 let hasPurgedGuestBootFlags = false;
+let lastActiveDockedPanel = 'team';
+const dockToggleBtn = document.getElementById('dockToggleBtn');
+const navPresetChip = document.getElementById('navPresetChip');
+const toolbarAutoStopPill = document.getElementById('toolbarAutoStopPill');
+const toolbarNextBreakPill = document.getElementById('toolbarNextBreakPill');
+const toolbarStepsPill = document.getElementById('toolbarStepsPill');
+const safetyPanelStepsMirror = document.getElementById('safetyPanelStepsMirror');
+const safetyPanelCatchesMirror = document.getElementById('safetyPanelCatchesMirror');
+const safetyPanelBreakMirror = document.getElementById('safetyPanelBreakMirror');
+const safetyPanelStopMirror = document.getElementById('safetyPanelStopMirror');
+const trainingLockBar = document.getElementById('trainingLockBar');
+const trainingLockTypeSelect = document.getElementById('trainingLockTypeSelect');
+const trainingLockPokeSelect = document.getElementById('trainingLockPokeSelect');
+const trainingLockAddBtn = document.getElementById('trainingLockAddBtn');
+const MAX_LOCKED_TRAINING_SLOTS = 5;
 const POST_CAPTCHA_RESUME_TTL_MS = 10 * 60 * 1000;
 const PRE_CAPTCHA_PREFS_TTL_MS = 10 * 60 * 1000;
 const ACTIVE_CAPTCHA_WAIT_MAX_TTL_MS = 24 * 60 * 60 * 1000;
@@ -760,6 +865,8 @@ const aiInstantActionSlot = document.getElementById('aiInstantActionSlot');
 const aiHudActionBtn = document.getElementById('aiHudActionBtn');
 let activeAiBattleData = null;
 let currentMatchParticipants = new Set();
+let currentMatchAttackedPokemon = new Set();
+let pendingAttackBattlerKeys = [];
 let currentMatchFaintedPokemon = new Set();
 let currentMatchCarryDefeated = false;
 let currentMatchPostCarryDeployed = new Set();
@@ -775,6 +882,8 @@ let lastKnownUserTeam = [];
 
 function healLastKnownUserTeamForNewMatch() {
   if (typeof currentMatchParticipants !== 'undefined') currentMatchParticipants.clear();
+  if (typeof currentMatchAttackedPokemon !== 'undefined' && currentMatchAttackedPokemon) currentMatchAttackedPokemon.clear();
+  pendingAttackBattlerKeys = [];
   if (typeof currentMatchFaintedPokemon !== 'undefined') currentMatchFaintedPokemon.clear();
   currentMatchCarryDefeated = false;
   if (typeof currentMatchPostCarryDeployed !== 'undefined') currentMatchPostCarryDeployed.clear();
@@ -790,6 +899,35 @@ function healLastKnownUserTeamForNewMatch() {
       const maxHp = (typeof mem.maxHp === 'number' && mem.maxHp > 0) ? mem.maxHp : (lvl * 4);
       return Object.assign({}, mem, { hp: maxHp, maxHp: maxHp, isFainted: false });
     });
+  }
+}
+
+function recordActiveBattlerAttacked(explicitActive) {
+  if (typeof currentMatchAttackedPokemon === 'undefined' || !currentMatchAttackedPokemon) {
+    currentMatchAttackedPokemon = new Set();
+  }
+  if (typeof pendingAttackBattlerKeys !== 'undefined' && Array.isArray(pendingAttackBattlerKeys) && pendingAttackBattlerKeys.length > 0) {
+    pendingAttackBattlerKeys.forEach(k => {
+      if (k) currentMatchAttackedPokemon.add(String(k).toLowerCase().trim());
+    });
+    pendingAttackBattlerKeys = [];
+  }
+  const act = explicitActive || (typeof activeAiBattleData !== 'undefined' && activeAiBattleData ? activeAiBattleData.userActivePokemon : null);
+  if (act && act.name) {
+    const actLow = String(act.name).toLowerCase().trim();
+    if (actLow) currentMatchAttackedPokemon.add(actLow);
+    const ut = (typeof activeAiBattleData !== 'undefined' && activeAiBattleData && Array.isArray(activeAiBattleData.userTeam)) ? activeAiBattleData.userTeam : [];
+    const matched = (typeof matchesTeamEntryName === 'function')
+      ? (ut.find(m => m && matchesTeamEntryName(act, m) && (!act.level || !m.level || m.level === act.level)) || ut.find(m => m && matchesTeamEntryName(act, m)))
+      : ut.find(m => m && m.name && m.name.toLowerCase().trim() === actLow);
+    if (matched) {
+      if (matched.name) currentMatchAttackedPokemon.add(String(matched.name).toLowerCase().trim());
+      if (matched.id !== undefined && matched.id !== null && matched.index !== undefined) {
+        currentMatchAttackedPokemon.add((String(matched.id) + ':' + matched.index).toLowerCase());
+      } else if (matched.index !== undefined && matched.name) {
+        currentMatchAttackedPokemon.add((String(matched.name) + ':' + matched.index).toLowerCase());
+      }
+    }
   }
 }
 
@@ -810,6 +948,7 @@ function applyEquippedTeamState(teamList) {
       maxHp: maxHp,
       isFainted: false,
       isCarry: Boolean(p && p.isCarry),
+      isLockedTrainee: Boolean(p && p.isLockedTrainee),
       index: idx
     };
   });
@@ -833,10 +972,12 @@ const evoFilterUniqueBtn = document.getElementById('evoFilterUniqueBtn');
 const evoFilterMegasBtn = document.getElementById('evoFilterMegasBtn');
 const evoFilterAllBtn = document.getElementById('evoFilterAllBtn');
 const evoFilterBlockedBtn = document.getElementById('evoFilterBlockedBtn');
+const evoFilterDupesBtn = document.getElementById('evoFilterDupesBtn');
 const evoCountUnique = document.getElementById('evoCountUnique');
 const evoCountMegas = document.getElementById('evoCountMegas');
 const evoCountAll = document.getElementById('evoCountAll');
 const evoCountBlocked = document.getElementById('evoCountBlocked');
+const evoCountDupes = document.getElementById('evoCountDupes');
 const evoListHeaderTitle = document.getElementById('evoListHeaderTitle');
 const evoReadyCountBadge = document.getElementById('evoReadyCountBadge');
 const evoReadyList = document.getElementById('evoReadyList');
@@ -845,9 +986,12 @@ let currentEvoSearch = '';
 let selectedEvoPoke = null;
 let selectedMegaPoke = null;
 let selectedMovesPoke = null;
+let selectedDupeGroupKey = '';
+let selectedDupePokeId = '';
 let cachedEvolveReadyList = [];
 let cachedMegaList = [];
 let cachedBoxMovesList = [];
+let cachedDuplicateGroups = [];
 
 // Safety & Anti-Ban Limits Elements
 const safetySettingsModal = document.getElementById('safetySettingsModal');
@@ -1474,8 +1618,15 @@ function calculateTargetSummary(leg, megas, vars, enableLevel, levelMode, levelV
   if (subOptions.customTargets && subOptions.customTargets.length > 0) {
     parts.push("Tier 1: " + subOptions.customTargets.length + " Whitelist (" + subOptions.customTargets.slice(0, 3).join(", ") + (subOptions.customTargets.length > 3 ? "..." : "") + ")");
   }
+  const combineTierBadge = (varLabel, typesArr) => {
+    const tLabel = formatTierTypesBadge(typesArr);
+    if (!varLabel && !tLabel) return '';
+    if (varLabel && tLabel) return ' [' + varLabel + ' | ' + tLabel + ']';
+    return ' [' + (varLabel || tLabel) + ']';
+  };
   if (megas) {
-    const megaBadge = Array.isArray(subOptions.megaVariants) ? (" [" + formatTierVariantsBadge(subOptions.megaVariants) + "]") : "";
+    const megaVarLabel = Array.isArray(subOptions.megaVariants) ? formatTierVariantsBadge(subOptions.megaVariants) : '';
+    const megaBadge = combineTierBadge(megaVarLabel, subOptions.megaTypes);
     const isM = subOptions.megaTierMegas !== false;
     const isG = subOptions.megaTierGMax !== false;
     const isS = subOptions.megaTierStarters !== false;
@@ -1490,14 +1641,16 @@ function calculateTargetSummary(leg, megas, vars, enableLevel, levelMode, levelV
     }
   }
   if (subOptions.pseudo) {
-    const pseudoBadge = Array.isArray(subOptions.pseudoVariants) ? (" [" + formatTierVariantsBadge(subOptions.pseudoVariants) + "]") : "";
+    const pseudoVarLabel = Array.isArray(subOptions.pseudoVariants) ? formatTierVariantsBadge(subOptions.pseudoVariants) : '';
+    const pseudoBadge = combineTierBadge(pseudoVarLabel, subOptions.pseudoTypes);
     parts.push("10 Pseudo Lines" + pseudoBadge);
   }
   if (leg) {
     const classic = subOptions.classicLeg !== false;
     const ub = subOptions.ubLeg !== false;
     const paradox = subOptions.paradoxLeg !== false;
-    const legBadge = Array.isArray(subOptions.legendaryVariants) ? (" [" + formatTierVariantsBadge(subOptions.legendaryVariants) + "]") : "";
+    const legVarLabel = Array.isArray(subOptions.legendaryVariants) ? formatTierVariantsBadge(subOptions.legendaryVariants) : '';
+    const legBadge = combineTierBadge(legVarLabel, subOptions.legendaryTypes);
     if (classic && ub && paradox) {
       parts.push("Tier 3: 135 Legendaries" + legBadge);
     } else {
@@ -1513,22 +1666,32 @@ function calculateTargetSummary(leg, megas, vars, enableLevel, levelMode, levelV
     const activeVars = Array.isArray(subOptions.selectedVariants) ? subOptions.selectedVariants : [];
     const hasNormal = activeVars.some(v => v.toLowerCase() === 'normal');
     const specialCount = activeVars.filter(v => v.toLowerCase() !== 'normal').length;
+    let wildVarLabel = '';
     if (hasNormal && specialCount === 9) {
-      parts.push("Wild: [All 10]");
+      wildVarLabel = 'All 10';
     } else if (hasNormal && specialCount === 0) {
-      parts.push("Wild: [Normal Only]");
+      wildVarLabel = 'Normal Only';
     } else if (!hasNormal && specialCount === 1 && activeVars.some(v => v.toLowerCase() === 'shiny')) {
-      parts.push("Wild: [Shiny Only]");
+      wildVarLabel = 'Shiny Only';
     } else if (!hasNormal && specialCount === 9) {
-      parts.push("Wild: [9 Variants]");
+      wildVarLabel = '9 Variants';
     } else if (!hasNormal && specialCount > 0) {
-      parts.push("Wild: [" + specialCount + " Variants]");
+      wildVarLabel = specialCount + ' Variants';
     } else if (hasNormal && specialCount > 0) {
-      parts.push("Wild: [Normal + " + specialCount + "]");
+      wildVarLabel = 'Normal + ' + specialCount;
+    }
+    const wildTypeLabel = formatTierTypesBadge(subOptions.selectedTypes);
+    if (wildVarLabel && wildTypeLabel) {
+      parts.push("Wild: [" + wildVarLabel + " | " + wildTypeLabel + "]");
+    } else if (wildVarLabel) {
+      parts.push("Wild: [" + wildVarLabel + "]");
+    } else if (wildTypeLabel) {
+      parts.push("Wild: [" + wildTypeLabel + "]");
     }
   }
 
-  if (subOptions.enableTypeFilter && Array.isArray(subOptions.selectedTypes) && subOptions.selectedTypes.length > 0 && subOptions.selectedTypes.length < 18) {
+  const hasPerTierTypeArrays = Array.isArray(subOptions.legendaryTypes) || Array.isArray(subOptions.megaTypes) || Array.isArray(subOptions.pseudoTypes);
+  if (!hasPerTierTypeArrays && subOptions.enableTypeFilter && Array.isArray(subOptions.selectedTypes) && subOptions.selectedTypes.length > 0 && subOptions.selectedTypes.length < 18) {
     parts.push("Types: [" + subOptions.selectedTypes.join(", ") + "]");
   }
 
@@ -1657,10 +1820,11 @@ function updateTargetUI() {
   const isMega = isMegaConfig && (subM || subG || subS);
   const isPseudo = config.settings && (config.settings.findPseudoLegendaries !== false);
   const isVar = config.settings && config.settings.findAnySpecialVariant !== false;
-  const activeTypes = (config.settings && Array.isArray(config.settings.selectedTypes)) ? config.settings.selectedTypes : [];
-  const isType = (config.settings && config.settings.enableTypeFilter !== undefined)
-    ? !!config.settings.enableTypeFilter
-    : (activeTypes.length > 0 && activeTypes.length < 18);
+  const activeLegTypes = resolveTierTypesFromConfig(config.settings, 'legendaryTypes', false);
+  const activeMegaTypes = resolveTierTypesFromConfig(config.settings, 'megaTypes', false);
+  const activePseudoTypes = resolveTierTypesFromConfig(config.settings, 'pseudoTypes', false);
+  const activeTypes = resolveTierTypesFromConfig(config.settings, 'selectedTypes', true);
+  const isType = [activeLegTypes, activeMegaTypes, activePseudoTypes, activeTypes].some(arr => arr.length < ALL_ELEMENTAL_TYPES.length);
   const activeDexMode = (config.settings && config.settings.dexCompletionMode) || 'standard';
   const ballRouting = (config.settings && config.settings.ballRouting) || {
     legendaries: 'Master Ball', pseudo: 'Ultra Ball', megas: 'Ultra Ball', types: 'Ultra Ball', dex: 'Ultra Ball', variants: 'Ultra Ball'
@@ -1717,11 +1881,10 @@ function updateTargetUI() {
     }
   });
 
-  const typeInputs = document.querySelectorAll('.type-chip-input');
-  typeInputs.forEach(inp => {
-    const typeName = inp.id.replace('type_', '');
-    inp.checked = activeTypes.map(t => t.toLowerCase()).includes(typeName.toLowerCase());
-  });
+  setTierTypesCheckboxes(legTypeIds, legTypeMap, activeLegTypes);
+  setTierTypesCheckboxes(megaTypeIds, megaTypeMap, activeMegaTypes);
+  setTierTypesCheckboxes(pseudoTypeIds, pseudoTypeMap, activePseudoTypes);
+  setTierTypesCheckboxes(wildTypeIds, wildTypeMap, activeTypes);
 
   if (dexCompletionMode) dexCompletionMode.value = activeDexMode;
   if (ballSelectLegendary) ballSelectLegendary.value = ballRouting.legendaries || 'Master Ball';
@@ -1748,6 +1911,10 @@ function updateTargetUI() {
   if (megaVariantsWrap) megaVariantsWrap.classList.toggle('dimmed', !isMega);
   if (pseudoVariantsWrap) pseudoVariantsWrap.classList.toggle('dimmed', !isPseudo);
   if (subVariantsWrap) subVariantsWrap.classList.toggle('dimmed', !isVarActive);
+  if (legTypesWrap) legTypesWrap.classList.toggle('dimmed', !isLeg);
+  if (megaTypesWrap) megaTypesWrap.classList.toggle('dimmed', !isMega);
+  if (pseudoTypesWrap) pseudoTypesWrap.classList.toggle('dimmed', !isPseudo);
+  if (typesGridWrap) typesGridWrap.classList.toggle('dimmed', !isVarActive);
 
   variantIds.forEach(id => {
     const el = document.getElementById(id);
@@ -1818,6 +1985,9 @@ function updateTargetUI() {
         megaTierGMax: config.settings ? config.settings.megaTierGMax !== false : true,
         megaTierStarters: config.settings ? config.settings.megaTierStarters !== false : true,
         enableTypeFilter: isType,
+        legendaryTypes: activeLegTypes,
+        megaTypes: activeMegaTypes,
+        pseudoTypes: activePseudoTypes,
         selectedTypes: activeTypes,
         customTargets,
         blacklist
@@ -1855,6 +2025,18 @@ function updateTargetUI() {
     const optMatch = targetPresetSelect.querySelector('option[value="' + currentPreset + '"]');
     targetPresetSelect.value = optMatch ? currentPreset : 'custom';
   }
+  if (navPresetChip) {
+    const activePresetKey = (config.settings && config.settings.targetPreset) || 'custom';
+    const presetLabels = {
+      default_legendaries: 'Legendaries',
+      all_powerhouses: 'Powerhouses',
+      shiny_hunters: 'Shinies',
+      dex_completionist: 'Dex Mode',
+      custom: 'Custom'
+    };
+    const customProf = (config.settings && config.settings.targetProfiles && config.settings.targetProfiles[activePresetKey]) || null;
+    navPresetChip.textContent = (customProf && customProf.name) ? customProf.name : (presetLabels[activePresetKey] || 'Custom');
+  }
 
   const pills = [
     { btn: presetAllBtn, key: 'all' },
@@ -1878,6 +2060,13 @@ function applyTargetPreset(presetKey, saveImmediately = true) {
   let isClassic = true;
   let isUB = true;
   let isParadox = true;
+  const isPseudo = filterPseudoCheckbox ? filterPseudoCheckbox.checked : (config.settings ? config.settings.findPseudoLegendaries !== false : true);
+  const selectedPseudoVars = readCheckedTypesFromMap(pseudoVariantIds, pseudoVariantMap);
+  const selectedLegTypes = ALL_ELEMENTAL_TYPES.slice();
+  const selectedMegaTypes = ALL_ELEMENTAL_TYPES.slice();
+  const selectedPseudoTypes = ALL_ELEMENTAL_TYPES.slice();
+  const selectedTypesList = ALL_ELEMENTAL_TYPES.slice();
+  const isType = false;
   let selectedVars = Object.values(variantMap).filter(v => v !== 'Normal');
   let selectedLegVars = Object.values(legVariantMap);
   let selectedMegaVars = Object.values(megaVariantMap);
@@ -1940,6 +2129,15 @@ function applyTargetPreset(presetKey, saveImmediately = true) {
   if (legVariantsWrap) legVariantsWrap.classList.toggle('dimmed', !isLeg);
   if (megaVariantsWrap) megaVariantsWrap.classList.toggle('dimmed', !isMega);
   if (subVariantsWrap) subVariantsWrap.classList.toggle('dimmed', !isVar);
+  if (legTypesWrap) legTypesWrap.classList.toggle('dimmed', !isLeg);
+  if (megaTypesWrap) megaTypesWrap.classList.toggle('dimmed', !isMega);
+  if (pseudoTypesWrap) pseudoTypesWrap.classList.toggle('dimmed', !isPseudo);
+  if (typesGridWrap) typesGridWrap.classList.toggle('dimmed', !isVar);
+  setTierTypesCheckboxes(legTypeIds, legTypeMap, selectedLegTypes);
+  setTierTypesCheckboxes(megaTypeIds, megaTypeMap, selectedMegaTypes);
+  setTierTypesCheckboxes(pseudoTypeIds, pseudoTypeMap, selectedPseudoTypes);
+  setTierTypesCheckboxes(wildTypeIds, wildTypeMap, selectedTypesList);
+  if (filterTypesCheckbox) filterTypesCheckbox.checked = isType;
 
   variantIds.forEach(id => {
     const el = document.getElementById(id);
@@ -2005,6 +2203,9 @@ function applyTargetPreset(presetKey, saveImmediately = true) {
         megaTierGMax: subGMaxCheckbox ? subGMaxCheckbox.checked : true,
         megaTierStarters: subStartersCheckbox ? subStartersCheckbox.checked : true,
         enableTypeFilter: isType,
+        legendaryTypes: selectedLegTypes,
+        megaTypes: selectedMegaTypes,
+        pseudoTypes: selectedPseudoTypes,
         selectedTypes: selectedTypesList,
         customTargets,
         blacklist
@@ -2052,6 +2253,9 @@ function applyTargetPreset(presetKey, saveImmediately = true) {
     config.settings.findPseudoLegendaries = isPseudo;
     config.settings.pseudoVariants = selectedPseudoVars;
     config.settings.enableTypeFilter = isType;
+    config.settings.legendaryTypes = selectedLegTypes;
+    config.settings.megaTypes = selectedMegaTypes;
+    config.settings.pseudoTypes = selectedPseudoTypes;
     config.settings.selectedTypes = selectedTypesList;
     config.settings.dexCompletionMode = activeDex;
     config.settings.ballRouting = routingObj;
@@ -3794,30 +3998,49 @@ delugeView.addEventListener('ipc-message', (event) => {
 
   if (event.channel === 'scan-pokemon-status') {
     const data = event.args[0] || {};
+    armBoxScanWatchdog();
     if (scanStatusDot) scanStatusDot.style.background = '#388bfd';
     if (scanStatusBadge) {
       scanStatusBadge.style.color = '#388bfd';
       if (data.page && data.total) {
         scanStatusBadge.textContent = `Reading page ${data.page}/${data.total}...`;
+      } else if (data.step === 'already-scanning') {
+        scanStatusBadge.textContent = 'Scan already running...';
       } else {
         scanStatusBadge.textContent = 'Scanning page 1...';
       }
     }
+    const progressLabel = (data.page && data.total)
+      ? `&#9203; ${data.page}/${data.total}`
+      : '&#9203; Scanning...';
     if (refreshEvoBoxBtn) {
       refreshEvoBoxBtn.disabled = true;
-      if (data.page && data.total) {
-        refreshEvoBoxBtn.innerHTML = `&#9203; ${data.page}/${data.total}`;
-      } else {
-        refreshEvoBoxBtn.innerHTML = '&#9203; Scanning...';
-      }
+      refreshEvoBoxBtn.innerHTML = progressLabel;
+    }
+    if (scanPokesBtn) {
+      scanPokesBtn.disabled = true;
+      scanPokesBtn.innerHTML = progressLabel;
     }
   }
 
   if (event.channel === 'pokemon-page-synced') {
     const data = event.args[0] || {};
-    if (Array.isArray(data.pokemons) && data.pokemons.length > 0 && Array.isArray(currentCollection)) {
+    if (Array.isArray(data.pokemons) && (data.pokemons.length > 0 || data.isCompleteSinglePageNameSearch) && Array.isArray(currentCollection)) {
       let changed = false;
       let selectedEvolvedAway = false;
+      if (data.isCompleteSinglePageNameSearch && data.searchFilter) {
+        const sfLower = String(data.searchFilter).trim().toLowerCase();
+        const liveIds = new Set(data.pokemons.map(lp => (lp && lp.id ? String(lp.id) : '')).filter(Boolean));
+        if (sfLower) {
+          for (let i = currentCollection.length - 1; i >= 0; i--) {
+            const p = currentCollection[i];
+            if (p && p.id && String(p.name || '').trim().toLowerCase() === sfLower && !liveIds.has(String(p.id))) {
+              currentCollection.splice(i, 1);
+              changed = true;
+            }
+          }
+        }
+      }
       data.pokemons.forEach(livePoke => {
         const existing = livePoke.id
           ? currentCollection.find(p => p && p.id === livePoke.id)
@@ -3826,15 +4049,26 @@ delugeView.addEventListener('ipc-message', (event) => {
           if (selectedEvoPoke && existing.id === selectedEvoPoke.id && livePoke.name && livePoke.name !== selectedEvoPoke.name) {
             selectedEvolvedAway = true;
           }
+          const normMovesKey = (arr) => Array.isArray(arr)
+            ? arr.map(m => (typeof m === 'string' ? m : (m && m.name ? m.name : '')).trim().toLowerCase()).join('|')
+            : '';
+          const existingMovesKey = normMovesKey(existing.moves);
+          const liveMovesKey = normMovesKey(livePoke.moves);
           if (
             (livePoke.name && existing.name !== livePoke.name) ||
             (livePoke.variant && existing.variant !== livePoke.variant) ||
             (livePoke.level && existing.level !== livePoke.level) ||
+            (liveMovesKey && liveMovesKey !== existingMovesKey) ||
             existing.canEvolve !== livePoke.canEvolve ||
             existing.evolveUrl !== livePoke.evolveUrl ||
             existing.inTeam !== livePoke.inTeam
           ) {
+            const nameChanged = Boolean(livePoke.name && existing.name !== livePoke.name);
             if (livePoke.name) existing.name = livePoke.name;
+            if (nameChanged) {
+              delete existing.actualEvoTargets;
+              delete existing.pokedexCaughtTargets;
+            }
             if (livePoke.variant) existing.variant = livePoke.variant;
             if (livePoke.level) existing.level = livePoke.level;
             if (Array.isArray(livePoke.types) && livePoke.types.length > 0) existing.types = livePoke.types;
@@ -3860,16 +4094,7 @@ delugeView.addEventListener('ipc-message', (event) => {
         try {
           fs.writeFileSync(getWritableDataPath('user_collection.json'), JSON.stringify(currentCollection, null, 2), 'utf8');
         } catch (_) {}
-        syncUserCollectionToGuest();
-        if (typeof refreshCandidateListsCache === 'function') {
-          refreshCandidateListsCache({ resetCursors: false });
-        }
-        if (typeof updateRosterModeUI === 'function') {
-          updateRosterModeUI();
-        }
-        if (aiAssistantModal && aiAssistantModal.style.display === 'flex' && typeof renderEvolutionDecisionMakerUI === 'function') {
-          renderEvolutionDecisionMakerUI();
-        }
+        syncAllBoxCountersAfterUpdate({ resetCursors: false, forceEvoRefresh: true });
       }
       if (typeof handleEvoAutoCyclePageSynced === 'function') {
         handleEvoAutoCyclePageSynced(data.pokemons);
@@ -3877,33 +4102,63 @@ delugeView.addEventListener('ipc-message', (event) => {
     }
   }
 
+  if (event.channel === 'pokemon-box-entry-removed') {
+    const data = event.args[0] || {};
+    const remId = String(data.pokemonId || '').trim();
+    if (remId && Array.isArray(currentCollection)) {
+      const remIdx = currentCollection.findIndex(p => p && p.id && String(p.id) === remId);
+      if (remIdx !== -1) {
+        currentCollection.splice(remIdx, 1);
+        try {
+          fs.writeFileSync(getWritableDataPath('user_collection.json'), JSON.stringify(currentCollection, null, 2), 'utf8');
+        } catch (_) {}
+        syncAllBoxCountersAfterUpdate({ resetCursors: false, forceEvoRefresh: true });
+      }
+    }
+  }
+
   if (event.channel === 'pokemon-scan-complete') {
     const data = event.args[0] || {};
+    resetBoxScanUiState();
     if (data.success && Array.isArray(data.pokemons)) {
       if (data.username) {
         checkAndHandleAccountSwitch(data.username);
+      }
+      const prevEvoMetaById = new Map();
+      if (Array.isArray(currentCollection)) {
+        for (let i = 0; i < currentCollection.length; i++) {
+          const prevP = currentCollection[i];
+          if (prevP && prevP.id && (Array.isArray(prevP.actualEvoTargets) || Array.isArray(prevP.pokedexCaughtTargets))) {
+            prevEvoMetaById.set(String(prevP.id), {
+              nameLower: String(prevP.name || '').toLowerCase().trim(),
+              actualEvoTargets: prevP.actualEvoTargets,
+              pokedexCaughtTargets: prevP.pokedexCaughtTargets
+            });
+          }
+        }
+      }
+      if (prevEvoMetaById.size > 0) {
+        for (let i = 0; i < data.pokemons.length; i++) {
+          const nextP = data.pokemons[i];
+          if (!nextP || !nextP.id || nextP.canEvolve === false) continue;
+          const meta = prevEvoMetaById.get(String(nextP.id));
+          if (meta && meta.nameLower === String(nextP.name || '').toLowerCase().trim()) {
+            if (Array.isArray(meta.actualEvoTargets)) nextP.actualEvoTargets = meta.actualEvoTargets;
+            if (Array.isArray(meta.pokedexCaughtTargets)) nextP.pokedexCaughtTargets = meta.pokedexCaughtTargets;
+          }
+        }
       }
       currentCollection = data.pokemons;
       try {
         fs.writeFileSync(getWritableDataPath('user_collection.json'), JSON.stringify(currentCollection, null, 2), 'utf8');
       } catch (_) {}
-      syncUserCollectionToGuest();
-      if (typeof refreshCandidateListsCache === 'function') {
-        refreshCandidateListsCache({ resetCursors: true });
-      }
-      if (scanStatusDot) scanStatusDot.style.background = '#10b981';
-      if (scanStatusBadge) {
-        scanStatusBadge.style.color = '#c9d8ec';
-        scanStatusBadge.textContent = `${currentCollection.length} Pokemon Synced (${data.pageCount || 1} pgs)`;
-      }
-      if (typeof updateRosterModeUI === 'function') updateRosterModeUI();
-      if (refreshEvoBoxBtn) {
-        refreshEvoBoxBtn.disabled = false;
-        refreshEvoBoxBtn.innerHTML = '&#8635; Scan Box';
-      }
-      if (aiAssistantModal && aiAssistantModal.style.display === 'flex' && typeof renderEvolutionDecisionMakerUI === 'function') {
-        renderEvolutionDecisionMakerUI();
-      }
+      syncAllBoxCountersAfterUpdate({
+        resetCursors: true,
+        forceEvoRefresh: true,
+        clearEvoDisregards: true,
+        pageCount: data.pageCount || 1,
+        notifyStatus: !data.upToDate
+      });
       console.log(`[TeamBuilder] Successfully synced ${currentCollection.length} Pokemon across ${data.pageCount || 1} pages.`);
       backendLog('TEAM_BUILDER', `Synced ${currentCollection.length} Pokemon across ${data.pageCount || 1} pages`);
 
@@ -3951,7 +4206,12 @@ delugeView.addEventListener('ipc-message', (event) => {
       if (scanStatusDot) scanStatusDot.style.background = '#f87171';
       if (scanStatusBadge) {
         scanStatusBadge.style.color = '#f87171';
-        scanStatusBadge.textContent = 'Scan failed';
+        scanStatusBadge.textContent = data.partial
+          ? 'Incomplete scan (kept previous box)'
+          : (data.error || 'Scan failed');
+      }
+      if (typeof updateStatus === 'function') {
+        updateStatus(data.error || 'Box scan failed (kept previous box)', '#f87171');
       }
       if (typeof pendingPreHuntingSyncCallback === 'function') {
         const cb = pendingPreHuntingSyncCallback;
@@ -4124,6 +4384,9 @@ delugeView.addEventListener('ipc-message', (event) => {
       if (data.blockedByCatch || isWildHuntingOrCatchContext()) {
         stopAllBattleAutomation('Auto-Catch / Map session active');
       } else if (data.success === false) {
+        if (data.action === 'execute-battle-move' && !data.busy && typeof pendingAttackBattlerKeys !== 'undefined') {
+          pendingAttackBattlerKeys = [];
+        }
         if (data.busy) {
           teamActionStatus.textContent = 'Waiting for action...';
           teamActionStatus.style.color = '#8eaad0';
@@ -4184,6 +4447,9 @@ delugeView.addEventListener('ipc-message', (event) => {
           }
           teamActionStatus.textContent = 'Forfeited! Waiting for defeat screen...';
         } else {
+          if (data.action === 'execute-battle-move' && data.move !== 'Continue' && typeof recordActiveBattlerAttacked === 'function') {
+            recordActiveBattlerAttacked();
+          }
           teamActionStatus.textContent = data.action === 'select-lead-and-start' ? 'Battle Started!' : (data.action === 'click-rematch-button' ? 'Next Battle Loading...' : 'Move Cast!');
         }
         teamActionStatus.style.color = '#10b981';
@@ -4239,6 +4505,9 @@ delugeView.addEventListener('ipc-message', (event) => {
       console.log(`\x1b[35m[MATCH TRACKER]\x1b[0m ${trustedTag} \x1b[1mSUBMIT\x1b[0m Form: id="${data.formId}" act="${data.formAction}" Submitter: ${subDesc}`);
       if (inputsStr) {
         console.log(`\x1b[35m[MATCH TRACKER]\x1b[0m Form Inputs: [${inputsStr}]`);
+      }
+      if (Array.isArray(data.inputs) && data.inputs.some(i => i && i.name === 'do' && i.value === 'attack') && typeof recordActiveBattlerAttacked === 'function') {
+        recordActiveBattlerAttacked(typeof activeAiBattleData !== 'undefined' && activeAiBattleData ? activeAiBattleData.userActivePokemon : null);
       }
       backendLog('MATCH_TRACK', `SUBMIT ${data.isTrusted ? 'USER' : 'BOT'} Form id="${data.formId}" act="${data.formAction}" sub=${subDesc} inputs=[${inputsStr}]`);
     } else if (data.event === 'change') {
@@ -5054,6 +5323,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
+    if (e.defaultPrevented) return;
     if (modalBackdrop && modalBackdrop.classList.contains('active')) {
       closeAllModals();
     } else if (teamBuilderModal && teamBuilderModal.style.display === 'flex') {
@@ -5180,6 +5450,10 @@ function refreshModalSummary() {
   if (megaVariantsWrap) megaVariantsWrap.classList.toggle('dimmed', !isMega);
   if (pseudoVariantsWrap) pseudoVariantsWrap.classList.toggle('dimmed', !isPseudo);
   if (subVariantsWrap) subVariantsWrap.classList.toggle('dimmed', !isVar);
+  if (legTypesWrap) legTypesWrap.classList.toggle('dimmed', !isLeg);
+  if (megaTypesWrap) megaTypesWrap.classList.toggle('dimmed', !isMega);
+  if (pseudoTypesWrap) pseudoTypesWrap.classList.toggle('dimmed', !isPseudo);
+  if (typesGridWrap) typesGridWrap.classList.toggle('dimmed', !isVar);
 
   const selectedVars = [];
   variantIds.forEach(id => {
@@ -5249,11 +5523,12 @@ function refreshModalSummary() {
   const levelVal = levelValueInput ? (parseInt(levelValueInput.value, 10) || 50) : 50;
   const levelScope = levelScopeSelect ? levelScopeSelect.value : 'targets';
 
-  const selectedTypesList = [];
-  document.querySelectorAll('.type-chip-input:checked').forEach(inp => {
-    selectedTypesList.push(inp.id.replace('type_', ''));
-  });
-  const isTypeActive = (filterTypesCheckbox ? filterTypesCheckbox.checked : false) || (selectedTypesList.length > 0 && selectedTypesList.length < 18);
+  const selectedLegTypes = readCheckedTypesFromMap(legTypeIds, legTypeMap);
+  const selectedMegaTypes = readCheckedTypesFromMap(megaTypeIds, megaTypeMap);
+  const selectedPseudoTypes = readCheckedTypesFromMap(pseudoTypeIds, pseudoTypeMap);
+  const selectedTypesList = readCheckedTypesFromMap(wildTypeIds, wildTypeMap);
+  const isTypeActive = [selectedLegTypes, selectedMegaTypes, selectedPseudoTypes, selectedTypesList].some(arr => arr.length < ALL_ELEMENTAL_TYPES.length);
+  if (filterTypesCheckbox) filterTypesCheckbox.checked = isTypeActive;
 
   if (targetSummaryText) {
     targetSummaryText.textContent = calculateTargetSummary(
@@ -5269,6 +5544,9 @@ function refreshModalSummary() {
         megaTierGMax: subGMaxCheckbox ? subGMaxCheckbox.checked : true,
         megaTierStarters: subStartersCheckbox ? subStartersCheckbox.checked : true,
         enableTypeFilter: isTypeActive,
+        legendaryTypes: selectedLegTypes,
+        megaTypes: selectedMegaTypes,
+        pseudoTypes: selectedPseudoTypes,
         selectedTypes: selectedTypesList,
         customTargets,
         blacklist
@@ -5547,32 +5825,106 @@ if (btnPseudoChromeOnly) {
   });
 }
 
+if (btnLegAllTypes) {
+  btnLegAllTypes.addEventListener('click', () => {
+    ensureLegTierEnabled();
+    setTierTypesCheckboxes(legTypeIds, legTypeMap, ALL_ELEMENTAL_TYPES);
+    refreshModalSummary();
+    syncTargetModalInteractiveStates();
+  });
+}
+if (btnLegClearTypes) {
+  btnLegClearTypes.addEventListener('click', () => {
+    setTierTypesCheckboxes(legTypeIds, legTypeMap, []);
+    refreshModalSummary();
+    syncTargetModalInteractiveStates();
+  });
+}
+if (btnMegaAllTypes) {
+  btnMegaAllTypes.addEventListener('click', () => {
+    ensureMegaTierEnabled();
+    setTierTypesCheckboxes(megaTypeIds, megaTypeMap, ALL_ELEMENTAL_TYPES);
+    refreshModalSummary();
+    syncTargetModalInteractiveStates();
+  });
+}
+if (btnMegaClearTypes) {
+  btnMegaClearTypes.addEventListener('click', () => {
+    setTierTypesCheckboxes(megaTypeIds, megaTypeMap, []);
+    refreshModalSummary();
+    syncTargetModalInteractiveStates();
+  });
+}
+if (btnPseudoAllTypes) {
+  btnPseudoAllTypes.addEventListener('click', () => {
+    if (filterPseudoCheckbox) filterPseudoCheckbox.checked = true;
+    setTierTypesCheckboxes(pseudoTypeIds, pseudoTypeMap, ALL_ELEMENTAL_TYPES);
+    refreshModalSummary();
+    syncTargetModalInteractiveStates();
+  });
+}
+if (btnPseudoClearTypes) {
+  btnPseudoClearTypes.addEventListener('click', () => {
+    setTierTypesCheckboxes(pseudoTypeIds, pseudoTypeMap, []);
+    refreshModalSummary();
+    syncTargetModalInteractiveStates();
+  });
+}
 if (btnAllTypes) {
   btnAllTypes.addEventListener('click', () => {
-    document.querySelectorAll('.type-chip-input').forEach(inp => inp.checked = true);
-    if (filterTypesCheckbox) filterTypesCheckbox.checked = false;
+    if (filterVariantsCheckbox) filterVariantsCheckbox.checked = true;
+    setTierTypesCheckboxes(wildTypeIds, wildTypeMap, ALL_ELEMENTAL_TYPES);
     refreshModalSummary();
     syncTargetModalInteractiveStates();
   });
 }
 if (btnClearTypes) {
   btnClearTypes.addEventListener('click', () => {
-    document.querySelectorAll('.type-chip-input').forEach(inp => inp.checked = false);
-    if (filterTypesCheckbox) filterTypesCheckbox.checked = false;
+    setTierTypesCheckboxes(wildTypeIds, wildTypeMap, []);
     refreshModalSummary();
     syncTargetModalInteractiveStates();
   });
 }
 
-document.querySelectorAll('.type-chip-input').forEach(inp => {
-  inp.addEventListener('change', () => {
-    const checkedCount = document.querySelectorAll('.type-chip-input:checked').length;
-    if (filterTypesCheckbox) {
-      filterTypesCheckbox.checked = (checkedCount > 0 && checkedCount < 18);
-    }
-    syncTargetModalInteractiveStates();
-    refreshModalSummary();
-  });
+legTypeIds.forEach(id => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener('change', () => {
+      if (el.checked) ensureLegTierEnabled();
+      syncTargetModalInteractiveStates();
+      refreshModalSummary();
+    });
+  }
+});
+megaTypeIds.forEach(id => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener('change', () => {
+      if (el.checked) ensureMegaTierEnabled();
+      syncTargetModalInteractiveStates();
+      refreshModalSummary();
+    });
+  }
+});
+pseudoTypeIds.forEach(id => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener('change', () => {
+      if (el.checked && filterPseudoCheckbox) filterPseudoCheckbox.checked = true;
+      syncTargetModalInteractiveStates();
+      refreshModalSummary();
+    });
+  }
+});
+wildTypeIds.forEach(id => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener('change', () => {
+      if (el.checked && filterVariantsCheckbox) filterVariantsCheckbox.checked = true;
+      syncTargetModalInteractiveStates();
+      refreshModalSummary();
+    });
+  }
 });
 
 if (filterTypesCheckbox) {
@@ -5708,11 +6060,10 @@ function applyNamedPreset(presetKey) {
       if (el) el.checked = p.selectedVariants.includes(variantMap[id]);
     });
   }
-  if (Array.isArray(p.selectedTypes)) {
-    document.querySelectorAll('.type-chip-input').forEach(inp => {
-      inp.checked = p.selectedTypes.includes(inp.id.replace('type_', ''));
-    });
-  }
+  setTierTypesCheckboxes(legTypeIds, legTypeMap, Array.isArray(p.legendaryTypes) ? p.legendaryTypes : ALL_ELEMENTAL_TYPES);
+  setTierTypesCheckboxes(megaTypeIds, megaTypeMap, Array.isArray(p.megaTypes) ? p.megaTypes : ALL_ELEMENTAL_TYPES);
+  setTierTypesCheckboxes(pseudoTypeIds, pseudoTypeMap, Array.isArray(p.pseudoTypes) ? p.pseudoTypes : ALL_ELEMENTAL_TYPES);
+  setTierTypesCheckboxes(wildTypeIds, wildTypeMap, resolveTierTypesFromConfig(p, 'selectedTypes', true));
   if (typeof p.customTargetList === 'string' && customTargetInput) {
     customTargetInput.value = p.customTargetList;
   }
@@ -5793,10 +6144,11 @@ function commitCustomPreset(rawName) {
     const el = document.getElementById(id);
     if (el && el.checked) selectedVars.push(variantMap[id]);
   });
-  const selectedTypesList = [];
-  document.querySelectorAll('.type-chip-input:checked').forEach(inp => {
-    selectedTypesList.push(inp.id.replace('type_', ''));
-  });
+  const selectedLegTypes = readCheckedTypesFromMap(legTypeIds, legTypeMap);
+  const selectedMegaTypes = readCheckedTypesFromMap(megaTypeIds, megaTypeMap);
+  const selectedPseudoTypes = readCheckedTypesFromMap(pseudoTypeIds, pseudoTypeMap);
+  const selectedTypesList = readCheckedTypesFromMap(wildTypeIds, wildTypeMap);
+  const hasRestrictedTypeFilter = [selectedLegTypes, selectedMegaTypes, selectedPseudoTypes, selectedTypesList].some(arr => arr.length < ALL_ELEMENTAL_TYPES.length);
   config.settings.targetProfiles[cleanKey] = {
     name: name,
     avoidDuplicates: avoidDuplicatesCheck ? avoidDuplicatesCheck.checked : true,
@@ -5814,7 +6166,10 @@ function commitCustomPreset(rawName) {
     megaVariants: selectedMegaVars,
     findAnySpecialVariant: filterVariantsCheckbox?.checked,
     selectedVariants: selectedVars,
-    enableTypeFilter: filterTypesCheckbox?.checked,
+    enableTypeFilter: hasRestrictedTypeFilter,
+    legendaryTypes: selectedLegTypes,
+    megaTypes: selectedMegaTypes,
+    pseudoTypes: selectedPseudoTypes,
     selectedTypes: selectedTypesList,
     customTargetList: customTargetInput ? customTargetInput.value.trim() : '',
     blacklistList: blacklistInput ? blacklistInput.value.trim() : '',
@@ -6073,11 +6428,12 @@ if (saveTargetsBtn) {
     if (filterMegasCheckbox) filterMegasCheckbox.checked = isMega;
     const isPseudo = filterPseudoCheckbox ? filterPseudoCheckbox.checked : false;
     const isVar = filterVariantsCheckbox ? filterVariantsCheckbox.checked : false;
-    const selectedTypesList = [];
-    document.querySelectorAll('.type-chip-input:checked').forEach(inp => {
-      selectedTypesList.push(inp.id.replace('type_', ''));
-    });
-    const isType = (filterTypesCheckbox ? filterTypesCheckbox.checked : false) || (selectedTypesList.length > 0 && selectedTypesList.length < 18);
+    const selectedLegTypes = readCheckedTypesFromMap(legTypeIds, legTypeMap);
+    const selectedMegaTypes = readCheckedTypesFromMap(megaTypeIds, megaTypeMap);
+    const selectedPseudoTypes = readCheckedTypesFromMap(pseudoTypeIds, pseudoTypeMap);
+    const selectedTypesList = readCheckedTypesFromMap(wildTypeIds, wildTypeMap);
+    const isType = [selectedLegTypes, selectedMegaTypes, selectedPseudoTypes, selectedTypesList].some(arr => arr.length < ALL_ELEMENTAL_TYPES.length);
+    if (filterTypesCheckbox) filterTypesCheckbox.checked = isType;
 
     const selectedPseudoVars = [];
     pseudoVariantIds.forEach(id => {
@@ -6145,6 +6501,9 @@ if (saveTargetsBtn) {
     config.settings.findPseudoLegendaries = isPseudo;
     config.settings.pseudoVariants = selectedPseudoVars;
     config.settings.enableTypeFilter = isType;
+    config.settings.legendaryTypes = selectedLegTypes;
+    config.settings.megaTypes = selectedMegaTypes;
+    config.settings.pseudoTypes = selectedPseudoTypes;
     config.settings.selectedTypes = selectedTypesList;
     config.settings.dexCompletionMode = activeDex;
     config.settings.ballRouting = routingObj;
@@ -7225,6 +7584,14 @@ saveProxyBtn.addEventListener('click', async () => {
     updateStatus('Proxy Error: ' + ((res && res.error) || 'Unknown'), '#ef4444');
   }
 });
+if (proxyRulesInput) {
+  proxyRulesInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && networkModal && networkModal.style.display === 'block' && saveProxyBtn && !saveProxyBtn.disabled) {
+      e.preventDefault();
+      saveProxyBtn.click();
+    }
+  });
+}
 
 // Account Modal Management
 loginHelperBtn.addEventListener('click', () => {
@@ -7256,6 +7623,15 @@ fillLoginBtn.addEventListener('click', () => {
     delugeView.send('fill-login', creds);
     updateStatus('Credentials Auto-Filled', '#10b981');
   }
+});
+[accUser, accPass].forEach((inputEl) => {
+  if (!inputEl) return;
+  inputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && accountModal && accountModal.style.display === 'block' && fillLoginBtn && !fillLoginBtn.disabled) {
+      e.preventDefault();
+      fillLoginBtn.click();
+    }
+  });
 });
 
 // Global shortcut from main process
@@ -7448,6 +7824,199 @@ function updateRosterModeUI() {
   if (candidatePoolFilterSelect && candidatePoolFilterSelect.value !== teamPoolFilter) {
     candidatePoolFilterSelect.value = teamPoolFilter;
   }
+  if (typeof populateTrainingLockPicker === 'function') {
+    populateTrainingLockPicker();
+  }
+}
+
+function getLockedTrainingIds() {
+  const raw = (typeof config !== 'undefined' && config && config.settings && Array.isArray(config.settings.lockedTrainingIds))
+    ? config.settings.lockedTrainingIds
+    : [];
+  const cap = (typeof MAX_LOCKED_TRAINING_SLOTS === 'number' && MAX_LOCKED_TRAINING_SLOTS > 0) ? MAX_LOCKED_TRAINING_SLOTS : 5;
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < raw.length && out.length < cap; i++) {
+    const id = String(raw[i] || '').trim();
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+function isPokemonLockedForTraining(pokeId) {
+  if (!pokeId) return false;
+  return getLockedTrainingIds().includes(String(pokeId));
+}
+
+function resolveBoxPokemonElementalTypes(p) {
+  if (p && Array.isArray(p.types) && p.types.length > 0) {
+    return p.types.map(t => String(t || '').trim()).filter(Boolean).map(t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase());
+  }
+  const name = (p && p.name) ? String(p.name).trim() : '';
+  if (name && typeof evolutionEngine !== 'undefined' && evolutionEngine && typeof evolutionEngine.resolvePokemonTypes === 'function') {
+    const res = evolutionEngine.resolvePokemonTypes(name, typeof currentCollection !== 'undefined' ? currentCollection : []);
+    if (Array.isArray(res) && res.length > 0) {
+      return res.map(t => String(t || '').trim()).filter(Boolean).map(t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase());
+    }
+  }
+  if (name && typeof teamEngine !== 'undefined' && teamEngine && typeof teamEngine.getPokemonTypes === 'function') {
+    const res = teamEngine.getPokemonTypes(name);
+    if (Array.isArray(res) && res.length > 0) {
+      return res.map(t => String(t || '').trim()).filter(Boolean).map(t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase());
+    }
+  }
+  return ['Normal'];
+}
+
+function getLockedTrainingPokemonObjects() {
+  const ids = getLockedTrainingIds();
+  if (ids.length === 0 || typeof currentCollection === 'undefined' || !Array.isArray(currentCollection)) return [];
+  const out = [];
+  for (let i = 0; i < ids.length; i++) {
+    const match = currentCollection.find(p => p && p.id && String(p.id) === ids[i]);
+    if (match) out.push(match);
+  }
+  return out;
+}
+
+function hasLockedTrainingEventLoopActive() {
+  if (typeof teamRosterMode === 'undefined' || teamRosterMode !== 'TRAINING') return false;
+  if (typeof isGMaxChallengeModeActive === 'function' && isGMaxChallengeModeActive()) return false;
+  if (getLockedTrainingPokemonObjects().length === 0) return false;
+  const recHasLocked = Array.isArray(lastRecommendedTeam) && lastRecommendedTeam.some(m => m && (m.isLockedTrainee || isPokemonLockedForTraining(m.id)));
+  const knownHasLocked = (typeof lastKnownUserTeam !== 'undefined' && Array.isArray(lastKnownUserTeam)) &&
+    lastKnownUserTeam.some(m => m && (m.isLockedTrainee || isPokemonLockedForTraining(m.id)));
+  return Boolean(recHasLocked || knownHasLocked);
+}
+
+function populateTrainingLockPicker() {
+  const isTrainingVisible = (typeof teamRosterMode !== 'undefined' && teamRosterMode === 'TRAINING') &&
+    (typeof isGMaxChallengeModeActive !== 'function' || !isGMaxChallengeModeActive());
+  const lockBarEl = (typeof trainingLockBar !== 'undefined') ? trainingLockBar : null;
+  const lockPokeSelEl = (typeof trainingLockPokeSelect !== 'undefined') ? trainingLockPokeSelect : null;
+  const lockTypeSelEl = (typeof trainingLockTypeSelect !== 'undefined') ? trainingLockTypeSelect : null;
+  const lockAddBtnEl = (typeof trainingLockAddBtn !== 'undefined') ? trainingLockAddBtn : null;
+  if (lockBarEl) {
+    lockBarEl.style.display = isTrainingVisible ? 'flex' : 'none';
+  }
+  if (!lockPokeSelEl) return;
+
+  const selectedType = (lockTypeSelEl && lockTypeSelEl.value) ? String(lockTypeSelEl.value).trim() : 'ALL';
+  const lockedSet = new Set(getLockedTrainingIds());
+  const box = (typeof currentCollection !== 'undefined' && Array.isArray(currentCollection)) ? currentCollection : [];
+
+  const candidates = box.filter(p => {
+    if (!p || !p.id || lockedSet.has(String(p.id))) return false;
+    if (selectedType && selectedType !== 'ALL') {
+      const pTypes = resolveBoxPokemonElementalTypes(p).map(t => t.toLowerCase());
+      return pTypes.includes(selectedType.toLowerCase());
+    }
+    return true;
+  }).sort((a, b) => {
+    const aLvl = typeof a.level === 'number' ? a.level : 100;
+    const bLvl = typeof b.level === 'number' ? b.level : 100;
+    const aMax = aLvl >= 100 ? 1 : 0;
+    const bMax = bLvl >= 100 ? 1 : 0;
+    if (aMax !== bMax) return aMax - bMax;
+    if (!aMax && aLvl !== bLvl) return aLvl - bLvl;
+    return String(a.name || '').localeCompare(String(b.name || ''));
+  });
+
+  lockPokeSelEl.innerHTML = '';
+  if (candidates.length === 0) {
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = selectedType && selectedType !== 'ALL'
+      ? ('No ' + selectedType + ' Pokemon in box')
+      : 'No unlocked Pokemon in box';
+    lockPokeSelEl.appendChild(emptyOpt);
+  } else {
+    candidates.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = String(p.id);
+      const typesLabel = resolveBoxPokemonElementalTypes(p).join('/');
+      const lvlNum = typeof p.level === 'number' ? p.level : 100;
+      opt.textContent = String(p.name || 'Pokemon') + ' (Lv ' + lvlNum + ') [' + typesLabel + ']';
+      lockPokeSelEl.appendChild(opt);
+    });
+  }
+
+  const cap = (typeof MAX_LOCKED_TRAINING_SLOTS === 'number' && MAX_LOCKED_TRAINING_SLOTS > 0) ? MAX_LOCKED_TRAINING_SLOTS : 5;
+  if (lockAddBtnEl) {
+    lockAddBtnEl.disabled = (lockedSet.size >= cap || candidates.length === 0);
+  }
+}
+
+function toggleLockedTrainingPokemon(pokeId, options) {
+  const id = String(pokeId || '').trim();
+  if (!id) return false;
+  const opts = options || {};
+  if (typeof config === 'undefined' || !config) return false;
+  config.settings = config.settings || {};
+  const list = getLockedTrainingIds();
+  const idx = list.indexOf(id);
+  const cap = (typeof MAX_LOCKED_TRAINING_SLOTS === 'number' && MAX_LOCKED_TRAINING_SLOTS > 0) ? MAX_LOCKED_TRAINING_SLOTS : 5;
+  let nowLocked = false;
+
+  if (idx !== -1 && !opts.forceLock) {
+    list.splice(idx, 1);
+    nowLocked = false;
+  } else if (idx === -1) {
+    if (list.length >= cap) {
+      if (typeof teamActionStatus !== 'undefined' && teamActionStatus) {
+        teamActionStatus.textContent = 'Max ' + cap + ' locked training slots reached.';
+        teamActionStatus.style.color = '#f59e0b';
+      }
+      return false;
+    }
+    list.push(id);
+    nowLocked = true;
+  } else {
+    nowLocked = true;
+  }
+
+  config.settings.lockedTrainingIds = list;
+  if (typeof saveLocalConfig === 'function') saveLocalConfig();
+  populateTrainingLockPicker();
+
+  if (opts.fromCard && Array.isArray(lastRecommendedTeam)) {
+    lastRecommendedTeam.forEach(m => {
+      if (m && String(m.id || '') === id) {
+        m.isLockedTrainee = nowLocked;
+        if (nowLocked) {
+          m.targetName = 'Locked Event Partner';
+        } else if (m.targetName === 'Locked Event Partner') {
+          m.targetName = (m.level || 0) >= 100 ? 'Reserve Anchor' : ('Trainee #' + m.slot);
+        }
+      }
+    });
+    if (typeof renderTeamLineup === 'function') {
+      renderTeamLineup(null, lastRecommendedTeam);
+    }
+  } else if (opts.triggerRebuild) {
+    const hasTrainer = Boolean(typeof teamTrainerSelect !== 'undefined' && teamTrainerSelect && teamTrainerSelect.value);
+    if (hasTrainer && typeof teamRosterMode !== 'undefined' && teamRosterMode === 'TRAINING' && typeof buildTeamBtn !== 'undefined' && buildTeamBtn && !buildTeamBtn.disabled) {
+      buildTeamBtn.click();
+    } else if (typeof teamActionStatus !== 'undefined' && teamActionStatus) {
+      teamActionStatus.textContent = nowLocked ? 'Locked into Training builds.' : 'Unlocked from Training builds.';
+      teamActionStatus.style.color = nowLocked ? '#f59e0b' : '#8eaad0';
+    }
+  }
+  return nowLocked;
+}
+
+if (typeof trainingLockTypeSelect !== 'undefined' && trainingLockTypeSelect) {
+  trainingLockTypeSelect.addEventListener('change', populateTrainingLockPicker);
+}
+if (typeof trainingLockAddBtn !== 'undefined' && trainingLockAddBtn) {
+  trainingLockAddBtn.addEventListener('click', () => {
+    const val = (typeof trainingLockPokeSelect !== 'undefined' && trainingLockPokeSelect) ? String(trainingLockPokeSelect.value || '').trim() : '';
+    if (!val) return;
+    toggleLockedTrainingPokemon(val, { forceLock: true, triggerRebuild: true });
+  });
 }
 
 function isNativeTeamSaveFallbackActive() {
@@ -7732,7 +8301,7 @@ function handleTeamApplyComplete(data) {
     applyEquippedTeamState(teamSnapshot);
     const isTeamRotationApply = Boolean(typeof pendingTrainingRotation !== 'undefined' && pendingTrainingRotation && pendingTrainingRotation.stage === 'APPLYING_TEAM');
     const isGmaxRotationApply = Boolean(typeof pendingGmaxLoopRotation !== 'undefined' && pendingGmaxLoopRotation && pendingGmaxLoopRotation.stage === 'APPLYING_TEAM');
-    const hasNonMaxedMembers = !areAllTeamPokemonLevel100();
+    const hasNonMaxedMembers = !areAllTeamPokemonLevel100() || (typeof hasLockedTrainingEventLoopActive === 'function' && hasLockedTrainingEventLoopActive());
     if (teamBattleAutoCheck && teamBattleAutoCheck.checked && teamBattleLoopCheck && !isUnlockChallengeActive && !isCaptchaAlarmActive && !isGMaxChallengeModeActive() && hasNonMaxedMembers && (teamRosterMode === 'TRAINING' || isTeamRotationApply)) {
       teamBattleLoopCheck.disabled = false;
       teamBattleLoopCheck.checked = true;
@@ -8857,6 +9426,46 @@ if (teamCategorySelect) {
   });
 }
 
+function getActiveDockedPanelKey() {
+  if (teamBuilderModal && teamBuilderModal.style.display === 'flex') return 'team';
+  if (aiAssistantModal && aiAssistantModal.style.display === 'flex') return 'evo';
+  if (catchLogModal && catchLogModal.style.display === 'flex') return 'catch';
+  if (safetySettingsModal && safetySettingsModal.style.display === 'flex') return 'safety';
+  if (adsInspectorModal && adsInspectorModal.style.display === 'flex') return 'ads';
+  return null;
+}
+
+function syncDockedWorkspaceRail(activeKey) {
+  if (activeKey) {
+    lastActiveDockedPanel = activeKey;
+  }
+  const tabs = document.querySelectorAll('.dock-rail-tab');
+  tabs.forEach((tab) => {
+    const tabKey = tab.getAttribute('data-dock-panel') || (tab.dataset && tab.dataset.dockPanel) || '';
+    const isActive = Boolean(activeKey) && tabKey === activeKey;
+    tab.classList.toggle('active', isActive);
+    tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  });
+  if (dockToggleBtn) {
+    dockToggleBtn.classList.toggle('btn-accent', Boolean(activeKey));
+    dockToggleBtn.title = activeKey ? 'Collapse Side Workspace Panel' : 'Open Side Workspace Panel';
+  }
+}
+
+function openDockedPanelByKey(panelKey) {
+  if (panelKey === 'evo') {
+    openAiAssistantPanel();
+  } else if (panelKey === 'catch') {
+    openCatchLogPanel();
+  } else if (panelKey === 'safety') {
+    openSafetySettingsPanel();
+  } else if (panelKey === 'ads') {
+    openAdsInspectorPanel();
+  } else {
+    openTeamBuilderPanel();
+  }
+}
+
 function updateTeamBuilderBadge(isOpen) {
   // Gym Team Builder is a docked panel rather than an on/off toggle switch
 }
@@ -8867,6 +9476,7 @@ function openTeamBuilderPanel() {
   if (catchLogModal) catchLogModal.style.display = 'none';
   if (aiAssistantModal) aiAssistantModal.style.display = 'none';
   if (safetySettingsModal) safetySettingsModal.style.display = 'none';
+  if (aiAssistantTopBtn) aiAssistantTopBtn.classList.remove('btn-accent');
   if (safetySettingsTopBtn) safetySettingsTopBtn.classList.remove('btn-accent');
   teamBuilderModal.style.display = 'flex';
   if (delugeView) {
@@ -8878,6 +9488,7 @@ function openTeamBuilderPanel() {
   if (teamBuilderBtn) {
     teamBuilderBtn.classList.add('btn-accent');
   }
+  syncDockedWorkspaceRail('team');
   updateTeamBuilderBadge(true);
   loadTeamBuilderData();
   if (typeof setTeamBattleMode === 'function') {
@@ -8915,6 +9526,7 @@ function closeTeamBuilderPanel() {
     teamBuilderBtn.classList.remove('btn-accent');
   }
   updateTeamBuilderBadge(false);
+  syncDockedWorkspaceRail(getActiveDockedPanelKey());
 }
 
 function toggleTeamBuilderPanel() {
@@ -9064,6 +9676,7 @@ function openAdsInspectorPanel() {
     delugeView.style.flex = '3';
     delugeView.style.pointerEvents = 'auto';
   }
+  syncDockedWorkspaceRail('ads');
   renderAdsInspectorUI();
   try {
     if (delugeView && typeof delugeView.send === 'function') {
@@ -9086,6 +9699,7 @@ function closeAdsInspectorPanel() {
       delugeView.style.pointerEvents = 'auto';
     }
   }
+  syncDockedWorkspaceRail(getActiveDockedPanelKey());
 }
 
 function toggleAdsInspectorPanel() {
@@ -9164,26 +9778,147 @@ if (adsFilterTabs) {
   });
 }
 
-if (scanPokesBtn) {
-  scanPokesBtn.addEventListener('click', () => {
+function resetBoxScanUiState() {
+  if (typeof boxScanWatchdogTimer !== 'undefined' && boxScanWatchdogTimer) {
+    clearTimeout(boxScanWatchdogTimer);
+    boxScanWatchdogTimer = null;
+  }
+  if (refreshEvoBoxBtn) {
+    refreshEvoBoxBtn.disabled = false;
+    refreshEvoBoxBtn.innerHTML = '&#8635; Scan Box';
+  }
+  if (scanPokesBtn) {
+    scanPokesBtn.disabled = false;
+    scanPokesBtn.innerHTML = '&#8635; Scan My Box';
+  }
+}
+
+function armBoxScanWatchdog() {
+  if (typeof boxScanWatchdogTimer !== 'undefined' && boxScanWatchdogTimer) {
+    clearTimeout(boxScanWatchdogTimer);
+    boxScanWatchdogTimer = null;
+  }
+  const timeoutMs = (typeof BOX_SCAN_STALL_TIMEOUT_MS === 'number' && BOX_SCAN_STALL_TIMEOUT_MS > 0)
+    ? BOX_SCAN_STALL_TIMEOUT_MS
+    : 45000;
+  boxScanWatchdogTimer = setTimeout(() => {
+    boxScanWatchdogTimer = null;
+    resetBoxScanUiState();
+    if (scanStatusDot) scanStatusDot.style.background = '#f87171';
+    if (scanStatusBadge) {
+      scanStatusBadge.style.color = '#f87171';
+      scanStatusBadge.textContent = 'Scan timed out - retry';
+    }
+    if (isBuildSyncInProgress) {
+      isBuildSyncInProgress = false;
+      if (buildTeamBtn) {
+        if (teamBattleMode === 'PVP' && typeof updatePvpBuildButtonLabel === 'function') {
+          updatePvpBuildButtonLabel();
+        } else {
+          buildTeamBtn.innerHTML = '<span>&#9876;</span><span>Build Best Team</span>';
+        }
+        buildTeamBtn.style.opacity = '1';
+      }
+    }
+    if (typeof backendLog === 'function') {
+      backendLog('BoxScan', 'Watchdog reset stalled box scan buttons');
+    }
+  }, timeoutMs);
+}
+
+function syncAllBoxCountersAfterUpdate(options) {
+  const opts = options || {};
+  if (opts.clearEvoDisregards && typeof resetEvoUiScanState === 'function') {
+    resetEvoUiScanState();
+  }
+  if (typeof syncUserCollectionToGuest === 'function') {
+    syncUserCollectionToGuest();
+  }
+  if (typeof refreshCandidateListsCache === 'function') {
+    if (opts.resetCursors) {
+      refreshCandidateListsCache({ resetCursors: true });
+    } else {
+      refreshCandidateListsCache({ resetCursors: false });
+    }
+  }
+  const count = Array.isArray(currentCollection) ? currentCollection.length : 0;
+  if (scanStatusDot) {
+    scanStatusDot.style.background = count > 0 ? '#10b981' : '#f59e0b';
+  }
+  if (scanStatusBadge) {
+    scanStatusBadge.style.color = '#c9d8ec';
+    scanStatusBadge.textContent = opts.pageCount
+      ? `${count} Pokemon Synced (${opts.pageCount} pgs)`
+      : `${count} Pokemon Synced`;
+  }
+  if (typeof updateRosterModeUI === 'function') {
+    updateRosterModeUI();
+  }
+  if (typeof renderEvolutionDecisionMakerUI === 'function') {
+    renderEvolutionDecisionMakerUI({ forceRefresh: opts.forceEvoRefresh !== false });
+  }
+  if (opts.notifyStatus && typeof updateStatus === 'function') {
+    updateStatus(`Box synced: ${count} Pokemon`, '#10b981');
+  }
+}
+
+function startUnifiedFullBoxScan(sourceLabel) {
+  if (typeof candidateListsCache !== 'undefined' && candidateListsCache) {
     candidateListsCache.gmaxLastDisplayedId = null;
     candidateListsCache.trainingCursorsByPool = {};
     candidateListsCache.lastTrainingBuiltCtx = null;
-    if (scanStatusDot) scanStatusDot.style.background = '#388bfd';
-    if (scanStatusBadge) {
-      scanStatusBadge.style.color = '#388bfd';
-      scanStatusBadge.textContent = 'Scanning...';
-    }
-    if (isRunning) {
-      wasHuntingBeforeBoxScan = true;
-      wasHuntingBeforeBoxScanUntil = Date.now() + 300000;
-      isRunning = false;
-      updateToggleButton();
-      updateStatus('Paused (Syncing Box...)', '#388bfd');
+  }
+  if (typeof resetEvoUiScanState === 'function') {
+    resetEvoUiScanState();
+  }
+  if (typeof isRunning !== 'undefined' && isRunning) {
+    wasHuntingBeforeBoxScan = true;
+    wasHuntingBeforeBoxScanUntil = Date.now() + 300000;
+    isRunning = false;
+    if (typeof updateToggleButton === 'function') updateToggleButton();
+    if (typeof updateStatus === 'function') updateStatus('Paused (Syncing Box...)', '#388bfd');
+    if (typeof backendLog === 'function') {
       backendLog('BoxScan', 'Temporarily paused automated hunting during manual box scan for stealth.');
     }
-    delugeView.send('start-scan-pokemon');
-  });
+  } else if (typeof updateStatus === 'function') {
+    updateStatus('Scanning and analyzing live DelugeRPG box...', '#388bfd');
+  }
+  if (scanPokesBtn) {
+    scanPokesBtn.disabled = true;
+    scanPokesBtn.innerHTML = '&#9203; Scanning...';
+  }
+  if (refreshEvoBoxBtn) {
+    refreshEvoBoxBtn.disabled = true;
+    refreshEvoBoxBtn.innerHTML = '&#9203; Scanning...';
+  }
+  if (scanStatusDot) scanStatusDot.style.background = '#388bfd';
+  if (scanStatusBadge) {
+    scanStatusBadge.style.color = '#388bfd';
+    scanStatusBadge.textContent = 'Scanning live box...';
+  }
+  if (delugeView) {
+    armBoxScanWatchdog();
+    try {
+      delugeView.send('start-scan-pokemon');
+      if (sourceLabel === 'evolution') {
+        delugeView.send('check-evolve-card');
+      }
+    } catch (err) {
+      resetBoxScanUiState();
+      if (scanStatusDot) scanStatusDot.style.background = '#f87171';
+      if (scanStatusBadge) {
+        scanStatusBadge.style.color = '#f87171';
+        scanStatusBadge.textContent = 'Scan failed';
+      }
+    }
+    return;
+  }
+  resetBoxScanUiState();
+  syncAllBoxCountersAfterUpdate({ resetCursors: true, forceEvoRefresh: true });
+}
+
+if (scanPokesBtn) {
+  scanPokesBtn.addEventListener('click', () => startUnifiedFullBoxScan('team_builder'));
 }
 
 function updateCategoryFilterCounts() {
@@ -9503,8 +10238,12 @@ function renderTeamLineup(leader, team) {
   }
 
   team.forEach(p => {
+    const isCardLocked = Boolean(!p.isCarry && (p.isLockedTrainee || (typeof isPokemonLockedForTraining === 'function' && isPokemonLockedForTraining(p.id))));
     const row = document.createElement('div');
     row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; padding:4px 8px; background:#0e1b30; border:1px solid #1a283e; border-radius:4px; font-size:11px; gap:7px;';
+    if (isCardLocked) {
+      row.style.borderColor = '#f59e0b';
+    }
 
     const left = document.createElement('div');
     left.style.cssText = 'display:flex; align-items:center; gap:8px; min-width:0; flex:1;';
@@ -9535,7 +10274,7 @@ function renderTeamLineup(leader, team) {
     left.appendChild(info);
 
     const right = document.createElement('div');
-    right.style.cssText = 'text-align:right; white-space:nowrap; flex-shrink:0; display:flex; align-items:center;';
+    right.style.cssText = 'text-align:right; white-space:nowrap; flex-shrink:0; display:flex; align-items:center; gap:5px;';
 
     if (p.role === 'G-MAX TARGET' || p.targetName === 'G-Max Evolution Target') {
       targetBadgeHtml = '<span style="display:inline-block; padding:2px 6px; font-size:9.5px; font-weight:700; color:#58a6ff; background:rgba(88, 166, 255, 0.15); border:1px solid #58a6ff; border-radius:4px;">G-MAX TARGET</span>';
@@ -9547,6 +10286,8 @@ function renderTeamLineup(leader, team) {
       }
     } else if (p.targetName === 'Backup Carry Anchor' || p.targetName === 'Secondary Safety Anchor') {
       targetBadgeHtml = '<span style="display:inline-block; padding:2px 6px; font-size:9.5px; font-weight:700; color:#388bfd; background:rgba(56, 139, 253, 0.15); border:1px solid #388bfd; border-radius:4px;">BACKUP CARRY</span>';
+    } else if (isCardLocked) {
+      targetBadgeHtml = '<span style="display:inline-block; padding:2px 6px; font-size:9.5px; font-weight:700; color:#f59e0b; background:rgba(245, 158, 11, 0.15); border:1px solid #f59e0b; border-radius:4px;">LOCKED</span>';
     } else if (!p.isCarry && (p.level || 0) >= 100) {
       targetBadgeHtml = '<span style="display:inline-block; padding:2px 6px; font-size:9.5px; font-weight:700; color:#10b981; background:rgba(16, 185, 129, 0.15); border:1px solid #10b981; border-radius:4px;">MAXED</span>';
     } else if (p.targetName === 'Primary Trainee Partner' || p.targetName === 'Primary Trainee') {
@@ -9578,6 +10319,30 @@ function renderTeamLineup(leader, team) {
     }
 
     right.innerHTML = targetBadgeHtml;
+
+    const showTraineeLockBtn = (typeof teamRosterMode !== 'undefined' && teamRosterMode === 'TRAINING') &&
+      (typeof isGMaxChallengeModeActive !== 'function' || !isGMaxChallengeModeActive()) &&
+      !p.isCarry &&
+      Boolean(p.id);
+    if (showTraineeLockBtn && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const lockBtn = document.createElement('button');
+      lockBtn.type = 'button';
+      lockBtn.className = 'team-trainee-lock-btn';
+      lockBtn.innerHTML = isCardLocked ? '&#128274;' : '&#128275;';
+      lockBtn.title = isCardLocked
+        ? 'Locked in Training team (click to unlock)'
+        : 'Lock into Training team (stays even at Lv 100)';
+      lockBtn.style.cssText = isCardLocked
+        ? 'width:22px; height:22px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:4px; cursor:pointer; font-size:11px; border:1px solid #f59e0b; background:rgba(245, 158, 11, 0.16); color:#f59e0b; box-shadow:none !important;'
+        : 'width:22px; height:22px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:4px; cursor:pointer; font-size:11px; border:1px solid #1a283e; background:#070e1a; color:#8eaad0; box-shadow:none !important;';
+      lockBtn.addEventListener('click', (e) => {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        if (typeof toggleLockedTrainingPokemon === 'function') {
+          toggleLockedTrainingPokemon(p.id, { fromCard: true });
+        }
+      });
+      right.appendChild(lockBtn);
+    }
 
     row.appendChild(left);
     row.appendChild(right);
@@ -9636,31 +10401,38 @@ function executeTeamBuild(targetLeader, buildOptions = {}) {
     };
     const label = filterLabels[teamPoolFilter] || 'Pokemon';
 
-    // If there are no eligible trainees in the selected pool, do NOT build a team (prevents building a team with only a carry)
+    const lockedTrainingPokes = (typeof getLockedTrainingPokemonObjects === 'function')
+      ? getLockedTrainingPokemonObjects()
+      : [];
+    const lockedIdSet = new Set(lockedTrainingPokes.map(p => String(p.id)));
+
+    // If there are no eligible trainees in the selected pool (and no locked event partners), do NOT build a team
     if (filterTrainees.length === 0) {
-      if (teamResultContainer) teamResultContainer.style.display = 'block';
-      if (teamResultList) {
-        teamResultList.innerHTML = `<div style="padding:16px 10px; color:rgba(244, 238, 232, 0.7); font-size:11px; text-align:center;">No training ${label} (&lt; Lv 100) available in your collection.<br><span style="color:rgba(244, 238, 232, 0.5); font-size:10px;">Switch Candidate Pool Filter or choose <b>Maxed (Lv 100)</b> mode.</span></div>`;
+      if (lockedTrainingPokes.length === 0) {
+        if (teamResultContainer) teamResultContainer.style.display = 'block';
+        if (teamResultList) {
+          teamResultList.innerHTML = `<div style="padding:16px 10px; color:rgba(244, 238, 232, 0.7); font-size:11px; text-align:center;">No training ${label} (&lt; Lv 100) available in your collection.<br><span style="color:rgba(244, 238, 232, 0.5); font-size:10px;">Switch Candidate Pool Filter or choose <b>Maxed (Lv 100)</b> mode.</span></div>`;
+        }
+        lastRecommendedTeam = null;
+        syncTeamActionButtonsState();
+        return;
       }
-      lastRecommendedTeam = null;
-    syncTeamActionButtonsState();
-      return;
     }
 
     // 2. Pick carry defense-first from the ENTIRE collection (Carry does NOT depend on candidate pool filter):
-    // A carry must GUARANTEE the survival of the low-level trainees.
-    // First, search the ENTIRE collection for a Level 100 capable of soloing the trainer;
-    // If none can strictly solo, rank all collection Level 100s by lead-safety & survivability.
+    // Prefer non-locked Level 100s so locked event partners always occupy trainee slots cleanly.
     const collectionLvl100s = (currentCollection || []).filter(p => (p.level || 0) === 100);
+    const nonLockedLvl100s = collectionLvl100s.filter(p => !lockedIdSet.has(String(p.id)));
+    const carryLvl100Pool = nonLockedLvl100s.length > 0 ? nonLockedLvl100s : collectionLvl100s;
     const collectionHighLvls = (currentCollection || []).filter(p => (p.level || 0) >= 70);
 
     let rankedCarries = [];
-    if (collectionLvl100s.length > 0) {
-      const allSoloers = collectionLvl100s.filter(p => teamEngine.canSoloTrainer(p, targetLeader));
+    if (carryLvl100Pool.length > 0) {
+      const allSoloers = carryLvl100Pool.filter(p => teamEngine.canSoloTrainer(p, targetLeader));
       if (allSoloers.length > 0) {
         rankedCarries = teamEngine.rankCarries(allSoloers, targetLeader);
       } else {
-        rankedCarries = teamEngine.rankCarries(collectionLvl100s, targetLeader);
+        rankedCarries = teamEngine.rankCarries(carryLvl100Pool, targetLeader);
       }
     }
     if (rankedCarries.length === 0) {
@@ -9745,18 +10517,29 @@ function executeTeamBuild(targetLeader, buildOptions = {}) {
     }
 
     // 3. Trainees strictly matching the selected candidate pool filter (e.g. G-Max Only, Mega Only, etc.)
+    // Prioritize trainees whose base species differs from the Carry, but never drop valid
+    // trainees solely because they share the Carry's species (e.g. Dark Mega Sableye carrying Sableyes).
     const carryIds = new Set([carry ? carry.id : null, carry2 ? carry2.id : null].filter(Boolean));
     const carrySpeciesSet = new Set([
       carry ? teamEngine.getBaseSpecies(carry.name) : null,
       carry2 ? teamEngine.getBaseSpecies(carry2.name) : null
     ].filter(Boolean));
-    const availableMatching = filterTrainees.filter(p => !carryIds.has(p.id) && !carrySpeciesSet.has(teamEngine.getBaseSpecies(p.name)));
+    const lockedToInclude = lockedTrainingPokes
+      .filter(lp => lp && !usedIds.has(lp.id))
+      .slice(0, Math.max(0, 6 - hybridTeam.length));
+    const openTraineeSlots = Math.max(0, 6 - hybridTeam.length - lockedToInclude.length);
 
-    const rankedMatching = (typeof teamEngine.rankTraineePartners === 'function')
-      ? teamEngine.rankTraineePartners(availableMatching, targetLeader)
-      : availableMatching.map(t => ({ poke: t }));
+    const nonCarryMatching = filterTrainees.filter(p => !carryIds.has(p.id) && !lockedIdSet.has(String(p.id)));
+    const distinctSpeciesMatching = nonCarryMatching.filter(p => !carrySpeciesSet.has(teamEngine.getBaseSpecies(p.name)));
+    const sameCarrySpeciesMatching = nonCarryMatching.filter(p => carrySpeciesSet.has(teamEngine.getBaseSpecies(p.name)));
 
-    const maxTraineeSlots = Math.max(1, 6 - hybridTeam.length);
+    const rankPartnerList = (list) => (typeof teamEngine.rankTraineePartners === 'function')
+      ? teamEngine.rankTraineePartners(list, targetLeader)
+      : list.map(t => ({ poke: t }));
+
+    const rankedMatching = rankPartnerList(distinctSpeciesMatching).concat(rankPartnerList(sameCarrySpeciesMatching));
+
+    const maxTraineeSlots = Math.max(1, openTraineeSlots);
     const trainerKey = String((targetLeader && (targetLeader.npcId || targetLeader.name)) || 'DEFAULT');
     const prevCtx = candidateListsCache.lastTrainingBuiltCtx;
     const shouldAdvance = Boolean(
@@ -9786,7 +10569,7 @@ function executeTeamBuild(targetLeader, buildOptions = {}) {
       : rankedMatching;
 
     let builtTraineeCount = 0;
-    if (rotatedMatching.length > 0 && hybridTeam.length < 6) {
+    if (openTraineeSlots > 0 && rotatedMatching.length > 0 && hybridTeam.length < 6) {
       const primaryPartner = rotatedMatching[0].poke;
       usedIds.add(primaryPartner.id);
       usedSpecies.add(teamEngine.getBaseSpecies(primaryPartner.name));
@@ -9803,9 +10586,36 @@ function executeTeamBuild(targetLeader, buildOptions = {}) {
         targetName: 'Primary Trainee Partner',
         role: 'Primary Trainee Duo (Lv ' + primaryPartner.level + ')',
         score: rotatedMatching[0].score || 500,
-        isCarry: false
+        isCarry: false,
+        isLockedTrainee: false
       });
       builtTraineeCount++;
+    }
+
+    // Pin locked event partners (even maxed Lv 100) so they are always included in every match
+    for (let li = 0; li < lockedToInclude.length && hybridTeam.length < 6; li++) {
+      const lp = lockedToInclude[li];
+      if (!lp || usedIds.has(lp.id)) continue;
+      usedIds.add(lp.id);
+      usedSpecies.add(teamEngine.getBaseSpecies(lp.name));
+      const lpTypes = (typeof resolveBoxPokemonElementalTypes === 'function')
+        ? resolveBoxPokemonElementalTypes(lp)
+        : (Array.isArray(lp.types) ? lp.types : []);
+      hybridTeam.push({
+        slot: hybridTeam.length + 1,
+        id: lp.id,
+        name: lp.name,
+        variant: lp.variant,
+        level: lp.level,
+        types: lpTypes,
+        sprite: lp.sprite,
+        bestMove: teamEngine.getRosterWideBestAttack(lp, targetLeader),
+        targetName: 'Locked Event Partner',
+        role: 'Locked Partner (Lv ' + lp.level + ')',
+        score: 750,
+        isCarry: false,
+        isLockedTrainee: true
+      });
     }
 
     const otherMatching = rotatedMatching.slice(1).map(r => r.poke);
@@ -9874,9 +10684,14 @@ function executeTeamBuild(targetLeader, buildOptions = {}) {
       if (leadMember && leadMember.isAtRisk) {
         teamActionStatus.innerHTML = '<span style="color:#f87171; font-weight:600;">&#9888; Carry has elemental vulnerability - change trainer recommended.</span>';
         teamActionStatus.style.display = 'block';
+      } else if (lockedToInclude.length > 0 && builtTraineeCount === 0) {
+        teamActionStatus.textContent = `Locked event roster active (${lockedToInclude.length} locked)`;
+        teamActionStatus.style.color = '#f59e0b';
+        teamActionStatus.style.display = 'block';
       } else if (rankedMatching.length > 1) {
         const rangeEnd = Math.min(startOffset + builtTraineeCount, rankedMatching.length);
-        teamActionStatus.textContent = `Training ${startOffset + 1}-${rangeEnd}/${rankedMatching.length} (${label})`;
+        const lockSuffix = lockedToInclude.length > 0 ? ` + ${lockedToInclude.length} locked` : '';
+        teamActionStatus.textContent = `Training ${startOffset + 1}-${rangeEnd}/${rankedMatching.length} (${label})${lockSuffix}`;
         teamActionStatus.style.color = '#388bfd';
         teamActionStatus.style.display = 'block';
       } else {
@@ -10604,14 +11419,18 @@ function scheduleNextLoopBattle() {
     if (typeof startContinuousTrainingRotation === 'function' && startContinuousTrainingRotation('BUILDING_TEAM')) {
       return;
     }
-    isBattleLoopRunning = false;
-    if (teamBattleLoopCheck) teamBattleLoopCheck.checked = false;
-    updateLoopCheckboxVisual();
-    if (teamActionStatus) {
-      teamActionStatus.textContent = 'All team Pokemon reached Lv 100! Training complete.';
-      teamActionStatus.style.color = '#10b981';
+    if (typeof hasLockedTrainingEventLoopActive === 'function' && hasLockedTrainingEventLoopActive()) {
+      // Keep looping with locked event partner(s) even at Lv 100
+    } else {
+      isBattleLoopRunning = false;
+      if (teamBattleLoopCheck) teamBattleLoopCheck.checked = false;
+      updateLoopCheckboxVisual();
+      if (teamActionStatus) {
+        teamActionStatus.textContent = 'All team Pokemon reached Lv 100! Training complete.';
+        teamActionStatus.style.color = '#10b981';
+      }
+      return;
     }
-    return;
   }
 
   // G-Max Challenge goal: Complete entire challenge (evolve & advance to next eligible G-Max target when Loop is armed)
@@ -10660,14 +11479,18 @@ function scheduleNextLoopBattle() {
       if (typeof startContinuousTrainingRotation === 'function' && startContinuousTrainingRotation('BUILDING_TEAM')) {
         return;
       }
-      isBattleLoopRunning = false;
-      if (teamBattleLoopCheck) teamBattleLoopCheck.checked = false;
-      updateLoopCheckboxVisual();
-      if (teamActionStatus) {
-        teamActionStatus.textContent = 'All team Pokemon reached Lv 100! Training complete.';
-        teamActionStatus.style.color = '#10b981';
+      if (typeof hasLockedTrainingEventLoopActive === 'function' && hasLockedTrainingEventLoopActive()) {
+        // Keep looping with locked event partner(s) even at Lv 100
+      } else {
+        isBattleLoopRunning = false;
+        if (teamBattleLoopCheck) teamBattleLoopCheck.checked = false;
+        updateLoopCheckboxVisual();
+        if (teamActionStatus) {
+          teamActionStatus.textContent = 'All team Pokemon reached Lv 100! Training complete.';
+          teamActionStatus.style.color = '#10b981';
+        }
+        return;
       }
-      return;
     }
 
     if (isGMaxChallengeModeActive() && activeAiBattleData && activeAiBattleData.isGmaxChallengeComplete) {
@@ -11292,7 +12115,8 @@ function startContinuousTrainingRotation(initialStage = 'BUILDING_TEAM') {
 
   const poolKey = String(teamPoolFilter || 'ANY').toUpperCase();
   if (initialStage === 'APPLYING_TEAM') {
-    if (!Array.isArray(lastRecommendedTeam) || lastRecommendedTeam.length === 0 || !lastRecommendedTeam.some(p => p && (typeof p.level === 'number' ? p.level : 100) < 100)) {
+    const hasLockedActive = (typeof hasLockedTrainingEventLoopActive === 'function' && hasLockedTrainingEventLoopActive());
+    if (!Array.isArray(lastRecommendedTeam) || lastRecommendedTeam.length === 0 || (!hasLockedActive && !lastRecommendedTeam.some(p => p && (typeof p.level === 'number' ? p.level : 100) < 100))) {
       isBattleLoopRunning = false;
       return false;
     }
@@ -11362,6 +12186,15 @@ function startContinuousTrainingRotation(initialStage = 'BUILDING_TEAM') {
 }
 
 function clearPendingGmaxLoopRotation(reason = '', options = {}) {
+  const hadGmaxState = Boolean(
+    (typeof pendingGmaxLoopRotation !== 'undefined' && pendingGmaxLoopRotation) ||
+    (!options || !options.preserveResume) && (
+      (typeof postCaptchaGmaxResumeContext !== 'undefined' && postCaptchaGmaxResumeContext) ||
+      (typeof postCaptchaGmaxResumeTimer !== 'undefined' && postCaptchaGmaxResumeTimer) ||
+      (typeof postCaptchaGmaxVerifyTimer !== 'undefined' && postCaptchaGmaxVerifyTimer) ||
+      (typeof lastActiveAutomationMode !== 'undefined' && lastActiveAutomationMode === 'GMAX_CHALLENGE')
+    )
+  );
   if (typeof pendingGmaxLoopRotation !== 'undefined' && pendingGmaxLoopRotation) {
     if (pendingGmaxLoopRotation.timerId) {
       clearTimeout(pendingGmaxLoopRotation.timerId);
@@ -11393,7 +12226,7 @@ function clearPendingGmaxLoopRotation(reason = '', options = {}) {
       if (typeof lastActiveAutomationModeUpdatedAt !== 'undefined') lastActiveAutomationModeUpdatedAt = 0;
     }
   }
-  if (reason && typeof backendLog === 'function') {
+  if (hadGmaxState && reason && typeof backendLog === 'function') {
     backendLog('GMAX_LOOP', reason);
   }
 }
@@ -13322,6 +14155,7 @@ function openCatchLogPanel() {
     delugeView.style.flex = '3';
     delugeView.style.pointerEvents = 'auto';
   }
+  syncDockedWorkspaceRail('catch');
   renderCatchLogUI();
   try {
     if (delugeView && typeof delugeView.send === 'function') {
@@ -13344,6 +14178,7 @@ function closeCatchLogPanel() {
       delugeView.style.pointerEvents = 'auto';
     }
   }
+  syncDockedWorkspaceRail(getActiveDockedPanelKey());
 }
 
 function toggleCatchLogPanel() {
@@ -13443,6 +14278,7 @@ function openAiAssistantPanel() {
     delugeView.style.pointerEvents = 'auto';
   }
   if (aiAssistantTopBtn) aiAssistantTopBtn.classList.add('btn-accent');
+  syncDockedWorkspaceRail('evo');
   if (delugeView && typeof delugeView.send === 'function') {
     delugeView.send('check-evolve-card');
   }
@@ -13465,6 +14301,7 @@ function closeAiAssistantPanel() {
     }
   }
   if (aiAssistantTopBtn) aiAssistantTopBtn.classList.remove('btn-accent');
+  syncDockedWorkspaceRail(getActiveDockedPanelKey());
 }
 
 function toggleAiAssistantPanel() {
@@ -13570,6 +14407,15 @@ function computeAiBattleActionConfig(battleData, collection) {
   }
   battleData.currentMatchItemCount = currentMatchItemCount;
   battleData.lastTurnUsedItem = (lastTurnActionType === 'use-battle-item');
+  if (!Array.isArray(battleData.matchAttackedNames) && typeof currentMatchAttackedPokemon !== 'undefined' && currentMatchAttackedPokemon) {
+    battleData.matchAttackedNames = Array.from(currentMatchAttackedPokemon);
+  }
+  if (!Array.isArray(battleData.lockedTrainingIds) && typeof getLockedTrainingIds === 'function') {
+    battleData.lockedTrainingIds = getLockedTrainingIds();
+  }
+  if (battleData.isTrainingRosterMode === undefined && typeof teamBattleMode !== 'undefined' && typeof teamRosterMode !== 'undefined') {
+    battleData.isTrainingRosterMode = Boolean(teamBattleMode === 'NPC' && teamRosterMode === 'TRAINING');
+  }
   const analysis = aiAssistant ? aiAssistant.analyzeBattle(battleData, collection) : null;
   if (!analysis || analysis.status === 'IDLE') return null;
 
@@ -13673,8 +14519,14 @@ function computeAiBattleActionConfig(battleData, collection) {
   // Only render Continue or Skip Selection if the corresponding buttons are ACTUALLY visible in the DOM
   // and we do not need to select a post-faint replacement from bench radios
   if ((analysis.hasContinueBtn || analysis.hasSkipSelectionBtn) && !needsPostFaintBenchSelect) {
+    const needsLockedHandoffOnContinue = Boolean(
+      isTrainingOnlyMode &&
+      analysis.shouldHandOffFromCurrentBattler &&
+      analysis.hasContinueBtn
+    );
     const shouldRelayBetweenKOs = Boolean(
       isTrainingOnlyMode &&
+      !needsLockedHandoffOnContinue &&
       !analysis.isCarryDefeated &&
       isBattlerAlive &&
       activeBattlerLvl >= 85 &&
@@ -13701,7 +14553,8 @@ function computeAiBattleActionConfig(battleData, collection) {
     const useSkipSelection = Boolean(
       isBattlerAlive &&
       analysis.hasSkipSelectionBtn &&
-      (isTrainingOnlyMode || analysis.shouldSkipPokemonSelection)
+      !needsLockedHandoffOnContinue &&
+      ((isTrainingOnlyMode && !analysis.shouldHandOffFromCurrentBattler) || analysis.shouldSkipPokemonSelection)
     );
     const label = useSkipSelection
       ? 'Skip Selection & Continue'
@@ -13749,9 +14602,38 @@ function computeAiBattleActionConfig(battleData, collection) {
         analysis.activeBattler &&
         justSwitchedActivePokemon.has(analysis.activeBattler.name.toLowerCase())
       );
+      const shouldLockedHandoffSwitch = Boolean(
+        isTrainingOnlyMode &&
+        !analysis.isCarryDefeated &&
+        !analysis.activeIsLockedAwaitingAttack &&
+        analysis.shouldHandOffFromCurrentBattler &&
+        analysis.handoffTargetName &&
+        analysis.hasSwitchBtn &&
+        analysis.hasBenchRadios &&
+        currentMatchSwitchCount < 6 &&
+        !isRecentlySwitchedIn
+      );
+
+      if (shouldLockedHandoffSwitch) {
+        const shortTarget = formatCompactBattleName(analysis.handoffTargetName);
+        const handoffLabel = (analysis.unattackedLockedCount > 0)
+          ? `Switch to ${escapeHtml(shortTarget)} (Locked Attack)`
+          : `Switch to ${escapeHtml(shortTarget)} (Carry Takeover)`;
+        return {
+          labelHtml: `&#8635; <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${handoffLabel}</span>`,
+          hudText: `Switch: ${shortTarget}`,
+          disabled: false,
+          btnClass: 'btn btn-accent',
+          action: () => {
+            executeAiBattleAction('switch-pokemon', { pokemonName: analysis.handoffTargetName, autoStart: true, isSwitch: true });
+          }
+        };
+      }
+
       const shouldMidBattleSwitch = Boolean(
         isTrainingOnlyMode &&
         !analysis.isCarryDefeated &&
+        !analysis.activeIsLockedAwaitingAttack &&
         (activeBattlerLvl >= 85 || analysis.isHighLevelTrainee) &&
         (hasDefeatedAtLeastOneOpp || activeBattlerLvl >= 100) &&
         relayTargetTrainees.length > 0 &&
@@ -13777,6 +14659,7 @@ function computeAiBattleActionConfig(battleData, collection) {
 
       const shouldTacticalCounterSwitch = Boolean(
         !isTrainingOnlyMode &&
+        !analysis.activeIsLockedAwaitingAttack &&
         analysis.shouldSwitchToCounter &&
         analysis.switchCounterName &&
         analysis.hasSwitchBtn &&
@@ -14403,6 +15286,24 @@ function executeAiBattleAction(action, payload) {
   } else if (action === 'execute-battle-move') {
     justSwitchedActivePokemon.clear();
     lastTurnActionType = 'execute-battle-move';
+    pendingAttackBattlerKeys = [];
+    const atkAct = (activeAiBattleData && activeAiBattleData.userActivePokemon) ? activeAiBattleData.userActivePokemon : null;
+    if (atkAct && atkAct.name) {
+      const atkLow = String(atkAct.name).toLowerCase().trim();
+      if (atkLow) pendingAttackBattlerKeys.push(atkLow);
+      const ut = (activeAiBattleData && Array.isArray(activeAiBattleData.userTeam)) ? activeAiBattleData.userTeam : [];
+      const matched = (typeof matchesTeamEntryName === 'function')
+        ? (ut.find(m => m && matchesTeamEntryName(atkAct, m) && (!atkAct.level || !m.level || m.level === atkAct.level)) || ut.find(m => m && matchesTeamEntryName(atkAct, m)))
+        : ut.find(m => m && m.name && m.name.toLowerCase().trim() === atkLow);
+      if (matched) {
+        if (matched.name) pendingAttackBattlerKeys.push(String(matched.name).toLowerCase().trim());
+        if (matched.id !== undefined && matched.id !== null && matched.index !== undefined) {
+          pendingAttackBattlerKeys.push((String(matched.id) + ':' + matched.index).toLowerCase());
+        } else if (matched.index !== undefined && matched.name) {
+          pendingAttackBattlerKeys.push((String(matched.name) + ':' + matched.index).toLowerCase());
+        }
+      }
+    }
   } else if (action === 'use-battle-item') {
     justSwitchedActivePokemon.clear();
     currentMatchItemCount++;
@@ -14650,6 +15551,9 @@ if (evoFilterAllBtn) {
 if (evoFilterBlockedBtn) {
   evoFilterBlockedBtn.addEventListener('click', () => setEvoFilter('BLOCKED'));
 }
+if (evoFilterDupesBtn) {
+  evoFilterDupesBtn.addEventListener('click', () => setEvoFilter('DUPES'));
+}
 let evoSearchDebounceTimer = null;
 if (evoSearchInput) {
   evoSearchInput.addEventListener('input', (e) => {
@@ -14659,6 +15563,19 @@ if (evoSearchInput) {
       evoSearchDebounceTimer = null;
       renderEvolutionDecisionMakerUI({ reuseCache: true });
     }, 120);
+  });
+  evoSearchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && evoSearchInput.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      evoSearchInput.value = '';
+      currentEvoSearch = '';
+      if (evoSearchDebounceTimer) {
+        clearTimeout(evoSearchDebounceTimer);
+        evoSearchDebounceTimer = null;
+      }
+      renderEvolutionDecisionMakerUI({ reuseCache: true });
+    }
   });
 }
 if (refreshEvoBoxBtn) {
@@ -15474,7 +16391,7 @@ function restorePreCaptchaBattlePrefs() {
       teamBattleAutoLabel.style.color = '#58a6ff';
     }
   }
-  const trainingDone = Boolean(!isGMaxChallengeModeActive() && typeof areAllTeamPokemonLevel100 === 'function' && areAllTeamPokemonLevel100());
+  const trainingDone = Boolean(!isGMaxChallengeModeActive() && typeof areAllTeamPokemonLevel100 === 'function' && areAllTeamPokemonLevel100() && !(typeof hasLockedTrainingEventLoopActive === 'function' && hasLockedTrainingEventLoopActive()));
   if (teamBattleLoopCheck && teamBattleAutoCheck && teamBattleAutoCheck.checked && saved.loopChecked && !trainingDone) {
     teamBattleLoopCheck.disabled = false;
     teamBattleLoopCheck.checked = true;
@@ -15591,7 +16508,7 @@ function silenceCaptchaAlarm() {
         teamBattleAutoLabel.style.color = '#58a6ff';
       }
       const needsLoopRestore = Boolean((savedTrainCtx && savedTrainCtx.needsBattleNow) || (savedGmaxCtx && savedGmaxCtx.needsLoop));
-      const trainingDoneNow = Boolean(!isGMaxChallengeModeActive() && typeof areAllTeamPokemonLevel100 === 'function' && areAllTeamPokemonLevel100());
+      const trainingDoneNow = Boolean(!isGMaxChallengeModeActive() && typeof areAllTeamPokemonLevel100 === 'function' && areAllTeamPokemonLevel100() && !(typeof hasLockedTrainingEventLoopActive === 'function' && hasLockedTrainingEventLoopActive()));
       if (teamBattleLoopCheck && needsLoopRestore && !trainingDoneNow) {
         teamBattleLoopCheck.disabled = false;
         teamBattleLoopCheck.checked = true;
@@ -16048,46 +16965,108 @@ function updateSafetyTelemetryUI() {
       safetyStatNextMapRotation.style.color = '#38bdf8';
     }
   }
+
+  // 6. Mirror live telemetry into docked Safety & Anti-Ban panel
+  if (safetyPanelStepsMirror && safetyStatTodaySteps) {
+    safetyPanelStepsMirror.textContent = safetyStatTodaySteps.textContent;
+    safetyPanelStepsMirror.style.color = safetyStatTodaySteps.style.color || '#e0ecfa';
+  }
+  if (safetyPanelCatchesMirror && safetyStatTodayCatches) {
+    safetyPanelCatchesMirror.textContent = safetyStatTodayCatches.textContent;
+    safetyPanelCatchesMirror.style.color = safetyStatTodayCatches.style.color || '#e0ecfa';
+  }
+  if (safetyPanelBreakMirror && safetyStatNextBreak) {
+    safetyPanelBreakMirror.textContent = safetyStatNextBreak.textContent;
+    safetyPanelBreakMirror.style.color = safetyStatNextBreak.style.color || '#388bfd';
+  }
+  if (safetyPanelStopMirror && safetyStatAutoStop) {
+    safetyPanelStopMirror.textContent = safetyStatAutoStop.textContent;
+    safetyPanelStopMirror.style.color = safetyStatAutoStop.style.color || '#8eaad0';
+  }
 }
 
 function openSafetySettingsPanel() {
-  if (navDropdown && navDropdown.classList.contains('hidden')) {
-    openNavDropdown();
+  if (!safetySettingsModal) return;
+  if (teamBuilderModal) {
+    teamBuilderModal.style.display = 'none';
+    if (teamBuilderBtn) teamBuilderBtn.classList.remove('btn-accent');
+    updateTeamBuilderBadge(false);
   }
-  const safetyContent = document.getElementById('navGroupSafety');
-  const safetyHeader = document.querySelector('[data-target="navGroupSafety"]');
-  if (safetyContent && (safetyContent.classList.contains('collapsed') || safetyContent.style.display === 'none')) {
-    safetyContent.classList.remove('collapsed');
-    safetyContent.style.display = 'flex';
-    if (safetyHeader) {
-      safetyHeader.setAttribute('aria-expanded', 'true');
-      const arrow = safetyHeader.querySelector('.nav-group-arrow');
-      if (arrow) arrow.innerHTML = '&#9662;';
-    }
+  if (adsInspectorModal) adsInspectorModal.style.display = 'none';
+  if (catchLogModal) catchLogModal.style.display = 'none';
+  if (aiAssistantModal) {
+    aiAssistantModal.style.display = 'none';
+    if (aiAssistantTopBtn) aiAssistantTopBtn.classList.remove('btn-accent');
   }
-  if (safetySettingsModal) safetySettingsModal.style.display = 'none';
-  if (safetySettingsTopBtn) safetySettingsTopBtn.classList.remove('btn-accent');
+  safetySettingsModal.style.display = 'flex';
+  if (delugeView) {
+    delugeView.classList.remove('full-width');
+    delugeView.style.width = '75%';
+    delugeView.style.flex = '3';
+    delugeView.style.pointerEvents = 'auto';
+  }
+  if (safetySettingsTopBtn) safetySettingsTopBtn.classList.add('btn-accent');
   loadSafetySettingsIntoUI();
+  updateSafetyTelemetryUI();
+  syncDockedWorkspaceRail('safety');
 }
 
 function closeSafetySettingsPanel() {
-  if (safetySettingsModal) safetySettingsModal.style.display = 'none';
+  if (!safetySettingsModal) return;
+  safetySettingsModal.style.display = 'none';
+  if ((!teamBuilderModal || teamBuilderModal.style.display !== 'flex') &&
+      (!adsInspectorModal || adsInspectorModal.style.display !== 'flex') &&
+      (!catchLogModal || catchLogModal.style.display !== 'flex') &&
+      (!aiAssistantModal || aiAssistantModal.style.display !== 'flex')) {
+    if (delugeView) {
+      delugeView.classList.add('full-width');
+      delugeView.style.width = '100%';
+      delugeView.style.flex = '1';
+      delugeView.style.pointerEvents = 'auto';
+    }
+  }
   if (safetySettingsTopBtn) safetySettingsTopBtn.classList.remove('btn-accent');
+  syncDockedWorkspaceRail(getActiveDockedPanelKey());
 }
 
 function toggleSafetySettingsPanel() {
-  if (navDropdown && !navDropdown.classList.contains('hidden')) {
-    closeNavDropdown();
+  if (safetySettingsModal && safetySettingsModal.style.display === 'flex') {
+    closeSafetySettingsPanel();
   } else {
     openSafetySettingsPanel();
   }
 }
 
+document.querySelectorAll('.dock-rail-tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const key = tab.getAttribute('data-dock-panel') || (tab.dataset && tab.dataset.dockPanel) || 'team';
+    openDockedPanelByKey(key);
+  });
+});
+
+if (dockToggleBtn) {
+  dockToggleBtn.addEventListener('click', () => {
+    const activeKey = getActiveDockedPanelKey();
+    if (activeKey === 'team') closeTeamBuilderPanel();
+    else if (activeKey === 'evo') closeAiAssistantPanel();
+    else if (activeKey === 'catch') closeCatchLogPanel();
+    else if (activeKey === 'safety') closeSafetySettingsPanel();
+    else if (activeKey === 'ads') closeAdsInspectorPanel();
+    else openDockedPanelByKey(lastActiveDockedPanel || 'team');
+  });
+}
+
+[toolbarAutoStopPill, toolbarNextBreakPill, toolbarStepsPill].forEach((pillEl) => {
+  if (pillEl) {
+    pillEl.addEventListener('click', toggleSafetySettingsPanel);
+  }
+});
+
 if (safetySettingsTopBtn) safetySettingsTopBtn.addEventListener('click', toggleSafetySettingsPanel);
 if (safetySettingsMenuBtn) {
   safetySettingsMenuBtn.addEventListener('click', () => {
     closeNavDropdown();
-    toggleSafetySettingsPanel();
+    openSafetySettingsPanel();
   });
 }
 if (closeSafetySettingsBtn) closeSafetySettingsBtn.addEventListener('click', closeSafetySettingsPanel);

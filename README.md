@@ -1,239 +1,105 @@
-# DelugeRPG Stealth Client & Hunter
+# DelugeRPG Stealth Client v2.0
 
-[![Release](https://img.shields.io/badge/release-v1.4.5--stable-blue.svg)](https://github.com/mclards/delugeRPG/releases/tag/v1.4.5-stable)
+[![Version](https://img.shields.io/badge/version-v2.0.0-blue.svg)](https://github.com/mclards/delugeRPG/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-brightgreen.svg)](https://github.com/mclards/delugeRPG)
-[![Engine](https://img.shields.io/badge/engine-Chromium%20142%20%7C%20Electron%2039-orange.svg)](https://github.com/mclards/delugeRPG)
+[![Engine](https://img.shields.io/badge/engine-Electron%2038%20%7C%20Chromium%20142-orange.svg)](https://github.com/mclards/delugeRPG)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)
 
-A hardened, standalone desktop gaming client and companion userscript for **DelugeRPG**. Designed for automated encounter scanning, intelligent target hunting, obstacle-aware map roaming, and humanized stealth behavior with anti-detection hardening.
+Standalone hardened desktop client for **DelugeRPG**. Version 2.0 introduces a unified 5-tab docked workspace rail (`Team | Evo | Catch | Safety | Ads`), a dedicated scrollable Safety & Anti-Ban Limits panel, clickable toolbar telemetry pills, 1-click dock collapse/restore, keyboard submission flows, and a compact navigation menu.
 
 ---
 
-## Table of Contents
+## What's New in v2.0.0
 
-- [Features](#features)
-  - [1. Hardened Desktop Architecture](#1-hardened-desktop-architecture)
-  - [2. Intelligent Target Hunting & Filtering](#2-intelligent-target-hunting--filtering)
-  - [3. Humanized Stealth Roaming](#3-humanized-stealth-roaming)
-  - [4. Seamless Form Typing & Input Handling](#4-seamless-form-typing--input-handling)
-  - [5. Security Challenge & Captcha Guard](#5-security-challenge--captcha-guard)
-- [Quick Start & Installation](#quick-start--installation)
-  - [Option A: Standalone Executable (Recommended)](#option-a-standalone-executable-recommended)
-  - [Option B: Run from Source (Development)](#option-b-run-from-source-development)
-  - [Option C: Tampermonkey Userscript](#option-c-tampermonkey-userscript)
-- [Controls & Shortcuts](#controls--shortcuts)
-- [Configuration Reference](#configuration-reference)
-- [Project Architecture](#project-architecture)
-- [Verification & Test Suites](#verification--test-suites)
-- [License](#license)
-
----
-
-## Features
-
-### 1. Hardened Desktop Architecture
-- **Genuine Chrome Engine:** Full Chromium 142 User-Agent and Client Hints spoofing with native automation flags (`navigator.webdriver`) cleanly suppressed.
-- **Network Privacy & SOCKS5:** Configurable proxy routing (SOCKS5/HTTP) with WebRTC leak prevention.
-- **Session Isolation:** Runs inside a dedicated partition (`persist:delugerpg`) with a 1-click Clean Slate storage wipe.
-- **In-DOM Dark Theme Modals:** All settings and confirmations use in-DOM modal dialogs, preventing Windows OS from detaching keyboard focus.
-
-### 2. Intelligent Target Hunting & Filtering
-- **6 Target Presets:**
-  - `All Targets`: Captures Legendaries, Megas, and all checked variants.
-  - `Legendaries Only`: Classic Legendaries, Ultra Beasts, and Paradox Pokemon.
-  - `Megas & Rare`: Focuses on Mega Evolution lines and rare species.
-  - `Variants Only`: Halts solely for active sprite variants.
-  - `Legend + Megas`: Targets both Legendaries and Mega lines while ignoring standard variants.
-  - `Custom`: Fully customizable whitelist and blacklist keywords.
-- **10 Sprite Variants:** Filter by Normal, Shiny, Metallic, Ghostly, Dark, Shadow, Mirage, Chrome, Negative, and Retro. Unchecking Normal strictly skips normal species.
-- **Common Pokemon Exclusion:** Species like Swablu, Rattata, and Chinchou are strictly ignored when species tiers are active, even if they appear with special variants.
-- **Level Filters:** Filter encounters by minimum, maximum, or exact level with target-only or global scoping.
-
-### 3. Humanized Stealth Roaming
-- **4 Walking Patterns:**
-  - `Wander`: Multi-directional natural exploration.
-  - `Horizontal Line`: Left-to-right pacing with boundary reversal.
-  - `Vertical Line`: Up-and-down pacing with boundary reversal.
-  - `Square Patrol`: Closed rectangular survey loop.
-- **Obstacle & Collision Evasion:** Detects wall obstacles and turns 90 degrees or reverses 180 degrees into open corridors.
-- **Humanized Timing:** Jitter delays, micro-breaks, and idle pauses to mimic human playtime patterns.
-- **Outside-Map Auto-Pause:** Automatically halts movement when navigating outside `/map` (PokeMart, PC, Profile, Battles).
-
-### 4. Seamless Form Typing & Input Handling
-- **Zero Input Interference:** Full physical keyboard input support inside PokeMart item quantity boxes, chat messages, and search fields.
-- **No Focus Stealing:** Automatic suspension of movement and hotkeys whenever an input or textarea element is focused inside the game view.
-
-### 5. Security Challenge & Captcha Guard
-- **Captcha (/unlock) Detection:** Immediate emergency halt upon reaching DelugeRPG security challenges.
-- **Audio Chime & Desktop Notification:** Alerts the player with a non-blocking audio chime and desktop notification so captchas can be solved manually with zero account risk.
+- **Unified 5-Tab Dock Rail:** Switch instantaneously between Team Builder, Evolution & Moves, Auto-Catch Log, Safety & Limits, and Ads Inspector from the top rail of any docked 1/4 panel.
+- **Dedicated Safety & Anti-Ban Panel:** All 6 safety configuration cards (Session Auto-Stop, Movement Speed, Random Map Rotation, Forced Rest Breaks, Daily Safe Ceilings, Anti-Bot Emergency) now live inside a clean, scrollable 1/4 docked panel with a live 2x2 telemetry mirror and pinned footer.
+- **Clickable Toolbar Telemetry Pills:** `AUTO-STOP`, `NEXT BREAK`, and `STEPS` pills toggle the Safety & Limits panel on click; `CATCHES / MB` toggles the Auto-Catch Log panel.
+- **1-Click Dock Collapse:** Toolbar dock toggle button collapses or restores the last active side panel cleanly between 75/25 split view and 100% full game view.
+- **Cleaner Panel Layouts:**
+  - Compact 2-column `Candidate Pool` + `Maxed / Training` row inside Team Builder.
+  - Pinned `Active Decision` card above the unified Box Explorer inside Evolution & Moves.
+  - Streamlined navigation menu with 2-column quick dock launchers and an active preset chip (`#navPresetChip`).
+- **Faster Keyboard Flows:** `Enter` submits Account Credentials, Proxy Configuration, and PvP Scout inputs; `Escape` clears non-empty Evolution search text before collapsing the panel.
+- **Portable & Self-Healing Launcher:** `start_client.js` (wired to root and client `package.json` and `launch_desktop_client.bat`) strips `ELECTRON_RUN_AS_NODE`, resolves local or global Electron, validates all 11 client scripts, and auto-repairs corrupt files from verified cache.
+- **Duplicates List GUI & Evolution Duplicate Firewall:** Dedicated `Dupes` tab in Evolution & Moves with canonical grouping (`KEEP` / `EXTRA`), `Locate` webview navigation, hidden `#DModal` / `poketoevolve` duplicate firewall, regional parity, Google Vignette bounce recovery, and 2,500-Pokemon box cap.
+- **Unified Scan Box Hardening:** Full-box scan completeness guard with multi-page retries, CAPTCHA abort protection, 45s stall watchdog, and unconditional full-app counter sync across Team Builder and all 5 Evolution tabs.
+- **Per-Tier Elemental Types Filtering:** Independent 18-type filter grids for Legendaries & Special, Mega / G-Max / Starters, Pseudo-Legendaries, and Wild / Custom Species tiers.
+- **Training Mode Trainee Lock & Event Partner Loop:** Right-side Lock toggle button on trainee cards, Training-only box Elemental Type picker (`#trainingLockBar`) supporting maxed Lv 100 partners, same-carry-species trainee retention, guaranteed locked-partner mandatory attack involvement (even when moves are ineffective / 0x) followed by trainee EXP and True Carry sweep, plus clean deduplicated logging.
 
 ---
 
-## Quick Start & Installation
+## Core Modules
 
-### Option A: Standalone Executable (Recommended)
+- **Team Builder (`team_engine.js`):** Counter-team optimization across 449 trainers (regional Gym Leagues, trainer tiers, Favorites, G-Max Challenge, Live PvP & Player Scout), Maxed and Training modes, Auto & Loop battle automation with forfeit confirmation stabilization, and CAPTCHA resume protection.
+- **Evolution & Moves (`evolution_engine.js`, `evolution_ui.js`):** Box-wide evolution uniqueness tracking, Mega/G-Max detection, moveset analysis, and single-click Auto evolution cycles.
+- **Auto-Catch & Smart Filters (`targets.js`, `game-preload.js`):** Presets, species tiers (Classic Legendary, Ultra Beast, Paradox, Pseudo-Legendary, Mega, G-Max, Starters), 10 sprite variants, 18 types, blacklist/whitelist, level filtering, duplicate avoidance, and Smart Ball routing.
+- **Safety & Anti-Ban Engine (`app.js`):** Randomized session auto-stop, movement speed ranges, allowed-zone map rotation, forced rest breaks, daily step/catch ceilings, and continuous CAPTCHA alarm siren.
+- **Ads Inspector & Updater (`app_updater.js`):** Cosmetic ad collapsing telemetry feed and in-app GitHub release update checker with progress modal.
 
-Pre-built Windows binaries are available on the [Releases Page](https://github.com/mclards/delugeRPG/releases):
+---
 
-1. **Setup Installer:** Download `DelugeRPG.Stealth.Client.Setup.1.4.5.exe` and run the installer.
-2. **Portable Edition:** Download `DelugeRPG.Stealth.Client.1.4.5.exe` for a standalone single executable that requires no installation.
+## Quick Start
 
-### Option B: Run from Source (Development)
-
-**Prerequisites:** [Node.js](https://nodejs.org/) (v18 or higher) and npm.
-
-```bash
-# 1. Clone repository
-git clone https://github.com/mclards/delugeRPG.git
-cd delugeRPG/desktop-client
-
-# 2. Install dependencies
+### Run from Source
+```powershell
+cd desktop-client
 npm install
-
-# 3. Start development client
 npm start
 ```
 
-To build a fresh installer and portable `.exe`:
-```bash
-npm run dist
-```
-The compiled binaries will be output to `desktop-client/dist/`.
+Or run `launch_desktop_client.bat` from the repository root on Windows.
 
-### Option C: Tampermonkey Userscript
-
-If you prefer playing directly in Google Chrome or Microsoft Edge:
-1. Install the [Tampermonkey extension](https://www.tampermonkey.net/).
-2. Create a new userscript and paste the contents of [`pokefinder.user.js`](pokefinder.user.js).
-3. Open `https://www.delugerpg.com/map` to begin.
+### Keyboard Shortcuts
+| Shortcut | Action |
+| :--- | :--- |
+| `Space` / `F2` | Start or Pause map hunting (ignored while typing) |
+| `Ctrl` + `+` / `-` / `0` | Zoom in, zoom out, or reset zoom |
+| `Enter` | Submit Account, Proxy, Wipe confirmation, or PvP Scout inputs |
+| `Escape` | Clear Evolution search (when focused & non-empty), close modal, or collapse panel |
 
 ---
 
-## Controls & Shortcuts
-
-| Action | Control / Shortcut | Description |
-| :--- | :--- | :--- |
-| **Play / Pause Hunting** | `Spacebar` or `F2` | Toggles automatic roaming on and off (disabled when typing). |
-| **Zoom In** | `Ctrl` + `+` or `Ctrl` + `Wheel Up` | Increases game viewport zoom (up to 250%). |
-| **Zoom Out** | `Ctrl` + `-` or `Ctrl` + `Wheel Down` | Decreases game viewport zoom (down to 50%). |
-| **Reset Zoom** | `Ctrl` + `0` | Resets zoom to default (70%). |
-| **Target Filter Modal** | Toolbar `Targets` Button | Opens species presets, variant toggles, and level filters. |
-| **Sound Toggle** | Toolbar Speaker Icon | Toggles audio chimes on target find and captcha alerts. |
-| **Quick Nav Menu** | Toolbar `DelugeRPG` Dropdown | Direct shortcuts to Maps, PokeMart, PC Boxes, Gyms, and Live Battles. |
-| **Clean Slate** | Toolbar `Clean Slate` Button | Wipes all session cookies and cache to reset account identity. |
-| **Proxy Settings** | Toolbar `Network` Button | Configures SOCKS5 or HTTP proxy with live IP detection. |
-
----
-
-## Configuration Reference
-
-Settings are persisted in `desktop-client/config.json`:
-
-```json
-{
-  "network": {
-    "useProxy": false,
-    "proxyRules": "",
-    "proxyBypass": "<local>"
-  },
-  "dummyAccount": {
-    "username": "",
-    "password": "",
-    "autoLogin": false
-  },
-  "settings": {
-    "autoCatch": false,
-    "findLegendaries": true,
-    "legendaryClassic": true,
-    "legendaryUltraBeasts": true,
-    "legendaryParadox": true,
-    "findMegasAndGigantamax": false,
-    "findAnySpecialVariant": true,
-    "selectedVariants": [
-      "Shiny", "Chrome", "Retro", "Metallic", "Shadow", "Ghostly", "Dark", "Mirage", "Negative"
-    ],
-    "customTargetList": "",
-    "blacklistList": "",
-    "enableLevelFilter": false,
-    "levelFilterMode": "min",
-    "levelFilterValue": 12,
-    "levelFilterScope": "targets",
-    "profile": "flagged_network_stealth",
-    "walkMode": "wander",
-    "targetPreset": "legendaries",
-    "stepsPerDirection": 5,
-    "baseDelay": 2100,
-    "jitter": 550,
-    "minSafetyFloor": 1700,
-    "enableMicroBreaks": true,
-    "enableIdlePauses": true,
-    "soundAlert": true,
-    "autoPauseOnTarget": true,
-    "enableVariantFilter": true,
-    "zoomFactor": 0.7
-  }
-}
-```
-
----
-
-## Project Architecture
+## Project Layout
 
 ```text
 delugeRPG/
-|-- databases/               # Reference databases & compilers
-|   |-- skills_database.json # Complete move/attack database (941 skills)
-|   |-- trainers_database.json # Trainer rosters database (318 trainers)
-|   |-- type_chart_database.json # Gen 9 type effectiveness matrix
-|   \-- README.md            # Database documentation & compiler guides
-|-- desktop-client/          # Standalone Electron Stealth Client
-|   |-- assets/              # Icons and client artwork
-|   |-- app.html             # Host client UI layout, docked toolbars & panels
-|   |-- app.js               # Host controller, roaming cadence, and zoom dispatch
-|   |-- game-preload.js      # Guest webview injection: target scanner and input guards
-|   |-- main.js              # Electron main process, anti-detection flags, session hardening
-|   |-- team_engine.js       # Matchup counter calculator & automated roster optimizer
-|   |-- ai_agent_bridge.js   # Live AI battle assistant & tactical recommendation bridge
-|   |-- evolution_engine.js  # Evolution branch analysis & moveset recommendations
-|   |-- targets.js           # Target lists: Legendaries, Megas, Paradox, and Forms
-|   |-- config.json          # Persistent configuration file
-|   |-- package.json         # Electron and build scripts
-|   |-- test_deep_verification.js # Full deep verification suite (115 tests, 9 pipelines)
-|   \-- test_client.js       # Client core test suite
-|-- docs/                    # Security audits, release notes & reference assets
-|   |-- AUDIT_REPORT.md      # Comprehensive anti-cheat audit report
-|   |-- AUDIT_VERIFICATION.md# Verification report
-|   |-- RELEASE_NOTES.md     # Consolidated release history & changelog
-|   |-- reference-targets/   # Target reference images
-|   \-- screenshots/         # Captured encounter screenshots
-|-- tests/                   # 27 automated unit and integration test suites
-|   |-- test_settings_and_legendary_safety.js
-|   |-- test_zoom_integration.js
-|   \-- ...
-|-- pokefinder.user.js       # Standalone Tampermonkey userscript edition
-|-- launch.bat               # Windows quick-launch launcher
-\-- launch_desktop_client.bat# Direct Electron client launcher
+|-- databases/               # Reference move, trainer, and type chart databases
+|-- desktop-client/          # Standalone Electron v2.0.0 desktop client
+|   |-- main.js              # Main process, session hardening, IPC & updater hooks
+|   |-- app.html             # Flat zero-glow v2.0.0 UI & unified 5-tab dock rail
+|   |-- app.js               # Host controller, automation, safety & panel rail
+|   |-- evolution_ui.js      # Evolution & Moves docked panel UI controller
+|   |-- roaming_telemetry_ui.js # Roaming HUD telemetry bindings
+|   |-- game-preload.js      # Isolated webview automation, scanner & ad hiding
+|   |-- team_engine.js       # Counter-team & G-Max/Training optimizer
+|   |-- evolution_engine.js  # Evolution & moveset recommendation engine
+|   |-- ai_agent_bridge.js   # Live tactical combat bridge
+|   |-- app_updater.js       # GitHub Release updater
+|   |-- targets.js           # Species tier & variant definitions
+|   |-- maps_catalog.js      # Official DelugeRPG map zones catalog
+|   |-- config.json          # Local persistent settings
+|   |-- package.json         # Version 2.0.0 & electron-builder config
+|   \-- test_*.js            # Automated verification suites
+|-- docs/                    # Audits, release notes & reference assets
+|-- tests/                   # Additional unit & integration tests
+|-- pokefinder.user.js       # Standalone Tampermonkey userscript
+\-- launch_desktop_client.bat # Portable Windows launcher
 ```
 
 ---
 
-## Verification & Test Suites
+## Verification Suites
 
-The repository contains comprehensive automated test suites verifying navigation cadence, obstacle evasion, target priority, settings persistence, and 7-bit ASCII compliance:
-
-```bash
-# Run desktop client tests
-node desktop-client/test_duplicate_and_catch.js
-node desktop-client/test_client.js
-
-# Run userscript and movement tests
-node tests/test_settings_and_legendary_safety.js
-node tests/test_zoom_integration.js
+```powershell
+cd desktop-client
+node test_duplicate_and_catch.js
+node test_deep_verification.js
 ```
+
+All code, markup, JSON databases, and docs adhere to strict 7-bit clean ASCII encoding.
 
 ---
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
-DelugeRPG is the property of its respective owners. This tool is intended for personal automation and development testing.
+Released under the [MIT License](LICENSE).

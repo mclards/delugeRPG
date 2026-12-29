@@ -789,6 +789,7 @@ function handleLiveBattleOpponents(data) {
   );
   if (prevWasPostBattle && !isPostBattle && (data.isPreparationScreen || data.isInActiveBattle)) {
     if (typeof currentMatchParticipants !== 'undefined') currentMatchParticipants.clear();
+    if (typeof currentMatchAttackedPokemon !== 'undefined' && currentMatchAttackedPokemon) currentMatchAttackedPokemon.clear();
     if (matchFaintedSet) matchFaintedSet.clear();
     if (typeof currentMatchCarryDefeated !== 'undefined') currentMatchCarryDefeated = false;
     if (typeof currentMatchPostCarryDeployed !== 'undefined' && currentMatchPostCarryDeployed) currentMatchPostCarryDeployed.clear();
@@ -839,6 +840,7 @@ function handleLiveBattleOpponents(data) {
           ? (rec.variant + ' ' + rec.name)
           : rec.name;
         return {
+          id: rec.id,
           name: fullRecName,
           variant: rec.variant || 'Normal',
           types: Array.isArray(rec.types) && rec.types.length > 0 ? rec.types : ['Normal'],
@@ -848,6 +850,7 @@ function handleLiveBattleOpponents(data) {
           maxHp: lvl * 4,
           isFainted: false,
           isCarry: Boolean(rec.isCarry),
+          isLockedTrainee: Boolean(!rec.isCarry && (rec.isLockedTrainee || (typeof isPokemonLockedForTraining === 'function' && isPokemonLockedForTraining(rec.id)))),
           index: idx
         };
       });
@@ -923,13 +926,46 @@ function handleLiveBattleOpponents(data) {
         });
       }
     }
-    if (Array.isArray(lastRecommendedTeam) && lastRecommendedTeam.length > 0) {
-      data.userTeam = data.userTeam.map(u => {
-        if (!u) return u;
-        const recMatch = lastRecommendedTeam.find(r => matchesTeamEntryName(u, r));
-        return (recMatch && recMatch.isCarry) ? Object.assign({}, u, { isCarry: true }) : u;
-      });
-    }
+    const lockedBoxObjs = (typeof getLockedTrainingPokemonObjects === 'function')
+      ? getLockedTrainingPokemonObjects()
+      : [];
+    data.userTeam = data.userTeam.map(u => {
+      if (!u) return u;
+      let nextU = u;
+      if (Array.isArray(lastRecommendedTeam) && lastRecommendedTeam.length > 0) {
+        const recMatch = (u.levelKnown !== false
+          ? lastRecommendedTeam.find(r => matchesTeamEntryName(u, r) && r.level === u.level)
+          : null) || lastRecommendedTeam.find(r => matchesTeamEntryName(u, r));
+        if (recMatch) {
+          const patch = {};
+          if (!nextU.id && recMatch.id) patch.id = recMatch.id;
+          if (recMatch.isCarry) patch.isCarry = true;
+          if (recMatch.isLockedTrainee && !recMatch.isCarry) patch.isLockedTrainee = true;
+          if (Object.keys(patch).length > 0) nextU = Object.assign({}, nextU, patch);
+        }
+      }
+      if (!nextU.isCarry && !nextU.isLockedTrainee) {
+        const isLockedById = Boolean(
+          nextU.id &&
+          typeof isPokemonLockedForTraining === 'function' &&
+          isPokemonLockedForTraining(nextU.id)
+        );
+        const matchedLockedObj = (!isLockedById && lockedBoxObjs.length > 0)
+          ? (lockedBoxObjs.find(lp => lp && matchesTeamEntryName(nextU, lp) && (nextU.levelKnown === false || !lp.level || lp.level === nextU.level)) ||
+             lockedBoxObjs.find(lp => lp && matchesTeamEntryName(nextU, lp)))
+          : null;
+        if (isLockedById || matchedLockedObj) {
+          nextU = Object.assign({}, nextU, {
+            id: nextU.id || (matchedLockedObj ? matchedLockedObj.id : nextU.id),
+            isLockedTrainee: true
+          });
+        }
+      }
+      if (nextU.isCarry && nextU.isLockedTrainee) {
+        nextU = Object.assign({}, nextU, { isLockedTrainee: false });
+      }
+      return nextU;
+    });
     lastKnownUserTeam = data.userTeam;
     if (!isPostBattle && (data.isPreparationScreen || data.isInActiveBattle) && battleLoopTimer) {
       clearTimeout(battleLoopTimer);
@@ -942,6 +978,7 @@ function handleLiveBattleOpponents(data) {
     );
     if (isFreshMatchPrep) {
       currentMatchParticipants.clear();
+      if (typeof currentMatchAttackedPokemon !== 'undefined' && currentMatchAttackedPokemon) currentMatchAttackedPokemon.clear();
       if (matchFaintedSet) matchFaintedSet.clear();
       if (typeof currentMatchCarryDefeated !== 'undefined') currentMatchCarryDefeated = false;
       if (typeof currentMatchPostCarryDeployed !== 'undefined' && currentMatchPostCarryDeployed) currentMatchPostCarryDeployed.clear();
@@ -984,10 +1021,10 @@ function handleLiveBattleOpponents(data) {
       });
       if (typeof currentMatchCarryDefeated !== 'undefined' && Array.isArray(data.userTeam) && data.userTeam.length > 0) {
         const hasExplicitCarries = data.userTeam.some(m => m && m.isCarry);
-        const hasTraineesInParty = data.userTeam.some(m => m && !m.isCarry && (m.level || 100) < 100);
+        const hasTraineesInParty = data.userTeam.some(m => m && !m.isCarry && ((m.level || 100) < 100 || m.isLockedTrainee));
         const carryMembers = hasExplicitCarries
           ? data.userTeam.filter(m => m && m.isCarry)
-          : (hasTraineesInParty ? data.userTeam.filter(m => m && (m.level || 0) >= 100) : []);
+          : (hasTraineesInParty ? data.userTeam.filter(m => m && !m.isLockedTrainee && (m.level || 0) >= 100) : []);
         if (carryMembers.length > 0) {
           const anyCarryAlive = carryMembers.some(c => !c.isFainted && (c.hp === undefined || c.hp > 0));
           if (anyCarryAlive) {
@@ -1078,6 +1115,12 @@ function handleLiveBattleOpponents(data) {
           let hasAssignedPrimary = false;
           lastRecommendedTeam.forEach(member => {
             if (member.isCarry) return;
+            if (member.isLockedTrainee || (typeof isPokemonLockedForTraining === 'function' && isPokemonLockedForTraining(member.id))) {
+              member.isLockedTrainee = true;
+              member.targetName = 'Locked Event Partner';
+              member.role = 'Locked Partner (Lv ' + (member.level || 100) + ')';
+              return;
+            }
             if ((member.level || 0) >= 100) {
               member.targetName = 'Maxed Graduate';
               member.role = 'Graduated Lv 100';
@@ -1168,6 +1211,15 @@ function handleLiveBattleOpponents(data) {
 
   if (typeof currentMatchParticipants !== 'undefined' && currentMatchParticipants) {
     data.matchParticipants = Array.from(currentMatchParticipants);
+  }
+  if (typeof currentMatchAttackedPokemon !== 'undefined' && currentMatchAttackedPokemon) {
+    data.matchAttackedNames = Array.from(currentMatchAttackedPokemon);
+  }
+  if (typeof getLockedTrainingIds === 'function') {
+    data.lockedTrainingIds = getLockedTrainingIds();
+  }
+  if (typeof teamBattleMode !== 'undefined' && typeof teamRosterMode !== 'undefined') {
+    data.isTrainingRosterMode = Boolean(teamBattleMode === 'NPC' && teamRosterMode === 'TRAINING');
   }
   if (matchFaintedSet) {
     data.verifiedFaintedNames = Array.from(matchFaintedSet);

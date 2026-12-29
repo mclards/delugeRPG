@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DelugeRPG Desktop Client [Hardened]</title>
+  <title>DelugeRPG Stealth Client v2.0</title>
   <style>
     :root {
       /* Inverter-Dashboard Classic Palette */
@@ -1759,6 +1759,17 @@
       gap: 4px;
       margin-top: 6px;
     }
+    .type-grid-6 {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 3px;
+      margin-top: 5px;
+    }
+    .type-grid-6 .variant-cell {
+      padding: 2px 4px;
+      font-size: 9.5px;
+      gap: 4px;
+    }
     .variant-cell, .variant-chip {
       display: inline-flex;
       align-items: center;
@@ -1946,6 +1957,339 @@
       cursor: pointer;
       user-select: none;
     }
+
+    /* --- V2.0.0 WORKSPACE REVAMP (STRICT FLAT, ZERO GLOW) --- */
+    .v2-badge {
+      display: inline-flex;
+      align-items: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 9px;
+      font-weight: 700;
+      color: #58a6ff;
+      background: #0e1b30;
+      border: 1px solid #243856;
+      border-radius: 3px;
+      padding: 0 4px;
+      margin-left: 4px;
+      line-height: 1.3;
+      letter-spacing: 0.2px;
+      vertical-align: middle;
+      box-shadow: none !important;
+    }
+    .telemetry-pill {
+      cursor: pointer;
+      appearance: none;
+      -webkit-appearance: none;
+      line-height: 1;
+      margin: 0;
+      transition: background 0.12s ease, border-color 0.12s ease;
+      box-shadow: none !important;
+      outline: none;
+    }
+    .telemetry-pill:hover {
+      background: #0e1b30;
+      border-color: #388bfd;
+    }
+    .btn-dock-toggle {
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: none !important;
+    }
+    .dock-rail {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px;
+      background: #070e1a;
+      border: 1px solid #1a283e;
+      border-radius: 5px;
+      margin-bottom: 8px;
+      flex-shrink: 0;
+      box-shadow: none !important;
+    }
+    .dock-rail-tab {
+      flex: 1;
+      min-width: 0;
+      height: 24px;
+      padding: 0 4px;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      background: transparent;
+      color: #8eaad0;
+      font-family: inherit;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+      box-shadow: none !important;
+      outline: none;
+    }
+    .dock-rail-tab:hover {
+      background: #0e1b30;
+      color: #e0ecfa;
+    }
+    .dock-rail-tab.active {
+      background: #142542;
+      border-color: #388bfd;
+      color: #ffffff;
+    }
+    .dock-rail-close {
+      width: 22px;
+      height: 22px;
+      font-size: 12px;
+      flex-shrink: 0;
+      margin-left: 1px;
+      box-shadow: none !important;
+    }
+    .dock-subbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #1a283e;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+    .dock-subbar-title {
+      font-weight: 700;
+      font-size: 12.5px;
+      color: #e0ecfa;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .dock-card {
+      background: #070e1a;
+      border: 1px solid #1a283e;
+      border-radius: 5px;
+      padding: 6px 8px;
+      box-shadow: none !important;
+    }
+    .dock-card-alt {
+      background: #0e1b30;
+      border: 1px solid #1a283e;
+      border-radius: 5px;
+      padding: 6px 8px;
+      box-shadow: none !important;
+    }
+    .dock-card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+      gap: 6px;
+    }
+    .dock-kpi-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 4px;
+      margin-bottom: 8px;
+      flex-shrink: 0;
+    }
+    .dock-kpi-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      margin-bottom: 8px;
+      flex-shrink: 0;
+    }
+    .dock-kpi-grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      margin-bottom: 8px;
+      flex-shrink: 0;
+    }
+    .dock-kpi-cell {
+      background: #0e1b30;
+      border: 1px solid #1a283e;
+      border-radius: 4px;
+      padding: 4px 6px;
+      text-align: center;
+      min-width: 0;
+      box-shadow: none !important;
+    }
+    .dock-kpi-label {
+      font-size: 9px;
+      color: #566e96;
+      font-weight: 600;
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .dock-kpi-val {
+      font-size: 13px;
+      font-weight: 700;
+      color: #e0ecfa;
+      margin-top: 0;
+      font-family: inherit;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .safety-scroll-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-right: 2px;
+    }
+    .safety-scroll-body::-webkit-scrollbar {
+      width: 6px;
+    }
+    .safety-scroll-body::-webkit-scrollbar-track {
+      background: #070e1a;
+      border-radius: 3px;
+    }
+    .safety-scroll-body::-webkit-scrollbar-thumb {
+      background: #243856;
+      border-radius: 3px;
+    }
+    .safety-scroll-body::-webkit-scrollbar-thumb:hover {
+      background: #385072;
+    }
+    .safety-card {
+      background: #070e1a;
+      border: 1px solid #1a283e;
+      border-radius: 4px;
+      padding: 6px 8px;
+      box-shadow: none !important;
+    }
+    .safety-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 5px;
+    }
+    .safety-card-title {
+      font-size: 10px;
+      font-weight: 700;
+      color: #c9d8ec;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .safety-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10.5px;
+      color: #e0ecfa;
+      margin-bottom: 4px;
+    }
+    .safety-row:last-child {
+      margin-bottom: 0;
+    }
+    .safety-range-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .safety-unit {
+      width: 38px;
+      display: inline-block;
+      text-align: left;
+      font-size: 9.5px;
+      color: #8eaad0;
+    }
+    .safety-zone-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      font-size: 10px;
+      color: #c9d8ec;
+    }
+    .safety-zone-item {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .safety-footer {
+      display: flex;
+      gap: 5px;
+      border-top: 1px solid #1a283e;
+      padding-top: 8px;
+      margin-top: 8px;
+      flex-shrink: 0;
+    }
+    .nav-quick-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .nav-preset-chip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #58a6ff;
+      background: #0e1b30;
+      border: 1px solid #243856;
+      border-radius: 3px;
+      padding: 1px 5px;
+      max-width: 96px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex-shrink: 0;
+    }
+    .menu-kv-row {
+      padding: 2px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .menu-kv-label {
+      font-size: 11px;
+      color: #8eaad0;
+      font-weight: 600;
+    }
+    .modal-card {
+      background: #0e1b30;
+      border: 1px solid #1a283e;
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      box-shadow: none !important;
+    }
+    .modal-field-group {
+      margin-bottom: 10px;
+    }
+    .modal-field-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #8eaad0;
+      display: block;
+      margin-bottom: 4px;
+    }
+    .status-pill-inline {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #10b981;
+      background: #070e1a;
+      border: 1px solid #1a283e;
+      border-radius: 4px;
+      padding: 1px 6px;
+    }
   </style>
 </head>
 <body>
@@ -1987,19 +2331,19 @@
       <!-- Legacy Step Counter (Hidden to avoid redundancy with live Steps Today ceiling badge) -->
       <div class="counter" id="stepCounter" style="display: none;" title="Total steps walked in current session">Steps: 0</div>
 
-      <!-- Main Page Live Safety Telemetry Badges (Responsive hide on narrower windows) -->
-      <div class="counter telemetry-autostop" title="Session Auto-Stop Limit">
+      <!-- Main Page Live Safety Telemetry Badges (Clickable -> Safety & Limits Panel) -->
+      <button type="button" id="toolbarAutoStopPill" class="counter telemetry-pill telemetry-autostop" title="Session Auto-Stop Limit (Click to open Safety &amp; Limits)">
         <span style="color: #566e96; font-size: 9.5px; font-weight: 700;">AUTO-STOP:</span>
         <span id="safetyStatAutoStop" style="color: #8eaad0; font-weight: 700;">--</span>
-      </div>
-      <div class="counter telemetry-nextbreak" title="Next Forced Rest Break">
+      </button>
+      <button type="button" id="toolbarNextBreakPill" class="counter telemetry-pill telemetry-nextbreak" title="Next Forced Rest Break (Click to open Safety &amp; Limits)">
         <span style="color: #566e96; font-size: 9.5px; font-weight: 700;">NEXT BREAK:</span>
         <span id="safetyStatNextBreak" style="color: #388bfd; font-weight: 700;">--</span>
-      </div>
-      <div class="counter telemetry-steps" title="Steps Today / Safe Daily Ceiling">
+      </button>
+      <button type="button" id="toolbarStepsPill" class="counter telemetry-pill telemetry-steps" title="Steps Today / Safe Daily Ceiling (Click to open Safety &amp; Limits)">
         <span style="color: #566e96; font-size: 9.5px; font-weight: 700;">STEPS:</span>
         <span id="safetyStatTodaySteps" style="color: #e0ecfa; font-weight: 700;">0 / --</span>
-      </div>
+      </button>
 
       <!-- Today's Auto-Catch Ceiling & Master Ball Stock Badge -->
       <button id="dailyCaughtBtn" class="daily-caught-badge" title="Today's Auto-Catch Log &amp; Master Ball Stock (Click to view details)">
@@ -2028,6 +2372,7 @@
             <polyline points="21 3 21 8 16 8"></polyline>
           </svg>
         </button>
+        <button id="dockToggleBtn" type="button" class="btn btn-icon btn-dock-toggle btn-accent" title="Collapse Side Workspace Panel">&#9707;</button>
       </div>
 
       <!-- Main Hunting Toggle Button (Relocated beside Nav Menu Button - Plain, Beveled, No Shadow) -->
@@ -2053,7 +2398,7 @@
         <button id="navMenuBtn" class="btn btn-icon" title="Tools &amp; Settings Menu">&#9776;</button>
         <div id="navDropdown" class="nav-dropdown hidden">
           
-          <!-- Top Action: Evolution & Attack Moves Decision Maker -->
+          <!-- Top Actions: Evolution & Attack Moves / Gym Team Builder -->
           <button id="aiAssistantMenuBtn" type="button" class="btn btn-accent" title="Open Evolution &amp; Attack Moves Decision Maker" style="width: 100%; height: 30px; font-size: 11.5px; font-weight: 700; justify-content: center; gap: 6px; flex-shrink: 0; box-shadow: none !important;">
             <span style="font-size: 13px;">&#129516;</span>
             <span>Evolution &amp; Moves</span>
@@ -2073,6 +2418,7 @@
               <button id="targetModalBtn" class="dropdown-item" title="Configure Target Pokemon Filters &amp; Presets">
                 <span class="dropdown-icon">&#127919;</span>
                 <span class="dropdown-label">Target Pokemon Filters</span>
+                <span id="navPresetChip" class="nav-preset-chip">Custom</span>
               </button>
               <button id="avoidDupesBtn" class="dropdown-item dropdown-toggle-item" title="Duplication Avoidance: Never pause or alert on already caught Pokemon">
                 <span class="dropdown-icon">&#128260;</span>
@@ -2098,7 +2444,7 @@
           <!-- 2. Map & Movement Automation -->
           <div class="nav-group">
             <button type="button" class="nav-group-header" data-target="navGroupMap" aria-expanded="true">
-              <span class="nav-group-title">&#9654; Map &amp; Automation</span>
+              <span class="nav-group-title">&#9654; Map &amp; Movement</span>
               <span class="nav-group-arrow">&#9662;</span>
             </button>
             <div id="navGroupMap" class="nav-group-content">
@@ -2118,8 +2464,8 @@
                   <span class="slider"></span>
                 </span>
               </button>
-              <div id="autoStartDelayRow" style="padding: 2px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                <label for="autoStartDelaySelect" style="font-size: 11px; color: #8eaad0; font-weight: 500;">Safety Delay:</label>
+              <div id="autoStartDelayRow" class="menu-kv-row">
+                <label for="autoStartDelaySelect" class="menu-kv-label">Safety Delay:</label>
                 <select id="autoStartDelaySelect" class="clean-select" style="height: 24px; background-color: #070e1a; border: 1px solid #243856; color: #e0ecfa; border-radius: 4px; font-size: 11px;" title="Delay before auto-starting on maps to allow DelugeRPG scripts and captcha checks to settle">
                   <option value="3" selected>3 sec</option>
                   <option value="5">5 sec (Safe)</option>
@@ -2136,217 +2482,24 @@
                   <option value="patrol_square">Mode: Square Patrol</option>
                 </select>
               </div>
-              <div style="padding: 2px 8px 4px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                <label for="stepsPerDirInput" style="font-size: 11px; color: #8eaad0; font-weight: 600;">Max steps per turn:</label>
+              <div class="menu-kv-row" style="padding-bottom: 4px;">
+                <label for="stepsPerDirInput" class="menu-kv-label">Max steps per turn:</label>
                 <input type="number" id="stepsPerDirInput" class="clean-num-input" min="1" max="50" value="5" title="Maximum number of steps before changing direction (randomized 1 to max)" style="width: 54px; height: 24px;">
               </div>
             </div>
           </div>
 
-          <!-- 3. Safety & Anti-Ban Limits -->
+          <!-- 3. Safety & Ad Protection -->
           <div class="nav-group">
-            <button type="button" class="nav-group-header" data-target="navGroupSafety" aria-expanded="false">
-              <span class="nav-group-title">&#128737; Safety &amp; Limits</span>
-              <span class="nav-group-arrow">&#9656;</span>
+            <button type="button" class="nav-group-header" data-target="navGroupSafety" aria-expanded="true">
+              <span class="nav-group-title">&#128737; Safety &amp; Ad Protection</span>
+              <span class="nav-group-arrow">&#9662;</span>
             </button>
-            <div id="navGroupSafety" class="nav-group-content collapsed">
-              <button id="safetySettingsMenuBtn" style="display: none;" title="Safety &amp; Limits"></button>
-
-              <!-- Session Auto-Stop -->
-              <div style="background: #0b1424; border: 1px solid #1a283e; border-radius: 4px; padding: 6px 8px; box-shadow: none !important;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
-                  <span style="font-size: 10px; font-weight: 700; color: #c9d8ec; text-transform: uppercase; letter-spacing: 0.3px;">Session Auto-Stop</span>
-                  <label class="switch">
-                    <input type="checkbox" id="safetyAutoStopToggle" checked>
-                    <span class="slider"></span>
-                  </label>
-                </div>
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e0ecfa;">
-                  <span style="color: #8eaad0;">Random range:</span>
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <input type="number" id="safetyAutoStopMin" class="clean-num-input" min="1" max="180" value="5" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="color: #566e96; font-weight: 700;">-</span>
-                    <input type="number" id="safetyAutoStopMax" class="clean-num-input" min="1" max="180" value="30" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="width: 38px; display: inline-block; text-align: left; font-size: 9.5px; color: #8eaad0;">mins</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Movement Speed (Auto-Hunting) -->
-              <div style="background: #0b1424; border: 1px solid #1a283e; border-radius: 4px; padding: 6px 8px; box-shadow: none !important;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
-                  <span style="font-size: 10px; font-weight: 700; color: #c9d8ec; text-transform: uppercase; letter-spacing: 0.3px;">Movement Speed</span>
-                  <label class="switch">
-                    <input type="checkbox" id="safetySpeedToggle" checked>
-                    <span class="slider"></span>
-                  </label>
-                </div>
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e0ecfa;">
-                  <span style="color: #8eaad0;">Random range:</span>
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <input type="number" id="safetySpeedMin" class="clean-num-input" min="0.1" max="30" step="0.1" value="1.7" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="color: #566e96; font-weight: 700;">-</span>
-                    <input type="number" id="safetySpeedMax" class="clean-num-input" min="0.1" max="30" step="0.1" value="2.8" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="width: 38px; display: inline-block; text-align: left; font-size: 9.5px; color: #8eaad0;">secs</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Random Map Rotation -->
-              <div style="background: #0b1424; border: 1px solid #1a283e; border-radius: 4px; padding: 6px 8px; box-shadow: none !important;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
-                  <span style="font-size: 10px; font-weight: 700; color: #c9d8ec; text-transform: uppercase; letter-spacing: 0.3px;">Random Map Rotation</span>
-                  <label class="switch">
-                    <input type="checkbox" id="safetyMapRotationToggle">
-                    <span class="slider"></span>
-                  </label>
-                </div>
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e0ecfa; margin-bottom: 5px;">
-                  <span style="color: #8eaad0;">Interval:</span>
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <input type="number" id="safetyMapRotationMin" class="clean-num-input" min="1" max="180" value="10" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="color: #566e96; font-weight: 700;">-</span>
-                    <input type="number" id="safetyMapRotationMax" class="clean-num-input" min="1" max="180" value="30" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="width: 38px; display: inline-block; text-align: left; font-size: 9.5px; color: #8eaad0;">mins</span>
-                  </div>
-                </div>
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e0ecfa; margin-bottom: 5px;">
-                  <span style="color: #8eaad0;">Next Rotation:</span>
-                  <span id="safetyStatNextMapRotation" style="font-size: 10.5px; font-weight: 700; color: #38bdf8;">--</span>
-                </div>
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px; margin-bottom: 4px; padding-top: 4px; border-top: 1px solid #152238;">
-                  <span style="font-size: 9.5px; font-weight: 700; color: #8eaad0; text-transform: uppercase; letter-spacing: 0.3px;">Allowed Zones:</span>
-                  <div style="display: flex; gap: 4px;">
-                    <button type="button" id="safetyZonesSelectAllBtn" class="btn" style="padding: 1px 6px; font-size: 9px; height: 18px; box-shadow: none !important;">All</button>
-                    <button type="button" id="safetyZonesClearBtn" class="btn" style="padding: 1px 6px; font-size: 9px; height: 18px; box-shadow: none !important;">Clear</button>
-                  </div>
-                </div>
-                <div id="safetyMapZonesContainer" style="display: grid; grid-template-columns: 1fr 1fr; gap: 3px; font-size: 10px; color: #c9d8ec;">
-                  <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;">
-                    <input type="checkbox" class="safety-zone-checkbox" value="overworld" checked>
-                    <span>Overworld (25)</span>
-                  </label>
-                  <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;">
-                    <input type="checkbox" class="safety-zone-checkbox" value="snowcave" checked>
-                    <span>Shivering Cave (4)</span>
-                  </label>
-                  <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;">
-                    <input type="checkbox" class="safety-zone-checkbox" value="volcano" checked>
-                    <span>Magma Lagoon (4)</span>
-                  </label>
-                  <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;">
-                    <input type="checkbox" class="safety-zone-checkbox" value="rockcave" checked>
-                    <span>Sea Cave (4)</span>
-                  </label>
-                  <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;">
-                    <input type="checkbox" class="safety-zone-checkbox" value="pkmnmansion" checked>
-                    <span>Mystery Villa (4)</span>
-                  </label>
-                  <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;">
-                    <input type="checkbox" class="safety-zone-checkbox" value="pkmntower" checked>
-                    <span>Lost Souls (3)</span>
-                  </label>
-                  <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;">
-                    <input type="checkbox" class="safety-zone-checkbox" value="powerplant" checked>
-                    <span>Charged Chateau (3)</span>
-                  </label>
-                  <label style="display: flex; align-items: center; gap: 4px; cursor: pointer; user-select: none;">
-                    <input type="checkbox" class="safety-zone-checkbox" value="unownruins" checked>
-                    <span>Lost Inscriptions (2)</span>
-                  </label>
-                </div>
-              </div>
-
-              <!-- Forced Rest Breaks -->
-              <div style="background: #0b1424; border: 1px solid #1a283e; border-radius: 4px; padding: 6px 8px; box-shadow: none !important;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
-                  <span style="font-size: 10px; font-weight: 700; color: #c9d8ec; text-transform: uppercase; letter-spacing: 0.3px;">Forced Rest Breaks</span>
-                  <label class="switch">
-                    <input type="checkbox" id="safetyBreakToggle" checked>
-                    <span class="slider"></span>
-                  </label>
-                </div>
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e0ecfa; margin-bottom: 4px;">
-                  <span style="color: #8eaad0;">Step trigger:</span>
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <input type="number" id="safetyBreakMinSteps" class="clean-num-input" min="10" max="1000" value="50" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="color: #566e96; font-weight: 700;">-</span>
-                    <input type="number" id="safetyBreakMaxSteps" class="clean-num-input" min="10" max="1000" value="200" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="width: 38px; display: inline-block; text-align: left; font-size: 9.5px; color: #8eaad0;">steps</span>
-                  </div>
-                </div>
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e0ecfa;">
-                  <span style="color: #8eaad0;">Rest duration:</span>
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <input type="number" id="safetyBreakMinDur" class="clean-num-input" min="5" max="600" value="45" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="color: #566e96; font-weight: 700;">-</span>
-                    <input type="number" id="safetyBreakMaxDur" class="clean-num-input" min="5" max="600" value="200" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="width: 38px; display: inline-block; text-align: left; font-size: 9.5px; color: #8eaad0;">secs</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Daily Safe Ceilings -->
-              <div style="background: #0b1424; border: 1px solid #1a283e; border-radius: 4px; padding: 6px 8px; box-shadow: none !important;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
-                  <span style="font-size: 10px; font-weight: 700; color: #c9d8ec; text-transform: uppercase; letter-spacing: 0.3px;">Daily Safe Ceilings</span>
-                  <label class="switch">
-                    <input type="checkbox" id="safetyDailyToggle" checked>
-                    <span class="slider"></span>
-                  </label>
-                </div>
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e0ecfa; margin-bottom: 4px;">
-                  <span style="color: #8eaad0;">Daily steps:</span>
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <input type="number" id="safetyDailyMinSteps" class="clean-num-input" min="50" max="5000" value="500" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="color: #566e96; font-weight: 700;">-</span>
-                    <input type="number" id="safetyDailyMaxSteps" class="clean-num-input" min="50" max="5000" value="1000" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="width: 38px; display: inline-block; text-align: left; font-size: 9.5px; color: #8eaad0;">steps</span>
-                  </div>
-                </div>
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: #e0ecfa;">
-                  <span style="color: #8eaad0;">Daily catches:</span>
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <input type="number" id="safetyDailyMinCatches" class="clean-num-input" min="1" max="100" value="10" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="color: #566e96; font-weight: 700;">-</span>
-                    <input type="number" id="safetyDailyMaxCatches" class="clean-num-input" min="1" max="100" value="20" style="width: 50px; height: 22px; font-size: 10.5px;">
-                    <span style="width: 38px; display: inline-block; text-align: left; font-size: 9.5px; color: #8eaad0;">catches</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Anti-Bot Emergency -->
-              <div style="background: #0b1424; border: 1px solid #1a283e; border-radius: 4px; padding: 6px 8px; box-shadow: none !important;">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
-                  <span style="font-size: 10px; font-weight: 700; color: #c9d8ec; text-transform: uppercase; letter-spacing: 0.3px;">Anti-Bot Emergency</span>
-                  <label class="switch">
-                    <input type="checkbox" id="safetyAntiBotToggle" checked>
-                    <span class="slider"></span>
-                  </label>
-                </div>
-                <div style="display: flex; gap: 6px;">
-                  <button type="button" id="testAlarmBtn" class="btn" style="flex: 1; height: 24px; font-size: 10px; font-weight: 600; padding: 0 8px; box-shadow: none !important;" title="Test repeating audio alarm siren">&#128266; Test Alarm</button>
-                  <button type="button" id="silenceAlarmModalBtn" class="btn" style="height: 24px; font-size: 10px; font-weight: 600; padding: 0 10px; box-shadow: none !important;" title="Silence active alarm siren">&#128263; Silence</button>
-                </div>
-              </div>
-
-              <!-- Action Bar -->
-              <div style="display: flex; gap: 5px; padding-top: 2px;">
-                <button id="saveSafetySettingsBtn" type="button" class="btn btn-accent" style="flex: 1; height: 26px; font-size: 10.5px; font-weight: 700; box-shadow: none !important;" title="Save and apply randomized safety configuration">Save &amp; Apply</button>
-                <button id="rerollSafetyTargetsBtn" type="button" class="btn" style="height: 26px; font-size: 10.5px; padding: 0 8px; box-shadow: none !important;" title="Roll new randomized thresholds">&#127922; Roll</button>
-                <button id="resetDailySafetyBtn" type="button" class="btn" style="height: 26px; font-size: 10.5px; padding: 0 8px; box-shadow: none !important;" title="Reset today's safety counters">&#128465; Reset</button>
-                <span id="safetyStatusChip" style="display: none;">Active</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- 5. Ad Protection -->
-          <div class="nav-group">
-            <button type="button" class="nav-group-header" data-target="navGroupAds" aria-expanded="false">
-              <span class="nav-group-title">&#128065; Ad Protection</span>
-              <span class="nav-group-arrow">&#9656;</span>
-            </button>
-            <div id="navGroupAds" class="nav-group-content collapsed">
+            <div id="navGroupSafety" class="nav-group-content">
+              <button id="safetySettingsMenuBtn" type="button" class="dropdown-item" title="Open Safety &amp; Anti-Ban Limits Panel">
+                <span class="dropdown-icon">&#128737;</span>
+                <span class="dropdown-label">Safety &amp; Anti-Ban Limits</span>
+              </button>
               <button id="hideAdsBtn" class="dropdown-item dropdown-toggle-item" title="Cosmetic Ad Hiding: Visually collapse ad banners while letting scripts run safely">
                 <span class="dropdown-icon">&#128065;</span>
                 <span class="dropdown-label">Hide Ads</span>
@@ -2362,7 +2515,7 @@
             </div>
           </div>
 
-          <!-- 6. System & Identity -->
+          <!-- 4. System & Identity -->
           <div class="nav-group">
             <button type="button" class="nav-group-header" data-target="navGroupSystem" aria-expanded="false">
               <span class="nav-group-title">&#9881; System &amp; Identity</span>
@@ -2400,7 +2553,7 @@
               <div class="dropdown-divider"></div>
               <div id="navVersionFooter" class="nav-version-footer">
                 <span class="nav-version-label">DelugeRPG Client</span>
-                <span id="navVersionBadge" class="nav-version-badge">v1.4.49</span>
+                <span id="navVersionBadge" class="nav-version-badge">v2.0.0</span>
               </div>
             </div>
           </div>
@@ -2596,39 +2749,130 @@
 
     </div>
 
-    <!-- TAB 2: ELEMENTAL TYPES QUALIFIER (CHECKBOX-BASED) -->
+    <!-- TAB 2: PER-TIER ELEMENTAL TYPES SELECTOR (CHECKBOX-BASED) -->
     <div id="tabTypes" class="modal-tab-content">
+      <input type="checkbox" id="filterTypesCheckbox" class="input" style="display: none;">
+      <!-- 1. Legendaries & Special Tier Types -->
+      <div class="filter-item">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
+          <span class="filter-label">Legendaries &amp; Special Tier:</span>
+          <div class="quick-btn-group">
+            <button id="btnLegAllTypes" type="button" class="quick-tag-btn">All (18)</button>
+            <button id="btnLegClearTypes" type="button" class="quick-tag-btn">Clear</button>
+          </div>
+        </div>
+        <div id="legTypesWrap" class="type-grid-6">
+          <label class="variant-cell"><input type="checkbox" id="legType_Normal" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Normal</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Fire" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Fire</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Water" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Water</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Grass" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Grass</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Electric" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Electric</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Ice" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Ice</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Fighting" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Fighting</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Poison" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Poison</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Ground" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Ground</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Flying" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Flying</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Psychic" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Psychic</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Bug" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Bug</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Rock" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Rock</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Ghost" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Ghost</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Dragon" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Dragon</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Steel" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Steel</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Dark" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Dark</span></label>
+          <label class="variant-cell"><input type="checkbox" id="legType_Fairy" class="input leg-type-input" checked><span class="custom-checkbox"></span><span>Fairy</span></label>
+        </div>
+      </div>
+
+      <!-- 2. Mega, G-Max & Starters Tier Types -->
+      <div class="filter-item">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
+          <span class="filter-label">Mega, G-Max &amp; Starters Tier:</span>
+          <div class="quick-btn-group">
+            <button id="btnMegaAllTypes" type="button" class="quick-tag-btn">All (18)</button>
+            <button id="btnMegaClearTypes" type="button" class="quick-tag-btn">Clear</button>
+          </div>
+        </div>
+        <div id="megaTypesWrap" class="type-grid-6">
+          <label class="variant-cell"><input type="checkbox" id="megaType_Normal" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Normal</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Fire" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Fire</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Water" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Water</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Grass" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Grass</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Electric" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Electric</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Ice" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Ice</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Fighting" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Fighting</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Poison" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Poison</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Ground" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Ground</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Flying" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Flying</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Psychic" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Psychic</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Bug" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Bug</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Rock" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Rock</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Ghost" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Ghost</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Dragon" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Dragon</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Steel" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Steel</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Dark" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Dark</span></label>
+          <label class="variant-cell"><input type="checkbox" id="megaType_Fairy" class="input mega-type-input" checked><span class="custom-checkbox"></span><span>Fairy</span></label>
+        </div>
+      </div>
+
+      <!-- 3. Pseudo-Legendaries Tier Types -->
+      <div class="filter-item">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
+          <span class="filter-label">Pseudo-Legendaries Tier:</span>
+          <div class="quick-btn-group">
+            <button id="btnPseudoAllTypes" type="button" class="quick-tag-btn">All (18)</button>
+            <button id="btnPseudoClearTypes" type="button" class="quick-tag-btn">Clear</button>
+          </div>
+        </div>
+        <div id="pseudoTypesWrap" class="type-grid-6">
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Normal" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Normal</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Fire" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Fire</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Water" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Water</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Grass" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Grass</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Electric" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Electric</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Ice" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Ice</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Fighting" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Fighting</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Poison" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Poison</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Ground" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Ground</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Flying" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Flying</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Psychic" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Psychic</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Bug" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Bug</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Rock" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Rock</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Ghost" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Ghost</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Dragon" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Dragon</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Steel" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Steel</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Dark" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Dark</span></label>
+          <label class="variant-cell"><input type="checkbox" id="pseudoType_Fairy" class="input pseudo-type-input" checked><span class="custom-checkbox"></span><span>Fairy</span></label>
+        </div>
+      </div>
+
+      <!-- 4. Wild / Custom Species Types -->
       <div class="filter-item" id="typesFilterItem">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-          <label class="filter-row" style="margin: 0;">
-            <input type="checkbox" id="filterTypesCheckbox" class="input">
-            <span class="custom-checkbox"></span>
-            <span class="filter-label" style="font-weight: 700;">&#9889; Filter by Elemental Types</span>
-          </label>
-          <div class="quick-btn-group" id="typeQuickGroup" style="opacity: 0.4; pointer-events: none;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
+          <span class="filter-label">Wild / Custom Species Types:</span>
+          <div class="quick-btn-group" id="typeQuickGroup">
             <button id="btnAllTypes" type="button" class="quick-tag-btn">All (18)</button>
             <button id="btnClearTypes" type="button" class="quick-tag-btn">Clear</button>
           </div>
         </div>
-        <div id="typesGridWrap" style="display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; opacity: 0.4; pointer-events: none;">
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Normal" class="input type-chip-input"><span class="custom-checkbox"></span><span>Normal</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Fire" class="input type-chip-input"><span class="custom-checkbox"></span><span>Fire</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Water" class="input type-chip-input"><span class="custom-checkbox"></span><span>Water</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Grass" class="input type-chip-input"><span class="custom-checkbox"></span><span>Grass</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Electric" class="input type-chip-input"><span class="custom-checkbox"></span><span>Electric</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Ice" class="input type-chip-input"><span class="custom-checkbox"></span><span>Ice</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Fighting" class="input type-chip-input"><span class="custom-checkbox"></span><span>Fighting</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Poison" class="input type-chip-input"><span class="custom-checkbox"></span><span>Poison</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Ground" class="input type-chip-input"><span class="custom-checkbox"></span><span>Ground</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Flying" class="input type-chip-input"><span class="custom-checkbox"></span><span>Flying</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Psychic" class="input type-chip-input"><span class="custom-checkbox"></span><span>Psychic</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Bug" class="input type-chip-input"><span class="custom-checkbox"></span><span>Bug</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Rock" class="input type-chip-input"><span class="custom-checkbox"></span><span>Rock</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Ghost" class="input type-chip-input"><span class="custom-checkbox"></span><span>Ghost</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Dragon" class="input type-chip-input"><span class="custom-checkbox"></span><span>Dragon</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Steel" class="input type-chip-input"><span class="custom-checkbox"></span><span>Steel</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Dark" class="input type-chip-input"><span class="custom-checkbox"></span><span>Dark</span></label>
-          <label class="variant-cell" style="padding: 2px 4px; font-size: 10px;"><input type="checkbox" id="type_Fairy" class="input type-chip-input"><span class="custom-checkbox"></span><span>Fairy</span></label>
+        <div id="typesGridWrap" class="type-grid-6">
+          <label class="variant-cell"><input type="checkbox" id="type_Normal" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Normal</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Fire" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Fire</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Water" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Water</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Grass" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Grass</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Electric" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Electric</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Ice" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Ice</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Fighting" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Fighting</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Poison" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Poison</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Ground" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Ground</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Flying" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Flying</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Psychic" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Psychic</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Bug" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Bug</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Rock" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Rock</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Ghost" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Ghost</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Dragon" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Dragon</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Steel" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Steel</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Dark" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Dark</span></label>
+          <label class="variant-cell"><input type="checkbox" id="type_Fairy" class="input type-chip-input" checked><span class="custom-checkbox"></span><span>Fairy</span></label>
         </div>
       </div>
     </div>
@@ -2942,7 +3186,7 @@
     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px; background:#0e1b30; border:1px solid #1a283e; border-radius:6px; padding:10px; margin-bottom:10px;">
       <div style="background:#070e1a; border:1px solid #1a283e; border-radius:4px; padding:6px 8px; text-align:center;">
         <div style="font-size:9px; color:#566e96; font-weight:700; text-transform:uppercase;">CURRENT</div>
-        <div id="updateCurrentVer" style="font-size:12.5px; font-weight:700; color:#e0ecfa; margin-top:2px;">v1.4.49</div>
+        <div id="updateCurrentVer" style="font-size:12.5px; font-weight:700; color:#e0ecfa; margin-top:2px;">v2.0.0</div>
       </div>
       <div style="background:#070e1a; border:1px solid #1a283e; border-radius:4px; padding:6px 8px; text-align:center;">
         <div style="font-size:9px; color:#566e96; font-weight:700; text-transform:uppercase;">LATEST</div>
@@ -3030,16 +3274,17 @@
 
     <!-- 5. DOCKED SIDE PANEL: TEAM BUILDER (1/4 OF WINDOW) -->
     <div id="teamBuilderModal" style="display: flex;">
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid #1a283e; white-space: nowrap;">
-        <div style="font-weight: 700; font-size: 12.5px; color: #e0ecfa; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0;">
-          <span>&#9876;</span>
-          <span>Team Builder</span>
-        </div>
-        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-          <button id="switchAiAssistantFromTeamBtn" class="btn" style="display: none; height: 22px; font-size: 10px; padding: 0 8px; box-shadow: none !important;" title="Switch to AI Combat Assistant panel">&#129302; AI Assistant</button>
-          <button id="switchAdsInspectorFromTeamBtn" class="btn" style="display: none; height: 22px; font-size: 10px; padding: 0 8px; box-shadow: none !important;" title="Switch to Ads Inspector panel">&#128065; Ads (<span id="teamHeaderAdsBadge">0</span>)</button>
-          <button id="closeTeamBuilderBtn" class="modal-close-icon" title="Close Panel" style="box-shadow: none !important;">&#10005;</button>
-        </div>
+      <div class="dock-rail" role="tablist">
+        <button type="button" class="dock-rail-tab active" data-dock-panel="team" title="Team Builder">&#9876; Team</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="evo" title="Evolution &amp; Moves">&#129516; Evo</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="catch" title="Auto-Catch Log">&#127919; Catch</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="safety" title="Safety &amp; Limits">&#128737; Safety</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="ads" title="Ads Inspector">&#128065; Ads</button>
+        <button id="closeTeamBuilderBtn" type="button" class="modal-close-icon dock-rail-close" title="Collapse Panel" style="box-shadow: none !important;">&#10005;</button>
+      </div>
+      <div style="display: none;">
+        <button id="switchAiAssistantFromTeamBtn" class="btn" style="display: none; height: 22px; font-size: 10px; padding: 0 8px; box-shadow: none !important;" title="Switch to AI Combat Assistant panel">&#129302; AI Assistant</button>
+        <button id="switchAdsInspectorFromTeamBtn" class="btn" style="display: none; height: 22px; font-size: 10px; padding: 0 8px; box-shadow: none !important;" title="Switch to Ads Inspector panel">&#128065; Ads (<span id="teamHeaderAdsBadge">0</span>)</button>
       </div>
 
       <!-- Unified Scan My Box & Live Progress Capsule -->
@@ -3140,6 +3385,35 @@
             <label class="tab_label" for="poolModeTrainingTab" id="poolModeTrainingBtn" title="Training Team (1 Carry Anchor + Trainees to level up and gain EXP)">Training</label>
 
             <div class="indicator"></div>
+          </div>
+        </div>
+
+        <!-- Training Mode Locked Box Pokemon Bar -->
+        <div id="trainingLockBar" style="display: none; flex-direction: column; gap: 4px;">
+          <div style="display: flex; gap: 4px; align-items: center;">
+            <select id="trainingLockTypeSelect" class="clean-select" style="width: 86px; height: 24px; font-size: 10px; font-weight: 600; background-color: #070e1a; border: 1px solid #1a283e; color: #e0ecfa; border-radius: 4px; box-shadow: none !important;" title="Filter box Pokemon by Elemental Type to lock into Training team">
+              <option value="ALL">All Types</option>
+              <option value="Normal">Normal</option>
+              <option value="Fire">Fire</option>
+              <option value="Water">Water</option>
+              <option value="Grass">Grass</option>
+              <option value="Electric">Electric</option>
+              <option value="Ice">Ice</option>
+              <option value="Fighting">Fighting</option>
+              <option value="Poison">Poison</option>
+              <option value="Ground">Ground</option>
+              <option value="Flying">Flying</option>
+              <option value="Psychic">Psychic</option>
+              <option value="Bug">Bug</option>
+              <option value="Rock">Rock</option>
+              <option value="Ghost">Ghost</option>
+              <option value="Dragon">Dragon</option>
+              <option value="Steel">Steel</option>
+              <option value="Dark">Dark</option>
+              <option value="Fairy">Fairy</option>
+            </select>
+            <select id="trainingLockPokeSelect" class="clean-select" style="flex: 1; min-width: 0; height: 24px; font-size: 10px; font-weight: 600; background-color: #070e1a; border: 1px solid #1a283e; color: #e0ecfa; border-radius: 4px; box-shadow: none !important;" title="Select any Pokemon from your box (including Lv 100) to lock into Training builds"></select>
+            <button type="button" id="trainingLockAddBtn" class="btn" style="height: 24px; padding: 0 7px; font-size: 10px; font-weight: 700; flex-shrink: 0; box-shadow: none !important;" title="Lock selected Pokemon into Training team">&#128274; Lock</button>
           </div>
         </div>
       </div>
@@ -3245,47 +3519,47 @@
 
     <!-- 6. DOCKED SIDE PANEL: ADS INSPECTOR (1/4 OF WINDOW) -->
     <div id="adsInspectorModal" style="display: none;">
-      <!-- Header with title and tab switcher -->
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid #1a283e; white-space: nowrap;">
-        <div style="font-weight: 700; font-size: 12.5px; color: #e0ecfa; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0;">
-          <span>&#128065;</span>
-          <span>Ads Inspector</span>
-        </div>
-        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-          <span id="adsInspectorStatusBadge" style="display: none;">Active</span>
-          <button id="switchTeamBuilderFromAdsBtn" class="btn" style="display: none; height: 22px; font-size: 10px; padding: 0 8px; box-shadow: none !important;" title="Switch to Team Builder panel">&#9876; Team Builder</button>
-          <button id="closeAdsInspectorBtn" class="modal-close-icon" title="Close Panel" style="box-shadow: none !important;">&#10005;</button>
-        </div>
+      <div class="dock-rail" role="tablist">
+        <button type="button" class="dock-rail-tab" data-dock-panel="team" title="Team Builder">&#9876; Team</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="evo" title="Evolution &amp; Moves">&#129516; Evo</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="catch" title="Auto-Catch Log">&#127919; Catch</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="safety" title="Safety &amp; Limits">&#128737; Safety</button>
+        <button type="button" class="dock-rail-tab active" data-dock-panel="ads" title="Ads Inspector">&#128065; Ads</button>
+        <button id="closeAdsInspectorBtn" type="button" class="modal-close-icon dock-rail-close" title="Collapse Panel" style="box-shadow: none !important;">&#10005;</button>
+      </div>
+      <div style="display: none;">
+        <span id="adsInspectorStatusBadge">Active</span>
+        <button id="switchTeamBuilderFromAdsBtn" class="btn" style="display: none; box-shadow: none !important;" title="Switch to Team Builder panel">&#9876; Team Builder</button>
       </div>
 
       <!-- Summary Stats Badges Grid -->
-      <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 8px;">
-        <div style="background: #0e1b30; border: 1px solid #1a283e; border-radius: 4px; padding: 4px 6px; text-align: center; box-shadow: none !important;">
-          <div style="font-size: 9px; color: #566e96; font-weight: 600;">TOTAL</div>
-          <div id="adsStatTotal" style="font-size: 13px; font-weight: 700; color: #e0ecfa;">0</div>
+      <div class="dock-kpi-grid-4">
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">TOTAL</div>
+          <div id="adsStatTotal" class="dock-kpi-val">0</div>
         </div>
-        <div style="background: #0e1b30; border: 1px solid #1a283e; border-radius: 4px; padding: 4px 6px; text-align: center; box-shadow: none !important;">
-          <div style="font-size: 9px; color: #566e96; font-weight: 600;">ADSENSE</div>
-          <div id="adsStatAdsense" style="font-size: 13px; font-weight: 700; color: #388bfd;">0</div>
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">ADSENSE</div>
+          <div id="adsStatAdsense" class="dock-kpi-val" style="color: #388bfd;">0</div>
         </div>
-        <div style="background: #0e1b30; border: 1px solid #1a283e; border-radius: 4px; padding: 4px 6px; text-align: center; box-shadow: none !important;">
-          <div style="font-size: 9px; color: #566e96; font-weight: 600;">GPT/SLOT</div>
-          <div id="adsStatGpt" style="font-size: 13px; font-weight: 700; color: #e0ecfa;">0</div>
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">GPT/SLOT</div>
+          <div id="adsStatGpt" class="dock-kpi-val">0</div>
         </div>
-        <div style="background: #0e1b30; border: 1px solid #1a283e; border-radius: 4px; padding: 4px 6px; text-align: center; box-shadow: none !important;">
-          <div style="font-size: 9px; color: #566e96; font-weight: 600;">VIGNETTE</div>
-          <div id="adsStatVignette" style="font-size: 13px; font-weight: 700; color: #d29922;">0</div>
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">VIGNETTE</div>
+          <div id="adsStatVignette" class="dock-kpi-val" style="color: #d29922;">0</div>
         </div>
       </div>
 
       <!-- Action Bar: Rescan & Clear -->
-      <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+      <div style="display: flex; gap: 6px; margin-bottom: 8px; flex-shrink: 0;">
         <button id="rescanAdsBtn" type="button" class="btn btn-accent" style="flex: 1; height: 26px; font-size: 10.5px; box-shadow: none !important;" title="Trigger immediate full-page DOM ad scan">&#8635; Rescan Page Ads</button>
         <button id="clearAdsLogBtn" type="button" class="btn" style="height: 26px; font-size: 10.5px; padding: 0 10px; box-shadow: none !important;" title="Clear detected ads list">Clear Log</button>
       </div>
 
       <!-- Filter Tabs -->
-      <div id="adsFilterTabs" class="tab-container tab-container-6" style="margin-bottom: 6px;">
+      <div id="adsFilterTabs" class="tab-container tab-container-6" style="margin-bottom: 6px; flex-shrink: 0;">
         <input type="radio" name="adsFilterTab" id="adsTab1" class="tab tab--1" checked />
         <label class="tab_label" for="adsTab1" data-ad-filter="ALL">All</label>
 
@@ -3318,43 +3592,47 @@
 
     <!-- 7. DOCKED SIDE PANEL: TODAY'S AUTO-CATCH & MASTER BALL LOG (1/4 OF WINDOW) -->
     <div id="catchLogModal" style="display: none;">
-      <!-- Header with title and tab switcher -->
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid #1a283e; white-space: nowrap;">
-        <div style="font-weight: 700; font-size: 12.5px; color: #e0ecfa; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0;">
+      <div class="dock-rail" role="tablist">
+        <button type="button" class="dock-rail-tab" data-dock-panel="team" title="Team Builder">&#9876; Team</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="evo" title="Evolution &amp; Moves">&#129516; Evo</button>
+        <button type="button" class="dock-rail-tab active" data-dock-panel="catch" title="Auto-Catch Log">&#127919; Catch</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="safety" title="Safety &amp; Limits">&#128737; Safety</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="ads" title="Ads Inspector">&#128065; Ads</button>
+        <button id="closeCatchLogBtn" type="button" class="modal-close-icon dock-rail-close" title="Collapse Panel" style="box-shadow: none !important;">&#10005;</button>
+      </div>
+      <div class="dock-subbar">
+        <div class="dock-subbar-title">
           <span class="icon-pokeball-sm"></span>
-          <span style="white-space: nowrap;">Auto-Catch</span>
-          <span id="catchDateBadge" style="font-size: 9.5px; font-weight: 700; color: #388bfd; background: #070e1a; border: 1px solid #1a283e; border-radius: 4px; padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap;"></span>
+          <span>Auto-Catch</span>
+          <span id="catchDateBadge" style="font-size: 9.5px; font-weight: 700; color: #388bfd; background: #070e1a; border: 1px solid #1a283e; border-radius: 4px; padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;"></span>
         </div>
-        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-          <button id="switchTeamBuilderFromCatchBtn" class="btn" style="display: none; height: 22px; font-size: 10px; padding: 0 8px; box-shadow: none !important;" title="Switch to Team Builder panel">&#9876; Team Builder</button>
-          <button id="closeCatchLogBtn" class="modal-close-icon" title="Close Panel" style="box-shadow: none !important;">&#10005;</button>
-        </div>
+        <button id="switchTeamBuilderFromCatchBtn" class="btn" style="display: none; box-shadow: none !important;" title="Switch to Team Builder panel">&#9876; Team Builder</button>
       </div>
 
       <!-- Summary Stats Badges Grid -->
-      <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px;">
-        <div style="background: #0e1b30; border: 1px solid #1a283e; border-radius: 4px; padding: 4px 6px; text-align: center; box-shadow: none !important;">
-          <div style="font-size: 9px; color: #566e96; font-weight: 600; white-space: nowrap;">CAUGHT TODAY</div>
-          <div id="catchStatCount" style="font-size: 13px; font-weight: 700; color: #388bfd;">0</div>
+      <div class="dock-kpi-grid-3">
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">CAUGHT TODAY</div>
+          <div id="catchStatCount" class="dock-kpi-val" style="color: #388bfd;">0</div>
         </div>
-        <div style="background: #0e1b30; border: 1px solid #1a283e; border-radius: 4px; padding: 4px 6px; text-align: center; box-shadow: none !important;">
-          <div style="font-size: 9px; color: #566e96; font-weight: 600; white-space: nowrap;">MB STOCK</div>
-          <div id="catchStatMbStock" style="font-size: 13px; font-weight: 700; color: #e0ecfa;">--</div>
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">MB STOCK</div>
+          <div id="catchStatMbStock" class="dock-kpi-val">--</div>
         </div>
-        <div style="background: #0e1b30; border: 1px solid #1a283e; border-radius: 4px; padding: 4px 6px; text-align: center; box-shadow: none !important;">
-          <div style="font-size: 9px; color: #566e96; font-weight: 600; white-space: nowrap;">MB USED TODAY</div>
-          <div id="catchStatMbUsed" style="font-size: 13px; font-weight: 700; color: #388bfd;">0</div>
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">MB USED TODAY</div>
+          <div id="catchStatMbUsed" class="dock-kpi-val" style="color: #388bfd;">0</div>
         </div>
       </div>
 
       <!-- Poke Balls in Bag Stock Strip -->
-      <div id="ballStockStrip" style="background: #070e1a; border: 1px solid #1a283e; border-radius: 4px; padding: 6px 8px; margin-bottom: 8px; font-size: 10px; color: #e0ecfa; display: flex; justify-content: space-between; align-items: center; box-shadow: none !important;">
+      <div id="ballStockStrip" class="dock-card" style="margin-bottom: 8px; font-size: 10px; color: #e0ecfa; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;">
         <span style="font-weight: 600; color: #8eaad0;">Bag Balls:</span>
         <span id="ballStockDetails" style="color: #e0ecfa;">--</span>
       </div>
 
       <!-- Action Bar: Sync & Clear -->
-      <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+      <div style="display: flex; gap: 6px; margin-bottom: 8px; flex-shrink: 0;">
         <button id="refreshCatchLogBtn" type="button" class="btn btn-accent" style="flex: 1; height: 26px; font-size: 10.5px; box-shadow: none !important;" title="Request live inventory refresh from game view">&#8635; Sync Inventory</button>
         <button id="clearCatchLogBtn" type="button" class="btn" style="height: 26px; font-size: 10.5px; padding: 0 10px; box-shadow: none !important;" title="Clear today's caught Pokemon list">&#128465; Clear</button>
       </div>
@@ -3370,36 +3648,26 @@
 
     <!-- 8. DOCKED SIDE PANEL: EVOLUTION & ATTACK MOVES DECISION MAKER (1/4 OF WINDOW) -->
     <div id="aiAssistantModal" style="display: none; flex-direction: column; height: 100%; box-sizing: border-box; overflow: hidden;">
-      <!-- Header -->
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid #1a283e; white-space: nowrap; flex-shrink: 0;">
-        <div style="font-weight: 700; font-size: 12.5px; color: #e0ecfa; display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0;">
+      <div class="dock-rail" role="tablist">
+        <button type="button" class="dock-rail-tab" data-dock-panel="team" title="Team Builder">&#9876; Team</button>
+        <button type="button" class="dock-rail-tab active" data-dock-panel="evo" title="Evolution &amp; Moves">&#129516; Evo</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="catch" title="Auto-Catch Log">&#127919; Catch</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="safety" title="Safety &amp; Limits">&#128737; Safety</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="ads" title="Ads Inspector">&#128065; Ads</button>
+        <button id="closeAiAssistantBtn" type="button" class="modal-close-icon dock-rail-close" title="Collapse Panel" style="box-shadow: none !important;">&#10005;</button>
+      </div>
+      <div class="dock-subbar" style="margin-bottom: 6px;">
+        <div class="dock-subbar-title">
           <span style="font-size: 14px;">&#129516;</span>
           <span>Evolution &amp; Moves</span>
-          <span id="aiStatusChip" style="font-size: 9.5px; font-weight: 700; color: #10b981; background: #070e1a; border: 1px solid #1a283e; border-radius: 4px; padding: 1px 6px;">100% Uniques</span>
+          <span id="aiStatusChip" class="status-pill-inline">100% Uniques</span>
         </div>
-        <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-          <button id="switchTeamBuilderFromAiBtn" class="btn" style="display: none; height: 22px; font-size: 10px; padding: 0 8px; box-shadow: none !important;" title="Switch to Team Builder panel">&#9876; Team Builder</button>
-          <button id="closeAiAssistantBtn" class="modal-close-icon" title="Close Panel" style="box-shadow: none !important;">&#10005;</button>
-        </div>
+        <button id="switchTeamBuilderFromAiBtn" class="btn" style="display: none; box-shadow: none !important;" title="Switch to Team Builder panel">&#9876; Team Builder</button>
       </div>
 
-      <!-- Controls & Filter Toolbar -->
-      <div style="display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; flex-shrink: 0;">
-        <div style="display: flex; gap: 4px; align-items: center;">
-          <input type="text" id="evoSearchInput" placeholder="Filter box or search any Pokemon..." style="flex: 1; height: 26px; font-size: 10.5px; background: #070e1a; border: 1px solid #1a283e; color: #e0ecfa; border-radius: 4px; padding: 0 8px; outline: none; box-shadow: none !important;">
-          <button type="button" id="refreshEvoBoxBtn" class="btn btn-accent" style="height: 26px; font-size: 10px; font-weight: 700; padding: 0 8px; box-shadow: none !important;" title="Scan and analyze live DelugeRPG box for evolutions &amp; moves">&#8635; Scan Box</button>
-        </div>
-        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 3px;">
-          <button type="button" id="evoFilterUniqueBtn" class="btn btn-accent" style="height: 22px; font-size: 9.5px; font-weight: 700; padding: 0 2px; justify-content: center; box-shadow: none !important;">Evolve (<span id="evoCountUnique">0</span>)</button>
-          <button type="button" id="evoFilterMegasBtn" class="btn" style="height: 22px; font-size: 9.5px; font-weight: 600; padding: 0 2px; justify-content: center; box-shadow: none !important;">Megas (<span id="evoCountMegas">0</span>)</button>
-          <button type="button" id="evoFilterAllBtn" class="btn" style="height: 22px; font-size: 9.5px; font-weight: 600; padding: 0 2px; justify-content: center; box-shadow: none !important;">Box Moves (<span id="evoCountAll">0</span>)</button>
-          <button type="button" id="evoFilterBlockedBtn" class="btn" style="height: 22px; font-size: 9.5px; font-weight: 600; padding: 0 2px; justify-content: center; box-shadow: none !important;">Flawed (<span id="evoCountBlocked">0</span>)</button>
-        </div>
-      </div>
-
-      <!-- Live / Active Evolution & Moves Decision Card -->
-      <div style="background: #070e1a; border: 1px solid #1a283e; border-radius: 4px; padding: 6px 8px; margin-bottom: 6px; flex-shrink: 0; box-shadow: none !important;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
+      <!-- Pinned Active Evolution & Moves Decision Card -->
+      <div class="dock-card" style="margin-bottom: 6px; flex-shrink: 0;">
+        <div class="dock-card-header" style="margin-bottom: 5px;">
           <span style="font-size: 9.5px; font-weight: 700; color: #8eaad0; text-transform: uppercase; letter-spacing: 0.5px;">Active Decision</span>
           <span id="aiBattleOpponentBadge" style="font-size: 9.5px; font-weight: 700; color: #388bfd;">Select Pokemon Below</span>
         </div>
@@ -3417,9 +3685,20 @@
         </div>
       </div>
 
-      <!-- Main Scrollable Evolve-Ready Pokemon Box List -->
-      <div style="flex: 1; display: flex; flex-direction: column; min-height: 0; background: #070e1a; border: 1px solid #1a283e; border-radius: 4px; padding: 6px; box-shadow: none !important;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; padding-bottom: 3px; border-bottom: 1px solid #1a283e; flex-shrink: 0;">
+      <!-- Unified Box Explorer Card -->
+      <div class="dock-card" style="flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 5px;">
+        <div style="display: flex; gap: 4px; align-items: center; flex-shrink: 0;">
+          <input type="text" id="evoSearchInput" placeholder="Filter box or search any Pokemon..." style="flex: 1; height: 26px; font-size: 10.5px; background: #0e1b30; border: 1px solid #1a283e; color: #e0ecfa; border-radius: 4px; padding: 0 8px; outline: none; box-shadow: none !important;">
+          <button type="button" id="refreshEvoBoxBtn" class="btn btn-accent" style="height: 26px; font-size: 10px; font-weight: 700; padding: 0 8px; box-shadow: none !important;" title="Scan and analyze live DelugeRPG box for evolutions &amp; moves">&#8635; Scan Box</button>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; flex-shrink: 0;">
+          <button type="button" id="evoFilterUniqueBtn" class="btn btn-accent" style="height: 22px; font-size: 9px; font-weight: 700; padding: 0 2px; justify-content: center; white-space: nowrap; box-shadow: none !important;">Evolve (<span id="evoCountUnique">0</span>)</button>
+          <button type="button" id="evoFilterMegasBtn" class="btn" style="height: 22px; font-size: 9px; font-weight: 600; padding: 0 2px; justify-content: center; white-space: nowrap; box-shadow: none !important;">Megas (<span id="evoCountMegas">0</span>)</button>
+          <button type="button" id="evoFilterAllBtn" class="btn" style="height: 22px; font-size: 9px; font-weight: 600; padding: 0 2px; justify-content: center; white-space: nowrap; box-shadow: none !important;">Moves (<span id="evoCountAll">0</span>)</button>
+          <button type="button" id="evoFilterBlockedBtn" class="btn" style="height: 22px; font-size: 9px; font-weight: 600; padding: 0 2px; justify-content: center; white-space: nowrap; box-shadow: none !important;">Flawed (<span id="evoCountBlocked">0</span>)</button>
+          <button type="button" id="evoFilterDupesBtn" class="btn" style="height: 22px; font-size: 9px; font-weight: 600; padding: 0 2px; justify-content: center; white-space: nowrap; box-shadow: none !important;">Dupes (<span id="evoCountDupes">0</span>)</button>
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 3px; border-bottom: 1px solid #1a283e; flex-shrink: 0;">
           <span id="evoListHeaderTitle" style="font-size: 9.5px; font-weight: 700; color: #8eaad0; text-transform: uppercase;">Evolve-Ready Box Pokemon</span>
           <span id="evoReadyCountBadge" style="font-size: 9.5px; font-weight: 700; color: #10b981;">0 Available</span>
         </div>
@@ -3447,10 +3726,186 @@
       </div>
     </div>
 
-    <!-- 9. DOCKED SIDE PANEL: SAFETY & ANTI-BAN LIMITS (RETAINED FOR TEST & ARCHITECTURE PARITY) -->
+    <!-- 9. DOCKED SIDE PANEL: SAFETY & ANTI-BAN LIMITS (1/4 OF WINDOW) -->
     <div id="safetySettingsModal" style="display: none;">
-      <button id="closeSafetySettingsBtn" class="modal-close-icon" title="Close Panel" style="display: none; box-shadow: none !important;">&#10005;</button>
-      <button id="switchTeamBuilderFromSafetyBtn" class="btn" style="display: none; box-shadow: none !important;" title="Switch to Team Builder panel">&#9876; Team Builder</button>
+      <div class="dock-rail" role="tablist">
+        <button type="button" class="dock-rail-tab" data-dock-panel="team" title="Team Builder">&#9876; Team</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="evo" title="Evolution &amp; Moves">&#129516; Evo</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="catch" title="Auto-Catch Log">&#127919; Catch</button>
+        <button type="button" class="dock-rail-tab active" data-dock-panel="safety" title="Safety &amp; Limits">&#128737; Safety</button>
+        <button type="button" class="dock-rail-tab" data-dock-panel="ads" title="Ads Inspector">&#128065; Ads</button>
+        <button id="closeSafetySettingsBtn" type="button" class="modal-close-icon dock-rail-close" title="Collapse Panel" style="box-shadow: none !important;">&#10005;</button>
+      </div>
+      <div class="dock-subbar">
+        <div class="dock-subbar-title">
+          <span>&#128737;</span>
+          <span>Safety &amp; Anti-Ban</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <span id="safetyStatusChip" class="status-pill-inline">Active</span>
+          <button id="switchTeamBuilderFromSafetyBtn" class="btn" style="display: none; box-shadow: none !important;" title="Switch to Team Builder panel">&#9876; Team Builder</button>
+        </div>
+      </div>
+
+      <!-- Live 2x2 Safety Telemetry Mirror -->
+      <div class="dock-kpi-grid-2">
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">STEPS TODAY</div>
+          <div id="safetyPanelStepsMirror" class="dock-kpi-val">0 / --</div>
+        </div>
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">CATCHES TODAY</div>
+          <div id="safetyPanelCatchesMirror" class="dock-kpi-val">0 / --</div>
+        </div>
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">NEXT BREAK</div>
+          <div id="safetyPanelBreakMirror" class="dock-kpi-val" style="color: #388bfd;">--</div>
+        </div>
+        <div class="dock-kpi-cell">
+          <div class="dock-kpi-label">AUTO-STOP</div>
+          <div id="safetyPanelStopMirror" class="dock-kpi-val" style="color: #8eaad0;">--</div>
+        </div>
+      </div>
+
+      <!-- Scrollable Safety Control Cards -->
+      <div class="safety-scroll-body">
+        <div class="safety-card">
+          <div class="safety-card-head">
+            <span class="safety-card-title">Session Auto-Stop</span>
+            <label class="switch"><input type="checkbox" id="safetyAutoStopToggle" checked><span class="slider"></span></label>
+          </div>
+          <div class="safety-row">
+            <span style="color: #8eaad0;">Random range:</span>
+            <div class="safety-range-group">
+              <input type="number" id="safetyAutoStopMin" class="clean-num-input" min="1" max="180" value="5" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span style="color: #566e96; font-weight: 700;">-</span>
+              <input type="number" id="safetyAutoStopMax" class="clean-num-input" min="1" max="180" value="30" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span class="safety-unit">mins</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="safety-card">
+          <div class="safety-card-head">
+            <span class="safety-card-title">Movement Speed</span>
+            <label class="switch"><input type="checkbox" id="safetySpeedToggle" checked><span class="slider"></span></label>
+          </div>
+          <div class="safety-row">
+            <span style="color: #8eaad0;">Random range:</span>
+            <div class="safety-range-group">
+              <input type="number" id="safetySpeedMin" class="clean-num-input" min="0.1" max="30" step="0.1" value="1.7" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span style="color: #566e96; font-weight: 700;">-</span>
+              <input type="number" id="safetySpeedMax" class="clean-num-input" min="0.1" max="30" step="0.1" value="2.8" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span class="safety-unit">secs</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="safety-card">
+          <div class="safety-card-head">
+            <span class="safety-card-title">Random Map Rotation</span>
+            <label class="switch"><input type="checkbox" id="safetyMapRotationToggle"><span class="slider"></span></label>
+          </div>
+          <div class="safety-row">
+            <span style="color: #8eaad0;">Interval:</span>
+            <div class="safety-range-group">
+              <input type="number" id="safetyMapRotationMin" class="clean-num-input" min="1" max="180" value="10" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span style="color: #566e96; font-weight: 700;">-</span>
+              <input type="number" id="safetyMapRotationMax" class="clean-num-input" min="1" max="180" value="30" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span class="safety-unit">mins</span>
+            </div>
+          </div>
+          <div class="safety-row">
+            <span style="color: #8eaad0;">Next Rotation:</span>
+            <span id="safetyStatNextMapRotation" style="font-size: 10.5px; font-weight: 700; color: #38bdf8;">--</span>
+          </div>
+          <div class="safety-row" style="margin-top: 4px; padding-top: 5px; border-top: 1px solid #152238;">
+            <span style="font-size: 9.5px; font-weight: 700; color: #8eaad0; text-transform: uppercase;">Allowed Zones:</span>
+            <div style="display: flex; gap: 4px;">
+              <button type="button" id="safetyZonesSelectAllBtn" class="btn" style="padding: 1px 6px; font-size: 9px; height: 18px; box-shadow: none !important;">All</button>
+              <button type="button" id="safetyZonesClearBtn" class="btn" style="padding: 1px 6px; font-size: 9px; height: 18px; box-shadow: none !important;">Clear</button>
+            </div>
+          </div>
+          <div id="safetyMapZonesContainer" class="safety-zone-grid" style="margin-top: 4px;">
+            <label class="safety-zone-item"><input type="checkbox" class="safety-zone-checkbox" value="overworld" checked><span>Overworld (25)</span></label>
+            <label class="safety-zone-item"><input type="checkbox" class="safety-zone-checkbox" value="snowcave" checked><span>Shivering Cave (4)</span></label>
+            <label class="safety-zone-item"><input type="checkbox" class="safety-zone-checkbox" value="volcano" checked><span>Magma Lagoon (4)</span></label>
+            <label class="safety-zone-item"><input type="checkbox" class="safety-zone-checkbox" value="rockcave" checked><span>Sea Cave (4)</span></label>
+            <label class="safety-zone-item"><input type="checkbox" class="safety-zone-checkbox" value="pkmnmansion" checked><span>Mystery Villa (4)</span></label>
+            <label class="safety-zone-item"><input type="checkbox" class="safety-zone-checkbox" value="pkmntower" checked><span>Lost Souls (3)</span></label>
+            <label class="safety-zone-item"><input type="checkbox" class="safety-zone-checkbox" value="powerplant" checked><span>Charged Chateau (3)</span></label>
+            <label class="safety-zone-item"><input type="checkbox" class="safety-zone-checkbox" value="unownruins" checked><span>Lost Inscriptions (2)</span></label>
+          </div>
+        </div>
+
+        <div class="safety-card">
+          <div class="safety-card-head">
+            <span class="safety-card-title">Forced Rest Breaks</span>
+            <label class="switch"><input type="checkbox" id="safetyBreakToggle" checked><span class="slider"></span></label>
+          </div>
+          <div class="safety-row">
+            <span style="color: #8eaad0;">Step trigger:</span>
+            <div class="safety-range-group">
+              <input type="number" id="safetyBreakMinSteps" class="clean-num-input" min="10" max="1000" value="50" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span style="color: #566e96; font-weight: 700;">-</span>
+              <input type="number" id="safetyBreakMaxSteps" class="clean-num-input" min="10" max="1000" value="200" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span class="safety-unit">steps</span>
+            </div>
+          </div>
+          <div class="safety-row">
+            <span style="color: #8eaad0;">Rest duration:</span>
+            <div class="safety-range-group">
+              <input type="number" id="safetyBreakMinDur" class="clean-num-input" min="5" max="600" value="45" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span style="color: #566e96; font-weight: 700;">-</span>
+              <input type="number" id="safetyBreakMaxDur" class="clean-num-input" min="5" max="600" value="200" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span class="safety-unit">secs</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="safety-card">
+          <div class="safety-card-head">
+            <span class="safety-card-title">Daily Safe Ceilings</span>
+            <label class="switch"><input type="checkbox" id="safetyDailyToggle" checked><span class="slider"></span></label>
+          </div>
+          <div class="safety-row">
+            <span style="color: #8eaad0;">Daily steps:</span>
+            <div class="safety-range-group">
+              <input type="number" id="safetyDailyMinSteps" class="clean-num-input" min="50" max="5000" value="500" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span style="color: #566e96; font-weight: 700;">-</span>
+              <input type="number" id="safetyDailyMaxSteps" class="clean-num-input" min="50" max="5000" value="1000" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span class="safety-unit">steps</span>
+            </div>
+          </div>
+          <div class="safety-row">
+            <span style="color: #8eaad0;">Daily catches:</span>
+            <div class="safety-range-group">
+              <input type="number" id="safetyDailyMinCatches" class="clean-num-input" min="1" max="100" value="10" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span style="color: #566e96; font-weight: 700;">-</span>
+              <input type="number" id="safetyDailyMaxCatches" class="clean-num-input" min="1" max="100" value="20" style="width: 50px; height: 22px; font-size: 10.5px;">
+              <span class="safety-unit">catches</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="safety-card">
+          <div class="safety-card-head">
+            <span class="safety-card-title">Anti-Bot Emergency</span>
+            <label class="switch"><input type="checkbox" id="safetyAntiBotToggle" checked><span class="slider"></span></label>
+          </div>
+          <div style="display: flex; gap: 6px;">
+            <button type="button" id="testAlarmBtn" class="btn" style="flex: 1; height: 24px; font-size: 10px; font-weight: 600; padding: 0 8px; box-shadow: none !important;" title="Test repeating audio alarm siren">&#128266; Test Alarm</button>
+            <button type="button" id="silenceAlarmModalBtn" class="btn" style="height: 24px; font-size: 10px; font-weight: 600; padding: 0 10px; box-shadow: none !important;" title="Silence active alarm siren">&#128263; Silence</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pinned Safety Action Footer -->
+      <div class="safety-footer">
+        <button id="saveSafetySettingsBtn" type="button" class="btn btn-accent" style="flex: 1; height: 26px; font-size: 10.5px; font-weight: 700; box-shadow: none !important;" title="Save and apply randomized safety configuration">Save &amp; Apply</button>
+        <button id="rerollSafetyTargetsBtn" type="button" class="btn" style="height: 26px; font-size: 10.5px; padding: 0 8px; box-shadow: none !important;" title="Roll new randomized thresholds">&#127922; Roll</button>
+        <button id="resetDailySafetyBtn" type="button" class="btn" style="height: 26px; font-size: 10.5px; padding: 0 8px; box-shadow: none !important;" title="Reset today's safety counters">&#128465; Reset</button>
+      </div>
     </div>
   </div>
 

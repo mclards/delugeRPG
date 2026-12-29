@@ -10559,6 +10559,36 @@ ipcRenderer.on('scout-player-roster', async (event, data) => {
 window.addEventListener('DOMContentLoaded', () => {
     if (typeof pruneExpiredGuestSessionFlags === 'function') pruneExpiredGuestSessionFlags();
     const path = (window.location.pathname || '').toLowerCase();
+    if (path === '/team' || path === '/team/') {
+        try {
+            const teamIds = [];
+            const seenTeamIds = new Set();
+            const teamLinks = document.querySelectorAll('a[href*="/team/replace/"], a[href*="/team/move/up/"], a[href*="/team/move/down/"]');
+            for (let i = 0; i < teamLinks.length && teamIds.length < 6; i++) {
+                const href = teamLinks[i].getAttribute('href') || '';
+                const m = href.match(/\/team\/(?:replace|move\/(?:up|down))\/([A-Za-z0-9_-]{3,32})/i);
+                if (m && m[1] && !seenTeamIds.has(m[1])) {
+                    seenTeamIds.add(m[1]);
+                    teamIds.push(m[1]);
+                }
+            }
+            if (teamIds.length === 0) {
+                const teamScope = document.querySelector('#yourteam, .yourteam, .teamwrap, main') || document;
+                const evolveLinks = teamScope.querySelectorAll('a[href*="/pokemon/evolve/"]');
+                for (let i = 0; i < evolveLinks.length && teamIds.length < 6; i++) {
+                    const href = evolveLinks[i].getAttribute('href') || '';
+                    const m = href.match(/\/pokemon\/evolve\/([A-Za-z0-9_-]{3,32})/i);
+                    if (m && m[1] && !seenTeamIds.has(m[1])) {
+                        seenTeamIds.add(m[1]);
+                        teamIds.push(m[1]);
+                    }
+                }
+            }
+            if (teamIds.length > 0 && typeof ipcRenderer !== 'undefined' && typeof ipcRenderer.sendToHost === 'function') {
+                ipcRenderer.sendToHost('current-team-synced', { ids: teamIds, source: '/team' });
+            }
+        } catch (_) {}
+    }
     if (path.indexOf('/team/edit') !== -1) {
         injectTeamSaveSpy();
         try {

@@ -80,6 +80,8 @@
     "teamRosterMode": "TRAINING",
     "teamPoolFilter": "ANY",
     "lockedTrainingIds": [],
+    "lastEquippedTeamIds": [],
+    "lastEquippedCarryId": "",
     "enableVariantFilter": false,
     "teamBattleMode": "NPC",
     "pvpStrategy": "GODSQUAD",

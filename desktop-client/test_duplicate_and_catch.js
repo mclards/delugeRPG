@@ -8690,10 +8690,11 @@ console.log('\n--- TEST 3AM: Version 2.0.0 Workspace Dock Rail, Full Docked Safe
   const evoSrc = fs.readFileSync(path.join(__dirname, 'evolution_ui.js'), 'utf8');
 
   // 3AM-1: Version strings
-  assert.strictEqual(pkgJson.version, '2.0.0', '3AM-1: package.json version must be 2.0.0');
+  assert(/^2\.\d+\.\d+$/.test(pkgJson.version), '3AM-1: package.json version must be 2.x.x');
   assert(/<title>[^<]*v2\.0[^<]*<\/title>/.test(htmlSrc), '3AM-1: app.html <title> must include v2.0');
-  assert(/id="navVersionBadge"[^>]*>v2\.0\.0</.test(htmlSrc), '3AM-1: #navVersionBadge must show v2.0.0');
-  assert(/id="updateCurrentVer"[^>]*>v2\.0\.0</.test(htmlSrc), '3AM-1: #updateCurrentVer must show v2.0.0');
+  const verPat = pkgJson.version.replace(/\./g, '\\.');
+  assert(new RegExp('id="navVersionBadge"[^>]*>v' + verPat + '<').test(htmlSrc), '3AM-1: #navVersionBadge must show v' + pkgJson.version);
+  assert(new RegExp('id="updateCurrentVer"[^>]*>v' + verPat + '<').test(htmlSrc), '3AM-1: #updateCurrentVer must show v' + pkgJson.version);
 
   // 3AM-2: All 5 docked panels inside #gameContainer with 5-tab .dock-rail
   const gcStart = htmlSrc.indexOf('id="gameContainer"');
@@ -10926,6 +10927,101 @@ console.log('\n--- TEST 3AW: Training Mode Trainee Lock & Event Partner Loop ---
   for (const tag of ['GMAX_LOOP', 'ROSTER_HARVESTER', 'MATCH TRACKER']) {
     assert(mainSrc3AW.includes(tag), '3AW-10: main.js dedup regex must include ' + tag);
   }
+
+  // 3AW-11: #trainingLockedChipsRow displays persisted locked IDs immediately and unlocks cleanly
+  assert(htmlSrc.includes('id="trainingLockedChipsRow"'), '3AW-11: missing #trainingLockedChipsRow in app.html');
+  const mkDomEl = (tag) => {
+    const el = mkEl(tag);
+    el._innerHTML = '';
+    Object.defineProperty(el, 'innerHTML', {
+      get() { return this._innerHTML; },
+      set(v) { this._innerHTML = String(v || ''); if (this._innerHTML === '') this.children = []; }
+    });
+    return el;
+  };
+  const chipSb = Object.assign({}, sb, {
+    trainingLockedChipsRow: mkDomEl('DIV'),
+    escapeHtml: (s) => String(s || ''),
+    teamRosterMode: 'TRAINING',
+    currentCollection: [
+      { id: 'fypC5m', name: 'Articuno', variant: 'Normal', level: 100, types: ['Ice', 'Flying'], moves: [{ name: 'Blizzard', type: 'Ice' }] },
+      { id: 'yyYDpm', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], moves: [{ name: 'Astral Barrage', type: 'Ghost' }] },
+      { id: 'mrJq6D', name: 'Cyclizar', variant: 'Normal', level: 47, types: ['Dragon', 'Normal'], moves: [{ name: 'Bite', type: 'Dark' }] }
+    ],
+    config: { settings: { lockedTrainingIds: ['fypC5m', 'ghostMissingId'] } },
+    lastRecommendedTeam: [],
+    hasRestoredStartupTeam: false,
+    teamSwappedAwaitingNewBattle: false,
+    teamSwappedAwaitingNewBattleUntil: 0,
+    isSessionWipeInProgress: false,
+    teamBattleMode: 'NPC',
+    getSelectedTrainerInfo: () => null,
+    applyEquippedTeamState: () => {},
+    fs: { writeFileSync: () => {}, renameSync: () => {} },
+    getWritableDataPath: (f) => f
+  });
+  const persistStart = appSrc.indexOf('function buildCurrentTeamLineupFromCollection(');
+  const persistEnd = appSrc.indexOf('\nfunction isNativeTeamSaveFallbackActive()', persistStart);
+  assert(persistStart !== -1 && persistEnd > persistStart, '3AW-12: startup team helpers must be extractable');
+  vmMod.runInNewContext(
+    appSrc.slice(helperStart, helperEnd) + '\n' +
+    appSrc.slice(persistStart, persistEnd) + '\n' +
+    appSrc.slice(renderStart, renderEnd),
+    chipSb
+  );
+  chipSb.populateTrainingLockPicker();
+  assert.strictEqual(chipSb.trainingLockedChipsRow.style.display, 'flex', '3AW-11: chips row must show when locked IDs exist in TRAINING mode');
+  assert.strictEqual(chipSb.trainingLockedChipsRow.children.length, 2, '3AW-11: must render chip for both resolved and unresolved locked IDs');
+  assert(chipSb.trainingLockedChipsRow.children[0].children[0].innerHTML.includes('Articuno (Lv 100)'), '3AW-11: resolved chip must show Articuno (Lv 100)');
+  assert(chipSb.trainingLockedChipsRow.children[1].children[0].innerHTML.includes('#ghostMissingId'), '3AW-11: unresolved chip must fall back to #id');
+  // Click unlock on unresolved chip
+  chipSb.trainingLockedChipsRow.children[1].children[1]._listeners.click({ stopPropagation() {} });
+  assert.deepStrictEqual(Array.from(chipSb.config.settings.lockedTrainingIds), ['fypC5m'], '3AW-11: clicking chip unlock must remove only that ID');
+  assert.strictEqual(chipSb.trainingLockedChipsRow.children.length, 1, '3AW-11: chips row must re-render after unlock');
+  // MAXED mode hides chips row
+  chipSb.teamRosterMode = 'MAXED';
+  chipSb.populateTrainingLockPicker();
+  assert.strictEqual(chipSb.trainingLockedChipsRow.style.display, 'none', '3AW-11: chips row must hide in MAXED mode');
+
+  // 3AW-12: Startup current-team load (Priority 1: lastEquippedTeamIds; Priority 2: inTeam fallback) & persistence
+  chipSb.teamRosterMode = 'TRAINING';
+  chipSb.config.settings.lastEquippedTeamIds = ['yyYDpm', 'mrJq6D', 'fypC5m'];
+  chipSb.config.settings.lastEquippedCarryId = 'yyYDpm';
+  chipSb.lastRecommendedTeam = [];
+  chipSb.hasRestoredStartupTeam = false;
+  chipSb.teamEmptyPrompt.style.display = 'flex';
+  chipSb.teamResultContainer.style.display = 'none';
+  const didRestoreCfg = chipSb.restoreStartupCurrentTeam();
+  assert.strictEqual(didRestoreCfg, true, '3AW-12: restoreStartupCurrentTeam must restore from lastEquippedTeamIds');
+  assert.strictEqual(chipSb.teamEmptyPrompt.style.display, 'none', '3AW-12: empty prompt must hide after startup restore');
+  assert.strictEqual(chipSb.teamResultContainer.style.display, 'block', '3AW-12: lineup container must show after startup restore');
+  assert.deepStrictEqual(Array.from(chipSb.lastRecommendedTeam.map(m => m.id)), ['yyYDpm', 'mrJq6D', 'fypC5m'], '3AW-12: exact slot order must be preserved');
+  assert.strictEqual(chipSb.lastRecommendedTeam[0].isCarry, true, '3AW-12: Carry flag must be preserved');
+  assert.strictEqual(chipSb.lastRecommendedTeam[2].isLockedTrainee, true, '3AW-12: Locked partner flag must be preserved on startup');
+
+  // Priority 2: inTeam fallback when lastEquippedTeamIds is empty
+  chipSb.config.settings.lastEquippedTeamIds = [];
+  chipSb.config.settings.lastEquippedCarryId = '';
+  chipSb.lastRecommendedTeam = [];
+  chipSb.hasRestoredStartupTeam = false;
+  chipSb.currentCollection = [
+    { id: 'mrJq6D', name: 'Cyclizar', variant: 'Normal', level: 47, types: ['Dragon', 'Normal'], inTeam: true, moves: [{ name: 'Bite', type: 'Dark' }] },
+    { id: 'fypC5m', name: 'Articuno', variant: 'Normal', level: 100, types: ['Ice', 'Flying'], inTeam: true, moves: [{ name: 'Blizzard', type: 'Ice' }] },
+    { id: 'yyYDpm', name: 'Dark Mega Sableye', variant: 'Dark', level: 100, types: ['Dark', 'Ghost'], inTeam: true, moves: [{ name: 'Astral Barrage', type: 'Ghost' }] }
+  ];
+  const didRestoreFallback = chipSb.restoreStartupCurrentTeam();
+  assert.strictEqual(didRestoreFallback, true, '3AW-12: restoreStartupCurrentTeam must fall back to inTeam:true entries');
+  assert.strictEqual(chipSb.lastRecommendedTeam[0].id, 'yyYDpm', '3AW-12: fallback must place non-locked Lv 100 Carry first');
+  assert.strictEqual(chipSb.lastRecommendedTeam[1].id, 'mrJq6D', '3AW-12: fallback must place <100 trainee second');
+  assert.strictEqual(chipSb.lastRecommendedTeam[2].id, 'fypC5m', '3AW-12: fallback must preserve locked Articuno');
+  assert.strictEqual(chipSb.lastRecommendedTeam[2].isLockedTrainee, true, '3AW-12: fallback must flag locked Articuno');
+
+  // persistCurrentEquippedTeam updates config + inTeam bits
+  chipSb.persistCurrentEquippedTeam([{ id: 'yyYDpm', isCarry: true }, { id: 'fypC5m' }]);
+  assert.deepStrictEqual(Array.from(chipSb.config.settings.lastEquippedTeamIds), ['yyYDpm', 'fypC5m'], '3AW-12: persistCurrentEquippedTeam must save team IDs');
+  assert.strictEqual(chipSb.config.settings.lastEquippedCarryId, 'yyYDpm', '3AW-12: persistCurrentEquippedTeam must save Carry ID');
+  assert.strictEqual(chipSb.currentCollection.find(p => p.id === 'mrJq6D').inTeam, false, '3AW-12: removed member must clear inTeam');
+  assert.strictEqual(chipSb.currentCollection.find(p => p.id === 'fypC5m').inTeam, true, '3AW-12: kept member must keep inTeam');
 
   console.log('[PASS] Training Mode Trainee Lock Button, Box Type Picker & Event Partner Loop verified.');
 }

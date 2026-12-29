@@ -994,6 +994,27 @@ function handleLiveBattleOpponents(data) {
         return Object.assign({}, u, { hp: maxHp, maxHp: maxHp, isFainted: false });
       });
       lastKnownUserTeam = data.userTeam;
+      if (Array.isArray(data.userTeam) && data.userTeam.length > 0 && typeof persistCurrentEquippedTeam === 'function' && Array.isArray(currentCollection) && currentCollection.length > 0) {
+        const resolvedLiveTeam = [];
+        const seenLiveIds = new Set();
+        data.userTeam.forEach(u => {
+          if (!u) return;
+          const matchedBox = (u.id ? currentCollection.find(c => c && String(c.id) === String(u.id)) : null) ||
+            currentCollection.find(c => c && matchesTeamEntryName(u, c) && (u.levelKnown === false || !u.level || c.level === u.level)) ||
+            currentCollection.find(c => c && matchesTeamEntryName(u, c));
+          if (matchedBox && matchedBox.id && !seenLiveIds.has(String(matchedBox.id))) {
+            seenLiveIds.add(String(matchedBox.id));
+            resolvedLiveTeam.push({
+              id: String(matchedBox.id),
+              isCarry: Boolean(u.isCarry),
+              isLockedTrainee: Boolean(!u.isCarry && u.isLockedTrainee)
+            });
+          }
+        });
+        if (resolvedLiveTeam.length > 0) {
+          persistCurrentEquippedTeam(resolvedLiveTeam, { renderIfEmpty: true, silent: true });
+        }
+      }
     }
     if (data.userActivePokemon && data.userActivePokemon.name) {
       const actKey = data.userActivePokemon.name.toLowerCase();

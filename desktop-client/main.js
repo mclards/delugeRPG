@@ -633,10 +633,34 @@ function setupSessionHardening(ses, config) {
     const isCloudflareOrMapPoll = details.url && (details.url.includes('/cdn-cgi/') || details.url.includes('/ajax/map/positions/'));
     const isAjaxOrPost = (details.method === 'POST' || (details.url && details.url.includes('/ajax/'))) && !isCloudflareOrMapPoll;
     if (isAjaxOrPost) {
+      let teamSaveIds = null;
+      if (details.method === 'POST' && details.url && (details.url.includes('/ajax/team/edit/save') || details.url.includes('/ajax/team/save')) && details.uploadData && details.uploadData.length > 0) {
+        try {
+          const bodyParts = [];
+          for (const item of details.uploadData) {
+            if (item && item.bytes) {
+              bodyParts.push(Buffer.from(item.bytes).toString('utf8'));
+            }
+          }
+          const params = new URLSearchParams(bodyParts.join(''));
+          const rawIds = params.getAll('mem[]').concat(params.getAll('mem'));
+          const seen = new Set();
+          const extracted = [];
+          for (const rawId of rawIds) {
+            const cleanId = String(rawId || '').trim();
+            if (cleanId && !seen.has(cleanId) && extracted.length < 6) {
+              seen.add(cleanId);
+              extracted.push(cleanId);
+            }
+          }
+          if (extracted.length > 0) teamSaveIds = extracted;
+        } catch (_) {}
+      }
       inFlightAjaxRequests.set(details.id, {
         url: details.url,
         method: details.method,
-        startTime: Date.now()
+        startTime: Date.now(),
+        teamSaveIds
       });
     }
 
@@ -672,14 +696,18 @@ function setupSessionHardening(ses, config) {
       const elapsed = Date.now() - tracked.startTime;
       const shortUrl = tracked.url.replace(/^https?:\/\/[^\/]+/, '');
       backendLog('NETWORK_FEEDBACK', `${tracked.method} ${shortUrl} -> Status: ${details.statusCode} (${elapsed}ms)`);
+      const feedbackPayload = {
+        method: tracked.method,
+        url: shortUrl,
+        status: details.statusCode,
+        elapsedMs: elapsed,
+        success: details.statusCode >= 200 && details.statusCode < 400
+      };
+      if (feedbackPayload.success && Array.isArray(tracked.teamSaveIds) && tracked.teamSaveIds.length > 0) {
+        feedbackPayload.teamSaveIds = tracked.teamSaveIds;
+      }
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-        mainWindow.webContents.send('action-feedback-event', {
-          method: tracked.method,
-          url: shortUrl,
-          status: details.statusCode,
-          elapsedMs: elapsed,
-          success: details.statusCode >= 200 && details.statusCode < 400
-        });
+        mainWindow.webContents.send('action-feedback-event', feedbackPayload);
       }
     }
   });

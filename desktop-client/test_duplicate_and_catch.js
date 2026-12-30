@@ -11202,6 +11202,356 @@ console.log('\n--- TEST 3AX: Play/Pause Unblock During Box Sync & Preload Scan A
   });
 }
 
+// 3AY: Play/Pause Stale-Target Skip, Training Battle Fast-Sweep Handoff & Decisive Action Guards
+console.log('\n--- TEST 3AY: Play/Pause Stale-Target Skip & Decisive Training Battle Flow ---');
+{
+  const vmMod = require('vm');
+  const appSrc3AY = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const preloadSrc3AY = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+  const roamingSrc3AY = fs.readFileSync(path.join(__dirname, 'roaming_telemetry_ui.js'), 'utf8');
+  const ai3AY = require('./ai_agent_bridge.js');
+
+  // 3AY-1: Play/Pause stale-target skip end-to-end (host -> preload)
+  const shStart = appSrc3AY.indexOf('function syncHuntingState(');
+  const shEnd = appSrc3AY.indexOf('\nfunction syncUserCollectionToGuest(', shStart);
+  const utStart = appSrc3AY.indexOf('function updateToggleButton(');
+  const utEnd = appSrc3AY.indexOf('\nfunction toggleHunting(', utStart);
+  const thStart = appSrc3AY.indexOf('function toggleHunting() {');
+  const thEnd = appSrc3AY.indexOf('\nconst MIN_STEP_DELAY_FLOOR_MS =', thStart);
+  assert(shStart !== -1 && shEnd > shStart && utStart !== -1 && utEnd > utStart && thStart !== -1 && thEnd > thStart, '3AY-1: host blocks must be extractable');
+  const hostSent3AY = [];
+  const hostSb3AY = {
+    Date, Array, Object, String, Number, Boolean, Math, JSON,
+    isRunning: false,
+    autoStartRemainingSeconds: 0,
+    isAutoCatchCountdownActive: true,
+    isAutoCatchCountdownActiveUntil: Date.now() + 30000,
+    skipCurrentEncounterOnNextStart: false,
+    pendingSyncSkipCurrentEncounter: false,
+    userManuallyPaused: false,
+    wasHuntingBeforeAutoCatch: true,
+    wasHuntingBeforeAutoCatchUntil: Date.now() + 30000,
+    pendingPostCatchAnchorRestore: false,
+    pendingPostCatchAnchorRestoreUntil: 0,
+    isRestoringPinnedMap: false,
+    isRestoringPinnedMapUntil: 0,
+    wasHuntingBeforeAnchorRestore: false,
+    wasHuntingBeforeAnchorRestoreUntil: 0,
+    isPreHuntingSyncInProgress: false,
+    pendingPreHuntingSyncCallback: null,
+    boxScanWatchdogTimer: null,
+    anchorRestoreTimer: null,
+    battleAutoStepTimer: null,
+    isBattleAutoRunning: false,
+    walkTimeout: null,
+    sessionAutoStopTimer: null,
+    sessionAutoStopTime: null,
+    sessionAutoStopTargetMins: 60,
+    mapRotationTimer: null,
+    nextMapRotationTime: null,
+    isMapRotationDue: false,
+    breakCountdownTimer: null,
+    isRestBreakActive: false,
+    outOfStockPaused: false,
+    isEncounterOnScreen: true,
+    targetEncounterActive: true,
+    isGuestInputFocused: false,
+    isStepPending: false,
+    stepPendingTicks: 0,
+    wanderStepsLeft: 5,
+    isResumingFromMicroPause: false,
+    isResumingFromIdlePause: false,
+    currentDirectionKey: 'Left',
+    nextBreakStepTarget: 100,
+    isBallInventorySynced: true,
+    dailyCatchData: { masterBallStock: 10, caught: [] },
+    dailySafetyState: { todaySteps: 0, dailyStepCeiling: 5000, todayCatches: 0, dailyCatchCeiling: 100 },
+    config: { settings: { autoCatchMasterBall: true, stepsPerDirection: 5, targetPreset: 'custom', selectedVariants: ['Normal'] }, safety: {} },
+    toggleBtn: { className: '', title: '', blur() {} },
+    btnIcon: { innerHTML: '' },
+    btnText: { textContent: '' },
+    delugeView: {
+      send: (ch, p) => hostSent3AY.push({ ch, p }),
+      getURL: () => 'https://www.delugerpg.com/map/volcano2'
+    },
+    isCurrentPageMap: () => true,
+    isMapUrl: (u) => String(u).includes('/map'),
+    setPinnedHuntingMap: () => {},
+    cancelPendingAutoStart: () => {},
+    stopAllBattleAutomation: () => {},
+    markActiveAutomationMode: () => {},
+    ensureTodaySafetyState: () => {},
+    getRandomInRange: (a) => a,
+    rollNextBreakTargets: () => {},
+    isMapRotationActive: () => false,
+    scheduleNextMapRotation: () => {},
+    updateSafetyTelemetryUI: () => {},
+    isDirectionPhysicallyBlocked: () => false,
+    chooseEvadeDirection: (d) => d,
+    ensureMemorySyncedBeforeHunting: (cb) => cb(),
+    scheduleNextStep: () => {},
+    updateStatus: () => {},
+    playAlarmSound: () => {},
+    backendLog: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    clearInterval: () => {}
+  };
+  vmMod.runInNewContext(
+    appSrc3AY.slice(shStart, shEnd) + '\n' +
+    appSrc3AY.slice(utStart, utEnd) + '\n' +
+    appSrc3AY.slice(thStart, thEnd),
+    hostSb3AY
+  );
+  // First click cancels active auto-catch countdown and remembers to skip the stale encounter
+  hostSb3AY.toggleHunting();
+  assert.strictEqual(hostSb3AY.isRunning, false, '3AY-1: first click must pause auto-catch');
+  assert.strictEqual(hostSb3AY.skipCurrentEncounterOnNextStart, true, '3AY-1: cancelling auto-catch must set skipCurrentEncounterOnNextStart');
+  // Second click starts hunting and tells preload to skip the stale encounter on screen
+  hostSent3AY.length = 0;
+  hostSb3AY.toggleHunting();
+  assert.strictEqual(hostSb3AY.isRunning, true, '3AY-1: second click must start hunting');
+  assert.strictEqual(hostSb3AY.skipCurrentEncounterOnNextStart, false, '3AY-1: skip flag must clear after dispatch');
+  const hscMsg = hostSent3AY.find(m => m.ch === 'hunting-state-changed');
+  assert(hscMsg && hscMsg.p && hscMsg.p.isHunting === true && hscMsg.p.skipCurrentEncounter === true, '3AY-1: hunting-state-changed must carry skipCurrentEncounter:true');
+
+  // Verify preload skips same encounter DOM sig and resets once encounter clears
+  const pHscStart = preloadSrc3AY.indexOf('let skippedEncounterContainerSig = ');
+  const pHscEnd = preloadSrc3AY.indexOf('\n// --- OWNED POKEMON & MEGA EVOLUTION', pHscStart);
+  assert(pHscStart !== -1 && pHscEnd > pHscStart, '3AY-1: preload hunting-state-changed block must be extractable');
+  let pScans = 0;
+  let encText = 'Chrome Pignite Appeared! Lv 24';
+  const pHandlers3AY = {};
+  const pSb3AY = {
+    window: { location: { pathname: '/map/volcano2' } },
+    document: {
+      getElementById: () => ({ innerText: encText, textContent: encText })
+    },
+    isHuntingActive: false,
+    lastFoundTarget: 'CHROME Pignite',
+    lastIgnoredEncounter: '',
+    lastEvaluatedEncounterSignature: 'old',
+    isEncounterOrCatchUIPresent: () => encText.length > 0,
+    getEncounterContainer: () => (encText ? { innerText: encText, textContent: encText } : null),
+    clearAutoCatchSession: () => {},
+    scanForTargets: () => { pScans++; },
+    getSkippedSig: null,
+    ipcRenderer: { on: (ch, fn) => { pHandlers3AY[ch] = fn; } }
+  };
+  vmMod.runInNewContext(preloadSrc3AY.slice(pHscStart, pHscEnd) + '\ngetSkippedSig = () => skippedEncounterContainerSig;', pSb3AY);
+  pHandlers3AY['hunting-state-changed'](null, { isHunting: true, skipCurrentEncounter: true });
+  assert.strictEqual(pScans, 0, '3AY-1: preload must NOT call scanForTargets immediately when skipCurrentEncounter:true');
+  assert.strictEqual(pSb3AY.getSkippedSig(), 'chrome pignite appeared! lv 24', '3AY-1: preload must snapshot stale encounter signature');
+  assert(preloadSrc3AY.includes("if (curEncDomSig && curEncDomSig === skippedEncounterContainerSig)"), '3AY-1: scanForTargets must skip matching stale encounter');
+  assert(preloadSrc3AY.includes("step: 'aborted'"), '3AY-1: triggerTargetFound must emit aborted when catch button unavailable');
+  assert(appSrc3AY.includes("} else if (step === 'aborted') {"), '3AY-1: app.js must clear auto-catch countdown on aborted step');
+
+  // Helper to run computeAiBattleActionConfig cleanly
+  const cfgStart = appSrc3AY.indexOf('function computeAiBattleActionConfig(');
+  const cfgEnd = appSrc3AY.indexOf('\nfunction updateTeamBuilderBattleAction(', cfgStart);
+  assert(cfgStart !== -1 && cfgEnd > cfgStart, '3AY-2: computeAiBattleActionConfig must be extractable');
+  const mkCfgSb = () => {
+    const dispatched = [];
+    const sb = {
+      Array, Object, String, Number, Boolean, Math, JSON, Set, Date,
+      isUnlockChallengeActive: false,
+      isCaptchaAlarmActive: false,
+      aiAssistant: ai3AY,
+      teamBattleMode: 'NPC',
+      teamRosterMode: 'TRAINING',
+      currentMatchParticipants: new Set(),
+      currentMatchAttackedPokemon: new Set(),
+      currentMatchSwitchCount: 0,
+      currentMatchItemCount: 0,
+      lastTurnActionType: '',
+      justSwitchedActivePokemon: new Set(),
+      getLockedTrainingIds: () => [],
+      formatCompactBattleName: (s) => String(s || ''),
+      escapeHtml: (s) => String(s || ''),
+      backendLog: () => {},
+      executeAiBattleAction: (action, payload) => dispatched.push({ action, payload }),
+      _dispatched: dispatched
+    };
+    vmMod.runInNewContext(appSrc3AY.slice(cfgStart, cfgEnd), sb);
+    return sb;
+  };
+
+  // Shared Wallace team matching live logs
+  const wallaceRoster = [
+    { name: 'Wailord', types: ['Water'], level: 100, hp: 0, maxHp: 400, isFainted: true },
+    { name: 'Milotic', types: ['Water'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCurrentActive: true },
+    { name: 'Ludicolo', types: ['Water', 'Grass'], level: 100, hp: 400, maxHp: 400, isFainted: false }
+  ];
+  const wallaceColl = [
+    { id: 'R5TBMr', name: 'Dark Mega Sceptile', variant: 'Dark', level: 100, types: ['Grass', 'Dragon'], moves: [{ name: 'Leaf Storm', type: 'Grass' }, { name: 'Leaf Blade', type: 'Grass' }, { name: 'Night Slash', type: 'Dark' }] },
+    { id: 's1MwBc', name: 'Ghostly Meloetta (Pirouette)', variant: 'Ghostly', level: 76, types: ['Normal', 'Fighting'], moves: [{ name: 'Close Combat', type: 'Fighting' }, { name: 'Hyper Voice', type: 'Normal' }] },
+    { id: 'j5vzfR', name: 'Dark Jangmo-o', variant: 'Dark', level: 71, types: ['Dragon'], moves: [{ name: 'Dragon Tail', type: 'Dragon' }, { name: 'Rock Slide', type: 'Rock' }] },
+    { id: 'Lgym7X', name: 'Dark Eevee', variant: 'Dark', level: 62, types: ['Normal'], moves: [{ name: 'Bite', type: 'Dark' }, { name: 'Take Down', type: 'Normal' }] }
+  ];
+
+  // 3AY-2: Wallace Match #6 regression - Carry MUST NEVER switch out to bench trainee
+  const carryActiveData = {
+    trainerName: 'Wallace',
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    hasAttackBtn: true,
+    hasSwitchBtn: true,
+    hasBenchRadios: true,
+    availableMoves: [{ name: 'Leaf Storm', type: 'Grass' }, { name: 'Leaf Blade', type: 'Grass' }],
+    userActivePokemon: { name: 'Dark Mega Sceptile', variant: 'Dark', types: ['Grass', 'Dragon'], level: 100, hp: 400, maxHp: 400, isFainted: false },
+    roster: wallaceRoster,
+    userTeam: [
+      { id: 'R5TBMr', name: 'Dark Mega Sceptile', variant: 'Dark', types: ['Grass', 'Dragon'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCarry: true, index: 0 },
+      { id: 's1MwBc', name: 'Ghostly Meloetta (Pirouette)', variant: 'Ghostly', types: ['Normal', 'Fighting'], level: 76, hp: 0, maxHp: 304, isFainted: true, index: 1 },
+      { id: 'j5vzfR', name: 'Dark Jangmo-o', variant: 'Dark', types: ['Dragon'], level: 71, hp: 284, maxHp: 284, isFainted: false, index: 2 },
+      { id: 'Lgym7X', name: 'Dark Eevee', variant: 'Dark', types: ['Normal'], level: 62, hp: 248, maxHp: 248, isFainted: false, index: 3 }
+    ]
+  };
+  const sb3AY2 = mkCfgSb();
+  sb3AY2.currentMatchAttackedPokemon.add('ghostly meloetta (pirouette)');
+  const cfgCarryMid = sb3AY2.computeAiBattleActionConfig(carryActiveData, wallaceColl);
+  assert(cfgCarryMid && !/^Switch:/i.test(cfgCarryMid.hudText), '3AY-2: Carry Lv 100 must attack and NEVER switch out to Dark Jangmo-o, got: ' + (cfgCarryMid && cfgCarryMid.hudText));
+  const carryKoData = Object.assign({}, carryActiveData, {
+    hasAttackBtn: false, hasSwitchBtn: false, hasBenchRadios: false,
+    hasSkipSelectionBtn: true, hasContinueBtn: true, availableMoves: [],
+    roster: [
+      { name: 'Wailord', types: ['Water'], level: 100, hp: 0, maxHp: 400, isFainted: true },
+      { name: 'Milotic', types: ['Water'], level: 100, hp: 0, maxHp: 400, isFainted: true },
+      { name: 'Ludicolo', types: ['Water', 'Grass'], level: 100, hp: 400, maxHp: 400, isFainted: false }
+    ]
+  });
+  const cfgCarryKo = sb3AY2.computeAiBattleActionConfig(carryKoData, wallaceColl);
+  assert.strictEqual(cfgCarryKo.hudText, 'Skip & Continue', '3AY-2: Carry must use Skip & Continue on KO screen');
+  cfgCarryKo.action();
+  assert.strictEqual(sb3AY2._dispatched[0].payload.preferSkipSelection, true, '3AY-2: Carry KO action must pass preferSkipSelection:true');
+
+  // 3AY-3: Slow Trainee -> Carry fast-sweep handoff vs fast OHKO Trainee staying in
+  const slowTraineeKoData = {
+    trainerName: 'Wallace',
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    hasAttackBtn: false,
+    hasSkipSelectionBtn: true,
+    hasContinueBtn: true,
+    hasBenchRadios: false,
+    matchAttackedNames: ['ghostly meloetta (pirouette)'],
+    userActivePokemon: { name: 'Ghostly Meloetta (Pirouette)', variant: 'Ghostly', types: ['Normal', 'Fighting'], level: 76, hp: 280, maxHp: 304, isFainted: false },
+    roster: [
+      { name: 'Wailord', types: ['Water'], level: 100, hp: 0, maxHp: 400, isFainted: true },
+      { name: 'Milotic', types: ['Water'], level: 100, hp: 400, maxHp: 400, isFainted: false }
+    ],
+    userTeam: [
+      { id: 'R5TBMr', name: 'Dark Mega Sceptile', variant: 'Dark', types: ['Grass', 'Dragon'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCarry: true, index: 0 },
+      { id: 's1MwBc', name: 'Ghostly Meloetta (Pirouette)', variant: 'Ghostly', types: ['Normal', 'Fighting'], level: 76, hp: 280, maxHp: 304, isFainted: false, index: 1 },
+      { id: 'j5vzfR', name: 'Dark Jangmo-o', variant: 'Dark', types: ['Dragon'], level: 71, hp: 284, maxHp: 284, isFainted: false, index: 2 }
+    ]
+  };
+  const slowKoAnalysis = ai3AY.analyzeBattle(slowTraineeKoData, wallaceColl);
+  assert.strictEqual(slowKoAnalysis.shouldHandOffFromCurrentBattler, true, '3AY-3: Slow attacked Trainee must hand off on KO screen when Carry OHKOs next opp');
+  assert.strictEqual(slowKoAnalysis.handoffTargetName, 'Dark Mega Sceptile', '3AY-3: Slow Trainee must hand off directly to Carry Dark Mega Sceptile');
+  assert.strictEqual(slowKoAnalysis.shouldSkipPokemonSelection, false, '3AY-3: must NOT skip Pokemon selection when handing off to Carry');
+  const sb3AY3 = mkCfgSb();
+  sb3AY3.currentMatchAttackedPokemon.add('ghostly meloetta (pirouette)');
+  const cfgSlowKo = sb3AY3.computeAiBattleActionConfig(slowTraineeKoData, wallaceColl);
+  assert(cfgSlowKo.hudText !== 'Skip & Continue', '3AY-3: app.js must click Continue instead of Skip & Continue when handing off to Carry');
+  cfgSlowKo.action();
+  assert.strictEqual(sb3AY3._dispatched[0].payload.preferSkipSelection, false, '3AY-3: Continue handoff must pass preferSkipSelection:false');
+
+  // Mid-turn sluggish trainee hands off directly to Carry
+  const slowMidData = Object.assign({}, slowTraineeKoData, {
+    hasAttackBtn: true, hasSwitchBtn: true, hasBenchRadios: true,
+    hasSkipSelectionBtn: false, hasContinueBtn: false,
+    availableMoves: [{ name: 'Close Combat', type: 'Fighting' }, { name: 'Hyper Voice', type: 'Normal' }]
+  });
+  const slowMidAnalysis = ai3AY.analyzeBattle(slowMidData, wallaceColl);
+  assert.strictEqual(slowMidAnalysis.shouldHandOffFromCurrentBattler, true, '3AY-3: sluggish attacked Trainee mid-turn must hand off to OHKO Carry');
+  assert.strictEqual(slowMidAnalysis.handoffReason, 'Carry Fast Sweep', '3AY-3: handoffReason must be Carry Fast Sweep');
+  const cfgSlowMid = sb3AY3.computeAiBattleActionConfig(slowMidData, wallaceColl);
+  assert.strictEqual(cfgSlowMid.hudText, 'Switch: Dark Mega Sceptile', '3AY-3: mid-turn sluggish handoff must emit Switch to Carry');
+
+  // Fast OHKO trainee stays in and clicks Skip & Continue
+  const easyKoData = Object.assign({}, slowTraineeKoData, {
+    roster: [
+      { name: 'Wailord', types: ['Water'], level: 100, hp: 0, maxHp: 400, isFainted: true },
+      { name: 'Magikarp', types: ['Water'], level: 20, hp: 80, maxHp: 80, isFainted: false }
+    ]
+  });
+  const easyAnalysis = ai3AY.analyzeBattle(easyKoData, wallaceColl);
+  assert.strictEqual(easyAnalysis.shouldHandOffFromCurrentBattler, false, '3AY-3: fast OHKO Trainee must stay in');
+  assert.strictEqual(easyAnalysis.shouldSkipPokemonSelection, true, '3AY-3: fast OHKO Trainee must use Skip Pokemon Selection');
+
+  // 3AY-4: High-level primary trainee (>= Lv 85) hands off cleanly via Continue to overflow secondaryTrainee, then to Carry
+  const ovColl = [
+    { id: 'c1', name: 'Dark Buzzwole', variant: 'Dark', level: 100, types: ['Bug', 'Fighting'], moves: [{ name: 'Close Combat', type: 'Fighting' }] },
+    { id: 't1', name: 'Buneary', variant: 'Normal', level: 94, types: ['Normal'], moves: [{ name: 'Pound', type: 'Normal' }] },
+    { id: 't2', name: 'Chrome Weedle', variant: 'Chrome', level: 11, types: ['Bug', 'Poison'], moves: [{ name: 'Poison Sting', type: 'Poison' }] }
+  ];
+  const ovKo1 = {
+    trainerName: 'Sidney',
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    hasContinueBtn: true,
+    hasSkipSelectionBtn: true,
+    matchAttackedNames: ['buneary'],
+    userActivePokemon: { name: 'Buneary', variant: 'Normal', types: ['Normal'], level: 94, hp: 300, maxHp: 376, isFainted: false },
+    roster: [
+      { name: 'Sharpedo', types: ['Water', 'Dark'], level: 100, hp: 0, maxHp: 400, isFainted: true },
+      { name: 'Mightyena', types: ['Dark'], level: 100, hp: 400, maxHp: 400, isFainted: false }
+    ],
+    userTeam: [
+      { id: 'c1', name: 'Dark Buzzwole', variant: 'Dark', types: ['Bug', 'Fighting'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCarry: true, index: 0 },
+      { id: 't1', name: 'Buneary', variant: 'Normal', types: ['Normal'], level: 94, hp: 300, maxHp: 376, isFainted: false, index: 1 },
+      { id: 't2', name: 'Chrome Weedle', variant: 'Chrome', types: ['Bug', 'Poison'], level: 11, hp: 44, maxHp: 44, isFainted: false, index: 2 }
+    ]
+  };
+  const ovA1 = ai3AY.analyzeBattle(ovKo1, ovColl);
+  assert.strictEqual(ovA1.shouldHandOffFromCurrentBattler, true, '3AY-4: Lv 94 primary trainee must hand off on KO screen');
+  assert.strictEqual(ovA1.handoffTargetName, 'Chrome Weedle', '3AY-4: Lv 94 primary trainee must hand off to overflow secondaryTrainee');
+  assert.strictEqual(ovA1.shouldSkipPokemonSelection, false, '3AY-4: must click Continue (not Skip) to deploy overflow trainee');
+
+  const ovKo2 = Object.assign({}, ovKo1, {
+    matchAttackedNames: ['buneary', 'chrome weedle'],
+    userActivePokemon: { name: 'Chrome Weedle', variant: 'Chrome', types: ['Bug', 'Poison'], level: 11, hp: 44, maxHp: 44, isFainted: false }
+  });
+  const ovA2 = ai3AY.analyzeBattle(ovKo2, ovColl);
+  assert.strictEqual(ovA2.shouldHandOffFromCurrentBattler, true, '3AY-4: attacked overflow secondaryTrainee must hand off to Carry');
+  assert.strictEqual(ovA2.handoffTargetName, 'Dark Buzzwole', '3AY-4: attacked overflow secondaryTrainee must hand off directly to Dark Buzzwole');
+
+  // 3AY-5: Direct submit (no double timeout), lock guard, EXP dedup, asar guard, and tightened cadence
+  const leadStart3AY = preloadSrc3AY.indexOf('const onLeadReady = () => {'); const leadBlock = preloadSrc3AY.slice(leadStart3AY, preloadSrc3AY.indexOf("data.action === 'forfeit-battle'", leadStart3AY));
+  assert(leadBlock.includes("if (typeof data.delay === 'number' && data.delay > 0)") && leadBlock.includes('runSubmit();'), '3AY-5: select-lead-and-start must call runSubmit() directly without double-stacked timeout');
+  assert(preloadSrc3AY.includes("if (!isManualCheck && typeof activeBattleActionLockUntil === 'number' && Date.now() < activeBattleActionLockUntil)"), '3AY-5: detectBattleOpponents must skip mid-action locked frames');
+  assert(preloadSrc3AY.includes('postSig !== lastCalibratedPostSig'), '3AY-5: preload must deduplicate battle-exp-calibrated per postSig');
+  assert(preloadSrc3AY.includes('if (!isManualCheck && !isFainted && !hasAttackBtn && !hasContinueBtn && !hasSkipSelectionBtn && !hasBenchRadios && availableMoves.length === 0)'), '3AY-5: preload must suppress half-rendered blank active battle frames');
+  assert(roamingSrc3AY.includes("!devGymPath.toLowerCase().includes('.asar')"), '3AY-5: ROSTER_HARVESTER must skip writing inside read-only .asar');
+  assert(!appSrc3AY.includes('shouldMidBattleSwitch') && !appSrc3AY.includes('shouldRelayBetweenKOs'), '3AY-5: duplicate Carry-pullout shouldMidBattleSwitch and dead shouldRelayBetweenKOs must be removed');
+  assert(appSrc3AY.includes('const microRestMs = 1600 + Math.floor(Math.random() * 900);'), '3AY-5: loop microRestMs must be tightened to 1.6s-2.5s');
+  assert(appSrc3AY.includes('activeBattlerLvl >= 100 && !analysis.activeIsLockedTrainee'), '3AY-5: isCarryCurrentlyActive must exclude locked Lv 100 trainees');
+
+  // Verify handleBattleExpCalibrated skips duplicate write within 10s
+  const calStart = appSrc3AY.indexOf('function handleBattleExpCalibrated(');
+  const calEnd = appSrc3AY.indexOf('\nfunction predictTrainerExpGain(', calStart);
+  assert(calStart !== -1 && calEnd > calStart, '3AY-5: handleBattleExpCalibrated must be extractable');
+  let gymWrites = 0;
+  const calSb = {
+    Date, Array, Object, String, Number, Boolean,
+    lastExpCalibDedupKey: '',
+    lastExpCalibDedupTs: 0,
+    gymLeadersData: { VIP_TRAINERS: [{ name: 'Wallace' }] },
+    lastRecommendedTeam: [],
+    getWritableDataPath: (f) => f,
+    fs: { writeFileSync: () => { gymWrites++; } },
+    backendLog: () => {},
+    syncCollectionLevelsFromTelemetry: () => {}
+  };
+  vmMod.runInNewContext(appSrc3AY.slice(calStart, calEnd), calSb);
+  calSb.handleBattleExpCalibrated({ trainerName: 'Wallace', gainedExpPerPoke: 6438, participantsCount: 2, totalExpPool: 12876 });
+  calSb.handleBattleExpCalibrated({ trainerName: 'Wallace', gainedExpPerPoke: 6438, participantsCount: 2, totalExpPool: 12876 });
+  assert.strictEqual(gymWrites, 1, '3AY-5: handleBattleExpCalibrated must deduplicate gym_leaders.json writes');
+
+  console.log('[PASS] Play/Pause Stale-Target Skip, Training Battle Fast-Sweep Handoff & Decisive Guards verified.');
+}
+
 // 4. Verify 100% 7-bit Clean ASCII across all files
 console.log('\n--- TEST 4: 100% 7-bit Clean ASCII Verification ---');
 const clientFiles = [

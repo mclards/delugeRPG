@@ -770,6 +770,11 @@ const BOX_SCAN_STALL_TIMEOUT_MS = 45 * 1000;
 let lastRequestedTeamIds = [];
 const NATIVE_TEAM_SAVE_FALLBACK_TTL_MS = 18 * 1000;
 let hasPurgedGuestBootFlags = false;
+let skipCurrentEncounterOnNextStart = false;
+let pendingSyncSkipCurrentEncounter = false;
+let lastExpCalibDedupKey = '';
+let lastExpCalibDedupTs = 0;
+let rematchNavigatingUntil = 0;
 let lastActiveDockedPanel = 'team';
 const dockToggleBtn = document.getElementById('dockToggleBtn');
 const navPresetChip = document.getElementById('navPresetChip');
@@ -2503,12 +2508,18 @@ function autoPauseOutsideMap(source = '') {
   }
 }
 
-function syncHuntingState() {
+function syncHuntingState(syncOpts) {
   try {
+    const skipEnc = Boolean(
+      (syncOpts && syncOpts.skipCurrentEncounter) ||
+      (typeof pendingSyncSkipCurrentEncounter !== 'undefined' && pendingSyncSkipCurrentEncounter)
+    );
+    if (typeof pendingSyncSkipCurrentEncounter !== 'undefined') pendingSyncSkipCurrentEncounter = false;
     if (delugeView) {
       delugeView.send('hunting-state-changed', {
         isHunting: isRunning,
-        userManuallyPaused: userManuallyPaused
+        userManuallyPaused: userManuallyPaused,
+        skipCurrentEncounter: skipEnc
       });
       delugeView.send('update-config', config.settings);
       if (userManuallyPaused) {
@@ -2660,6 +2671,7 @@ function toggleHunting() {
 
   // If an auto-catch countdown is in progress, clicking the toggle aborts auto-catch and enforces a manual pause!
   if (isAutoCatchCountdownActive) {
+    if (typeof skipCurrentEncounterOnNextStart !== 'undefined') skipCurrentEncounterOnNextStart = true;
     isAutoCatchCountdownActive = false;
     isAutoCatchCountdownActiveUntil = 0;
     userManuallyPaused = true;
@@ -2752,6 +2764,13 @@ function toggleHunting() {
   if (isRunning) {
     if (typeof markActiveAutomationMode === 'function') markActiveAutomationMode('HUNTING');
     stopAllBattleAutomation('Automated hunting started');
+    const shouldSkipCurrentEncounter = Boolean(
+      (typeof skipCurrentEncounterOnNextStart !== 'undefined' && skipCurrentEncounterOnNextStart) ||
+      isEncounterOnScreen ||
+      (typeof targetEncounterActive !== 'undefined' && targetEncounterActive)
+    );
+    if (typeof skipCurrentEncounterOnNextStart !== 'undefined') skipCurrentEncounterOnNextStart = false;
+    if (typeof targetEncounterActive !== 'undefined') targetEncounterActive = false;
     isAutoCatchCountdownActive = false;
     isAutoCatchCountdownActiveUntil = 0;
     userManuallyPaused = false;
@@ -2807,6 +2826,7 @@ function toggleHunting() {
     const activeVars = (config.settings && config.settings.selectedVariants) || [];
     backendLog('FilterConfig', `Preset: ${(config.settings && config.settings.targetPreset) || 'default'}, Legendaries: ${config.settings.findLegendaries !== false}, Megas: ${config.settings.findMegasAndGigantamax !== false}, Active Variants (${activeVars.length}): [${activeVars.join(', ')}]`);
     backendLog('HuntingStart', `Automated hunting started: direction=${currentDirectionKey}`);
+    if (typeof pendingSyncSkipCurrentEncounter !== 'undefined') pendingSyncSkipCurrentEncounter = shouldSkipCurrentEncounter;
     updateToggleButton();
     ensureMemorySyncedBeforeHunting(() => {
       if (isRunning) scheduleNextStep(500);
@@ -3161,6 +3181,7 @@ function handleMoveBlocked(dir) {
 
 function handleMoveSuccess(dir, preserveNavStatus = false) {
   isStepPending = false;
+  if (typeof skipCurrentEncounterOnNextStart !== 'undefined') skipCurrentEncounterOnNextStart = false;
   if (fallbackCollisionTimer) {
     clearTimeout(fallbackCollisionTimer);
     fallbackCollisionTimer = null;
@@ -3505,6 +3526,8 @@ function requestPostLoadCaptchaRecheck(url) {
 
 delugeView.addEventListener('did-navigate', (event) => {
   const url = event.url || (delugeView && delugeView.getURL()) || '';
+  if (typeof skipCurrentEncounterOnNextStart !== 'undefined') skipCurrentEncounterOnNextStart = false;
+  if (typeof rematchNavigatingUntil !== 'undefined') rematchNavigatingUntil = 0;
   if ((typeof boxScanWatchdogTimer !== 'undefined' && boxScanWatchdogTimer) ||
       (typeof isPreHuntingSyncInProgress !== 'undefined' && isPreHuntingSyncInProgress) ||
       (typeof scanStatusBadge !== 'undefined' && scanStatusBadge && (scanStatusBadge.textContent.includes('Scanning') || scanStatusBadge.textContent.includes('Reading')))) {
@@ -5191,6 +5214,12 @@ delugeView.addEventListener('ipc-message', (event) => {
         ball: 'Master Ball',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       }, data.stockRemaining);
+    } else if (step === 'aborted') {
+      isAutoCatchCountdownActive = false;
+      isAutoCatchCountdownActiveUntil = 0;
+      if (!isRunning) {
+        updateStatus('Paused (Auto-Catch Aborted)', '#f59e0b');
+      }
     } else if (step === 'out-of-stock') {
       isAutoCatchCountdownActive = false;
       isAutoCatchCountdownActiveUntil = 0;
@@ -11590,19 +11619,30 @@ function handleBattleExpCalibrated(data) {
   }
 
   if (targetTrainer) {
+    const dedupKey = cleanSearchName + '|' + (data.gainedExpPerPoke || 0) + '|' + (data.participantsCount || 0);
+    const nowCalibTs = Date.now();
+    const isDuplicateCalib = Boolean(
+      typeof lastExpCalibDedupKey !== 'undefined' &&
+      dedupKey === lastExpCalibDedupKey &&
+      (nowCalibTs - (typeof lastExpCalibDedupTs !== 'undefined' ? lastExpCalibDedupTs : 0)) < 10000
+    );
     targetTrainer.expYield = {
       baselinePool: data.totalExpPool || (data.gainedExpPerPoke * (data.participantsCount || 2)),
       lastGainedExp: data.gainedExpPerPoke,
       lastCoinsWon: data.coinsWon || 0,
       lastParticipantsCount: data.participantsCount || 2,
-      lastCalibratedAt: Date.now()
+      lastCalibratedAt: nowCalibTs
     };
-    try {
-      const gymPath = getWritableDataPath('gym_leaders.json');
-      fs.writeFileSync(gymPath, JSON.stringify(gymLeadersData, null, 2), 'utf8');
-      backendLog('EXP_CALIBRATOR', 'Calibrated ' + targetTrainer.name + ': ' + data.gainedExpPerPoke + ' EXP/pkmn (' + (data.participantsCount || 2) + ' pkmn, pool: ' + targetTrainer.expYield.baselinePool + ')');
-    } catch (e) {
-      backendLog('EXP_CALIBRATOR', 'Failed saving exp calibration: ' + e.message);
+    if (!isDuplicateCalib) {
+      if (typeof lastExpCalibDedupKey !== 'undefined') lastExpCalibDedupKey = dedupKey;
+      if (typeof lastExpCalibDedupTs !== 'undefined') lastExpCalibDedupTs = nowCalibTs;
+      try {
+        const gymPath = getWritableDataPath('gym_leaders.json');
+        fs.writeFileSync(gymPath, JSON.stringify(gymLeadersData, null, 2), 'utf8');
+        backendLog('EXP_CALIBRATOR', 'Calibrated ' + targetTrainer.name + ': ' + data.gainedExpPerPoke + ' EXP/pkmn (' + (data.participantsCount || 2) + ' pkmn, pool: ' + targetTrainer.expYield.baselinePool + ')');
+      } catch (e) {
+        backendLog('EXP_CALIBRATOR', 'Failed saving exp calibration: ' + e.message);
+      }
     }
   }
 
@@ -11767,6 +11807,7 @@ function scheduleNextLoopBattle() {
     stopAllBattleAutomation('Loop aborted: Wild Catch / Map active');
     return;
   }
+  if (typeof rematchNavigatingUntil !== 'undefined' && Date.now() < rematchNavigatingUntil) return;
   if (battleLoopTimer) return;
 
   // Highest priority: Captcha & security challenges halt immediately
@@ -11822,8 +11863,8 @@ function scheduleNextLoopBattle() {
   if (typeof markActiveAutomationMode === 'function') {
     markActiveAutomationMode(isGMaxChallengeModeActive() ? 'GMAX_CHALLENGE' : 'TRAINING_BATTLE');
   }
-  // Human randomized micro-rest between matches (2400ms - 3600ms) to avoid bot detection and server flooding
-  const microRestMs = 2400 + Math.floor(Math.random() * 1200);
+  // Human randomized micro-rest between matches (1600ms - 2500ms)
+  const microRestMs = 1600 + Math.floor(Math.random() * 900);
   backendLog('LOOP_ENGINE', `Loop timer armed: ${microRestMs}ms until Next Battle click`);
   if (teamActionStatus) {
     teamActionStatus.textContent = 'Loop: Micro-rest (' + (microRestMs / 1000).toFixed(1) + 's) before next match...';
@@ -11898,6 +11939,7 @@ function scheduleNextLoopBattle() {
 
     // Attempt direct in-game rematch click on webview first (clicks "NORMAL BATTLE" or "NEXT BATTLE")
     const seqBeforeRematch = guestLoadEventSeq;
+    if (typeof rematchNavigatingUntil !== 'undefined') rematchNavigatingUntil = Date.now() + 3000;
     if (delugeView && typeof delugeView.send === 'function') {
       delugeView.send('click-rematch-button');
     }
@@ -14841,11 +14883,10 @@ function computeAiBattleActionConfig(battleData, collection) {
   });
   const capableUnparticipatedTrainees = unparticipatedTrainees.filter(u => (u.level || 0) >= 85);
   const activeBattlerLvl = analysis.activeBattler ? (analysis.activeBattler.level || 100) : 100;
-  // When Primary Trainee is >= Lv 85 (near Lv 100 cap, e.g. Buneary Lv 94), allow tagging in the next trainee
-  // (even if < Lv 85, e.g. Chrome Weedle Lv 11) so surplus EXP above 100,000 is absorbed instead of wasted.
-  const relayTargetTrainees = (analysis.isHighLevelTrainee || activeBattlerLvl >= 85)
+  const isCarryCurrentlyActive = Boolean(analysis.isCarryBattler || (activeBattlerLvl >= 100 && !analysis.activeIsLockedTrainee));
+  const relayTargetTrainees = (!isCarryCurrentlyActive && analysis.isHighLevelTrainee)
     ? unparticipatedTrainees
-    : capableUnparticipatedTrainees;
+    : [];
 
   const isBattlerAlive = !analysis.isActiveBattlerFainted && ((analysis.activeBattlerHp !== undefined) ? analysis.activeBattlerHp > 0 : true);
   const needsPostFaintBenchSelect = Boolean(!isBattlerAlive && analysis.hasBenchRadios && !analysis.isPreparationScreen);
@@ -14888,41 +14929,16 @@ function computeAiBattleActionConfig(battleData, collection) {
   // Only render Continue or Skip Selection if the corresponding buttons are ACTUALLY visible in the DOM
   // and we do not need to select a post-faint replacement from bench radios
   if ((analysis.hasContinueBtn || analysis.hasSkipSelectionBtn) && !needsPostFaintBenchSelect) {
-    const needsLockedHandoffOnContinue = Boolean(
-      isTrainingOnlyMode &&
-      analysis.shouldHandOffFromCurrentBattler &&
-      analysis.hasContinueBtn
+    const needsCleanSwitchOnContinue = Boolean(
+      analysis.hasContinueBtn && (
+        (isTrainingOnlyMode && analysis.shouldHandOffFromCurrentBattler) ||
+        (!isTrainingOnlyMode && !analysis.shouldSkipPokemonSelection)
+      )
     );
-    const shouldRelayBetweenKOs = Boolean(
-      isTrainingOnlyMode &&
-      !needsLockedHandoffOnContinue &&
-      !analysis.isCarryDefeated &&
-      isBattlerAlive &&
-      activeBattlerLvl >= 85 &&
-      relayTargetTrainees.length > 0 &&
-      currentMatchSwitchCount < 1 &&
-      analysis.hasSkipSelectionBtn &&
-      analysis.hasBenchRadios
-    );
-
-    if (shouldRelayBetweenKOs) {
-      const nextTrainee = relayTargetTrainees[0];
-      const shortNext = formatCompactBattleName(nextTrainee.name);
-      return {
-        labelHtml: `&#9889; <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Deploy ${escapeHtml(shortNext)} &amp; Continue</span>`,
-        hudText: `Deploy ${shortNext}`,
-        disabled: false,
-        btnClass: 'btn btn-accent',
-        action: () => {
-          executeAiBattleAction('select-lead-and-start', { pokemonName: nextTrainee.name, autoStart: true, isRelay: true });
-        }
-      };
-    }
-
     const useSkipSelection = Boolean(
       isBattlerAlive &&
       analysis.hasSkipSelectionBtn &&
-      !needsLockedHandoffOnContinue &&
+      !needsCleanSwitchOnContinue &&
       ((isTrainingOnlyMode && !analysis.shouldHandOffFromCurrentBattler) || analysis.shouldSkipPokemonSelection)
     );
     const label = useSkipSelection
@@ -14971,23 +14987,25 @@ function computeAiBattleActionConfig(battleData, collection) {
         analysis.activeBattler &&
         justSwitchedActivePokemon.has(analysis.activeBattler.name.toLowerCase())
       );
-      const shouldLockedHandoffSwitch = Boolean(
+      const maxHandoffSwitches = (analysis.unattackedLockedCount > 0) ? 6 : 2;
+      const canCarryOverride = Boolean(!isCarryCurrentlyActive || analysis.unattackedLockedCount > 0);
+      const shouldTrainingHandoffSwitch = Boolean(
         isTrainingOnlyMode &&
         !analysis.isCarryDefeated &&
         !analysis.activeIsLockedAwaitingAttack &&
+        canCarryOverride &&
         analysis.shouldHandOffFromCurrentBattler &&
         analysis.handoffTargetName &&
         analysis.hasSwitchBtn &&
         analysis.hasBenchRadios &&
-        currentMatchSwitchCount < 6 &&
+        currentMatchSwitchCount < maxHandoffSwitches &&
         !isRecentlySwitchedIn
       );
 
-      if (shouldLockedHandoffSwitch) {
+      if (shouldTrainingHandoffSwitch) {
         const shortTarget = formatCompactBattleName(analysis.handoffTargetName);
-        const handoffLabel = (analysis.unattackedLockedCount > 0)
-          ? `Switch to ${escapeHtml(shortTarget)} (Locked Attack)`
-          : `Switch to ${escapeHtml(shortTarget)} (Carry Takeover)`;
+        const reasonTag = analysis.handoffReason || (analysis.unattackedLockedCount > 0 ? 'Locked Attack' : 'Carry Takeover');
+        const handoffLabel = `Switch to ${escapeHtml(shortTarget)} (${escapeHtml(reasonTag)})`;
         return {
           labelHtml: `&#8635; <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${handoffLabel}</span>`,
           hudText: `Switch: ${shortTarget}`,
@@ -14995,33 +15013,6 @@ function computeAiBattleActionConfig(battleData, collection) {
           btnClass: 'btn btn-accent',
           action: () => {
             executeAiBattleAction('switch-pokemon', { pokemonName: analysis.handoffTargetName, autoStart: true, isSwitch: true });
-          }
-        };
-      }
-
-      const shouldMidBattleSwitch = Boolean(
-        isTrainingOnlyMode &&
-        !analysis.isCarryDefeated &&
-        !analysis.activeIsLockedAwaitingAttack &&
-        (activeBattlerLvl >= 85 || analysis.isHighLevelTrainee) &&
-        (hasDefeatedAtLeastOneOpp || activeBattlerLvl >= 100) &&
-        relayTargetTrainees.length > 0 &&
-        currentMatchSwitchCount < 1 &&
-        analysis.hasSwitchBtn &&
-        analysis.hasBenchRadios &&
-        !isRecentlySwitchedIn
-      );
-
-      if (shouldMidBattleSwitch) {
-        const nextTrainee = relayTargetTrainees[0];
-        const shortNext = formatCompactBattleName(nextTrainee.name);
-        return {
-          labelHtml: `&#8635; <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Switch to ${escapeHtml(shortNext)} (EXP Relay)</span>`,
-          hudText: `Switch: ${shortNext}`,
-          disabled: false,
-          btnClass: 'btn btn-accent',
-          action: () => {
-            executeAiBattleAction('switch-pokemon', { pokemonName: nextTrainee.name, autoStart: true, isSwitch: true });
           }
         };
       }
@@ -15679,6 +15670,7 @@ function executeAiBattleAction(action, payload) {
     lastTurnActionType = 'use-battle-item';
     backendLog('BOT_ACTION', `execute-battle-action: use-battle-item (${payload && payload.itemName ? payload.itemName : 'Full Restore'}) (match item count: ${currentMatchItemCount})`);
   } else if (action === 'click-rematch-button') {
+    if (typeof rematchNavigatingUntil !== 'undefined') rematchNavigatingUntil = Date.now() + 3000;
     healLastKnownUserTeamForNewMatch();
   }
   if (teamBattleActionBtn) {

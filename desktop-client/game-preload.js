@@ -1456,6 +1456,20 @@ ipcRenderer.on('set-anchor-map', (event, data) => {
     } catch (_) {}
 });
 
+let skippedEncounterContainerSig = '';
+function getCurrentEncounterDomSig() {
+    try {
+        if (typeof isEncounterOrCatchUIPresent === 'function' && !isEncounterOrCatchUIPresent()) return '';
+        const c = (typeof getEncounterContainer === 'function' ? getEncounterContainer() : null) ||
+                  document.getElementById('showpoke') ||
+                  document.getElementById('dexy');
+        if (!c) return '';
+        return String(c.innerText || c.textContent || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    } catch (_) {
+        return '';
+    }
+}
+
 ipcRenderer.on('hunting-state-changed', (event, state) => {
     const currentPath = (window.location.pathname || '').toLowerCase();
     const onMapPage = currentPath.indexOf('/map') !== -1;
@@ -1466,13 +1480,23 @@ ipcRenderer.on('hunting-state-changed', (event, state) => {
             lastFoundTarget = '';
             lastIgnoredEncounter = '';
             lastEvaluatedEncounterSignature = '';
+            skippedEncounterContainerSig = '';
             clearAutoCatchSession('Hunting manually paused by user');
         }
     } else if (!wasHunting) {
-        lastFoundTarget = '';
-        lastIgnoredEncounter = '';
-        lastEvaluatedEncounterSignature = '';
-        scanForTargets();
+        if (state && state.skipCurrentEncounter) {
+            skippedEncounterContainerSig = getCurrentEncounterDomSig();
+            lastFoundTarget = '';
+            lastIgnoredEncounter = '';
+            lastEvaluatedEncounterSignature = '';
+            clearAutoCatchSession('User resumed hunting past current encounter');
+        } else {
+            skippedEncounterContainerSig = '';
+            lastFoundTarget = '';
+            lastIgnoredEncounter = '';
+            lastEvaluatedEncounterSignature = '';
+            scanForTargets();
+        }
     }
 });
 
@@ -3288,6 +3312,7 @@ function scanForTargets() {
     if (!hasCatchUI) {
         lastFoundTarget = '';
         lastIgnoredEncounter = '';
+        skippedEncounterContainerSig = '';
         if (!pendingCatchTimeoutId && typeof clearAutoCatchSession === 'function') {
             clearAutoCatchSession();
         }
@@ -3359,7 +3384,16 @@ function scanForTargets() {
     // CRITICAL PAUSE ACCURACY: If map is searching or NO wild encounter is on screen, NEVER evaluate target matching!
     if (isSearching || !hasCatchUI) {
         lastEvaluatedEncounterSignature = '';
+        skippedEncounterContainerSig = '';
         return;
+    }
+
+    if (skippedEncounterContainerSig) {
+        const curEncDomSig = getCurrentEncounterDomSig();
+        if (curEncDomSig && curEncDomSig === skippedEncounterContainerSig) {
+            return;
+        }
+        skippedEncounterContainerSig = '';
     }
 
     // Robust Wild Level Parser
@@ -4536,10 +4570,41 @@ function triggerTargetFound(targetName, category, variant) {
                 clearAutoCatchSession('autoCatchMasterBall disabled');
                 return;
             }
-            const catchBtn = findCatchActionElement();
-            if (catchBtn) {
-                dispatchHumanClick(catchBtn);
-            }
+            const attemptCatchClick = (retryDone) => {
+                if ((window.location.pathname || '').toLowerCase().indexOf('/map') === -1) {
+                    clearAutoCatchSession('No longer on map page');
+                    return;
+                }
+                let stillActive = false;
+                try { stillActive = sessionStorage.getItem('deluge_autocatch_active') === 'true'; } catch (_) {}
+                if (!stillActive) return;
+                if (!config.autoCatchMasterBall || config.hideAdsCosmetically === false) {
+                    clearAutoCatchSession('autoCatchMasterBall disabled');
+                    return;
+                }
+                const catchBtn = findCatchActionElement();
+                if (!catchBtn) {
+                    if (!retryDone) {
+                        setTimeout(() => attemptCatchClick(true), 600);
+                        return;
+                    }
+                    clearAutoCatchSession('Try to Catch button unavailable');
+                    ipcRenderer.sendToHost('autocatch-status', { step: 'aborted' });
+                    return;
+                }
+                dispatchHumanClick(catchBtn, (clickRes) => {
+                    const failed = Boolean(clickRes && (clickRes.occluded || clickRes.invalidCoords || clickRes.timedOut));
+                    if (failed) {
+                        if (!retryDone) {
+                            setTimeout(() => attemptCatchClick(true), 600);
+                            return;
+                        }
+                        clearAutoCatchSession('Try to Catch button blocked');
+                        ipcRenderer.sendToHost('autocatch-status', { step: 'aborted' });
+                    }
+                });
+            };
+            attemptCatchClick(false);
         }, catchDelay);
     }
 }
@@ -7765,6 +7830,7 @@ function extractProfileMetadataFromContainer(root) {
 }
 
 let lastBroadcastBattleSig = null;
+let lastCalibratedPostSig = '';
 let lastKnownUserTeam = [];
 let preloadTeamSwappedAwaitingNewBattle = false;
 let rematchNavigatingUntil = 0;
@@ -7954,6 +8020,9 @@ function getBenchRadioCardMeta(rad, scopeEl) {
 function detectBattleOpponents(isManualCheck) {
     try {
         if (!isManualCheck && Date.now() < rematchNavigatingUntil) {
+            return;
+        }
+        if (!isManualCheck && typeof activeBattleActionLockUntil === 'number' && Date.now() < activeBattleActionLockUntil) {
             return;
         }
         const path = (window.location.pathname || '').toLowerCase();
@@ -8156,7 +8225,8 @@ function detectBattleOpponents(isManualCheck) {
             console.log('[BATTLE_SENSOR] Post-battle state: trainer="' + trainerName + '" isVictory=' + Boolean(isVictory && !isDefeat) + ' hasNext=' + Boolean(hasNextBattle) + ' gmaxDone=' + Boolean(isGmaxComplete));
             ipcRenderer.sendToHost('battle-opponents-detected', postBattlePayload);
 
-            if (isVictory && gainedExpPerPoke > 0) {
+            if (isVictory && gainedExpPerPoke > 0 && postSig !== lastCalibratedPostSig) {
+                lastCalibratedPostSig = postSig;
                 ipcRenderer.sendToHost('battle-exp-calibrated', {
                     trainerName: trainerName,
                     gainedExpPerPoke: gainedExpPerPoke,
@@ -8802,10 +8872,15 @@ function detectBattleOpponents(isManualCheck) {
                 }
             }
 
+            if (!isManualCheck && !isFainted && !hasAttackBtn && !hasContinueBtn && !hasSkipSelectionBtn && !hasBenchRadios && availableMoves.length === 0) {
+                return;
+            }
+
             const activeBattleSig = 'ACTIVE:' + trainerName + ':' + pokeName + '_' + hp + '_' + isFainted + ':' + (userActivePokemon ? userActivePokemon.name + '_' + userActivePokemon.hp + '_' + userActivePokemon.isFainted : '') + ':cnt=' + hasContinueBtn + ':skp=' + hasSkipSelectionBtn + ':atk=' + hasAttackBtn + ':sw=' + hasSwitchBtn + ':br=' + hasBenchRadios + ':be=' + benchExtractedCount + ':brc=' + benchRadiosCount + ':ff=' + hasForfeitBtn + ':ffc=' + hasForfeitConfirmModal + ':fr=' + fullRestoreCount + ':uib=' + hasUseItemBtn + ':' + availableMoves.map(m => m.name).join(',');
             if (!isManualCheck && activeBattleSig === lastBroadcastBattleSig) {
                 return;
             }
+            lastCalibratedPostSig = '';
             lastBroadcastBattleSig = activeBattleSig;
 
             // Real-Time Opponent Attack Move Sensory Harvester
@@ -8993,6 +9068,7 @@ function detectBattleOpponents(isManualCheck) {
                     if (!isManualCheck && battleSig === lastBroadcastBattleSig) {
                         return;
                     }
+                    lastCalibratedPostSig = '';
                     lastBroadcastBattleSig = battleSig;
                     ipcRenderer.sendToHost('battle-opponents-detected', {
                         trainerName: trainerName,
@@ -9418,8 +9494,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
             const onLeadReady = () => {
                 const autoStart = data.autoStart !== false;
                 if (autoStart) {
-                    const submitDelay = (data.delay || 240) + Math.floor(Math.random() * 80);
-                    setTimeout(() => {
+                    const runSubmit = () => {
                     const inSwitchContainer = Boolean(targetRadio && (/(?:swi_pk|switch)/i.test(targetRadio.name || '') || (targetRadio.closest && (targetRadio.closest('#switchpoke') || targetRadio.closest('.switchform') || targetRadio.closest('.switchpoke') || targetRadio.closest('form[action*="switch" i]')))));
                     const isSwitchMode = Boolean(data.isSwitch || data.action === 'switch-pokemon' || (inSwitchContainer && !teamRight));
                     let startBtn = isSwitchMode ? document.querySelector('input[type="submit"][value*="Switch" i], button[value*="Switch" i], input[value*="Switch Pokemon" i]') : document.querySelector('input[type="submit"][value*="Start Battle" i], input[value*="Start Battle" i], button[type="submit"]');
@@ -9482,7 +9557,12 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                             message: 'Start/Switch submit button not found.'
                         });
                     }
-                }, submitDelay);
+                    };
+                    if (typeof data.delay === 'number' && data.delay > 0) {
+                        setTimeout(runSubmit, data.delay + Math.floor(Math.random() * 60));
+                    } else {
+                        runSubmit();
+                    }
                 } else {
                     sendBattleActionStatus({
                         success: true,
@@ -9506,7 +9586,7 @@ ipcRenderer.on('apply-ai-battle-action', (event, data) => {
                         return;
                     }
                     targetRadio.checked = true;
-                    const humanPause = 140 + Math.floor(Math.random() * 80);
+                    const humanPause = 130 + Math.floor(Math.random() * 70);
                     setTimeout(onLeadReady, humanPause);
                 });
             } else {

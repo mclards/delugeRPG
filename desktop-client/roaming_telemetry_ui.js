@@ -1483,7 +1483,7 @@ function handleLiveBattleOpponents(data) {
           const gymPath = getWritableDataPath('gym_leaders.json');
           fs.writeFileSync(gymPath, JSON.stringify(gymLeadersData, null, 2), 'utf8');
           const devGymPath = path.join(__dirname, 'gym_leaders.json');
-          if (devGymPath !== gymPath && fs.existsSync(devGymPath)) {
+          if (devGymPath !== gymPath && !devGymPath.toLowerCase().includes('.asar') && fs.existsSync(devGymPath)) {
             fs.writeFileSync(devGymPath, JSON.stringify(gymLeadersData, null, 2), 'utf8');
           }
           const primaryTrainer = matchedTrainers[0];

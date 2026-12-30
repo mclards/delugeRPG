@@ -306,11 +306,14 @@ class DelugeAiAssistant {
       } else if (carriesInTeam.length > 1) {
         const aliveCarries = carriesInTeam.filter(c => !c.isFainted && (c.hp === undefined || c.hp > 0));
         const poolToRank = aliveCarries.length > 0 ? aliveCarries : carriesInTeam;
+        const aliveOppPool = Array.isArray(oppRoster)
+          ? oppRoster.filter(o => !o.isFainted && (o.hp === undefined || o.hp > 0))
+          : [];
         const rankedTeamCarries = teamEngine.rankCarries(poolToRank, {
           name: trainerName,
           types: oppTypes,
           avgLevel: activeOpp.level || 50,
-          roster: oppRoster
+          roster: aliveOppPool.length > 0 ? aliveOppPool : oppRoster
         });
         trainingCarry = (rankedTeamCarries && rankedTeamCarries.length > 0) ? rankedTeamCarries[0].poke : poolToRank[0];
       } else if (teamCandidates.length > 1) {
@@ -323,6 +326,8 @@ class DelugeAiAssistant {
       const isPrimaryAlive = Boolean(primaryTrainee && !primaryTrainee.isFainted && (primaryTrainee.hp === undefined || primaryTrainee.hp > 0));
       const isSecondaryAlive = Boolean(secondaryTrainee && !secondaryTrainee.isFainted && (secondaryTrainee.hp === undefined || secondaryTrainee.hp > 0));
       const secondaryHasFainted = Boolean(secondaryTrainee && (secondaryTrainee.isFainted || (secondaryTrainee.hp !== undefined && secondaryTrainee.hp <= 0)));
+      const secondaryHasAttacked = Boolean(secondaryTrainee && hasCandAttackedInMatch(secondaryTrainee));
+      const secondaryDone = Boolean(secondaryHasFainted || secondaryHasAttacked);
       const isCarryAlive = carriesInTeam.length > 0
         ? carriesInTeam.some(c => !c.isFainted && (c.hp === undefined || c.hp > 0))
         : Boolean(trainingCarry && !trainingCarry.isFainted && (trainingCarry.hp === undefined || trainingCarry.hp > 0));
@@ -330,19 +335,19 @@ class DelugeAiAssistant {
       const capableBenchTrainees = otherAliveTrainees.filter(t => (t.level || 0) >= 85);
 
       // EXP Waste Avoidance & Carry Sweep Protocol:
-      // 1. Primary Trainee fights first while alive (unless Secondary Trainee already tagged in and fainted).
-      // 2. When Primary Trainee is >= Lv 85 (near Lv 100 cap) and faints before Secondary Trainee has participated,
+      // 1. Primary Trainee fights first while alive (unless Secondary Trainee already tagged in and fainted/attacked).
+      // 2. When Primary Trainee is >= Lv 85 (near Lv 100 cap) and faints/hands off before Secondary Trainee has participated,
       //    deploy Secondary Trainee (traineesInTeam[1], regardless of level) for 1 turn so it enters the EXP pool!
       // 3. Once Primary Trainee (and Secondary Trainee when Primary >= Lv 85) have participated/fainted,
       //    Carry Anchor immediately sweeps the rest of the battle; Slots 4-6 babies are NEVER deployed while Carry is alive.
       // 4. Once Carry falls, rank alive non-Carry fighters strictly by highest chance to win.
       if (unattackedAliveLocked.length > 0) {
         designatedTrainingBattler = unattackedAliveLocked[0];
-      } else if (isPrimaryAlive && !secondaryHasFainted) {
+      } else if (isPrimaryAlive && !secondaryHasFainted && !secondaryHasAttacked) {
         designatedTrainingBattler = primaryTrainee;
-      } else if (isHighLevelTrainee && isSecondaryAlive) {
+      } else if (isHighLevelTrainee && isSecondaryAlive && !secondaryDone) {
         designatedTrainingBattler = secondaryTrainee;
-      } else if (capableBenchTrainees.length > 0 && !secondaryHasFainted) {
+      } else if (capableBenchTrainees.length > 0 && !secondaryDone) {
         designatedTrainingBattler = capableBenchTrainees[0];
       } else if (isCarryAlive) {
         designatedTrainingBattler = trainingCarry;
@@ -1016,15 +1021,150 @@ class DelugeAiAssistant {
           (normFullName(activeCandMatch || activeBattler) && normFullName(activeCandMatch || activeBattler) === normFullName(designatedTrainingBattler))
         )
       );
-      const shouldHandOffFromCurrentBattler = Boolean(
-        isTrainingTeam &&
-        !isActiveBattlerFainted &&
-        designatedTrainingBattler &&
-        !activeMatchesDesignated &&
-        (unattackedAliveLocked.length > 0 || (activeIsLockedTrainee && activeHasAttackedInMatch))
+      const isSameTraineeCand = (candA, candB) => Boolean(
+        candA && candB && (
+          (candA.slotIndex !== undefined && candB.slotIndex !== undefined && candA.slotIndex === candB.slotIndex && (!candA.id || !candB.id || candA.id === candB.id)) ||
+          (normFullName(candA) && normFullName(candA) === normFullName(candB))
+        )
       );
-      const handoffTargetName = shouldHandOffFromCurrentBattler
-        ? formatPokemonFullName(designatedTrainingBattler.variant, designatedTrainingBattler.name)
+      const activeIsPrimaryTrainee = Boolean(primaryTrainee && isSameTraineeCand(activeCandMatch || activeBattler, primaryTrainee));
+      const activeIsSecondaryTrainee = Boolean(secondaryTrainee && isSameTraineeCand(activeCandMatch || activeBattler, secondaryTrainee));
+      const evalOhkoCapacity = (cand, oppObj) => {
+        if (!cand || !oppObj) return { canOhko: false, mult: 0, scaledEffPwr: 0 };
+        const oTypes = (Array.isArray(oppObj.types) && oppObj.types.length > 0) ? oppObj.types : ['Normal'];
+        const oVar = oppObj.variant || detectVariantFromName(oppObj.name);
+        const oEnriched = Object.assign({}, oppObj, { variant: oVar, types: oTypes });
+        const oLvl = oppObj.level || 100;
+        const cLvl = cand.level || 1;
+        const cVar = cand.variant || detectVariantFromName(cand.name);
+        const oVarMult = teamEngine.getVariantMultipliers(oVar, cVar);
+        const sRes = teamEngine.scoreVsSingleOpponent(cand, oTypes, oLvl, oppObj.moves, oEnriched);
+        const bm = sRes ? sRes.bestMove : null;
+        const mult = (bm && typeof bm.multiplier === 'number') ? bm.multiplier : 1.0;
+        const lvlR = oLvl > 0 ? (cLvl / oLvl) : 1.0;
+        const scaledEffPwr = (bm && typeof bm.effectivePower === 'number')
+          ? ((bm.effectivePower * lvlR) / (oVarMult.hp || 1.0))
+          : 0;
+        const oMaxHp = (oppObj.maxHp && oppObj.maxHp > 0) ? oppObj.maxHp : Math.round(oLvl * 4 * (oVarMult.hp || 1.0));
+        const oCurrHp = (oppObj.hp !== undefined && oppObj.hp > 0) ? oppObj.hp : oMaxHp;
+        const estDmg = Math.round((scaledEffPwr / 180) * oMaxHp);
+        const canOhko = Boolean(bm && !bm.isOhko && !bm.isFixedDamage && !bm.isCounterMove && mult > 0 && estDmg >= oCurrHp);
+        return { canOhko, mult, scaledEffPwr };
+      };
+      const isKoInterTurn = Boolean(isActiveOppFainted || battleData.hasSkipSelectionBtn || battleData.hasContinueBtn);
+      const nextAliveOppObj = isKoInterTurn
+        ? (aliveOpponents.find(o => o !== activeOpp && (!activeOpp.name || String(o.name || '').toLowerCase() !== String(activeOpp.name || '').toLowerCase() || !isActiveOppFainted)) || aliveOpponents[0] || activeOppEnriched)
+        : activeOppEnriched;
+      const isSecondaryAliveNow = Boolean(secondaryTrainee && !secondaryTrainee.isFainted && (secondaryTrainee.hp === undefined || secondaryTrainee.hp > 0));
+      const secondaryDoneNow = Boolean(
+        secondaryTrainee && (
+          secondaryTrainee.isFainted ||
+          (secondaryTrainee.hp !== undefined && secondaryTrainee.hp <= 0) ||
+          hasCandAttackedInMatch(secondaryTrainee)
+        )
+      );
+      const isTrainingCarryAliveNow = carriesInTeam.length > 0
+        ? carriesInTeam.some(c => !c.isFainted && (c.hp === undefined || c.hp > 0))
+        : Boolean(trainingCarry && !trainingCarry.isFainted && (trainingCarry.hp === undefined || trainingCarry.hp > 0));
+      const isSluggishMidTurn = Boolean(
+        !canPlayerKoFirst &&
+        activeOppHp >= Math.round(activeOppMaxHp * 0.45) &&
+        (!bestMove || bestMove.multiplier <= 1.0)
+      );
+
+      let shouldHandOffFromCurrentBattler = false;
+      let handoffTargetObj = null;
+      let handoffReason = '';
+
+      if (isTrainingTeam && !isActiveBattlerFainted && !isCarryDefeated) {
+        if (unattackedAliveLocked.length > 0 && !activeIsLockedTrainee) {
+          shouldHandOffFromCurrentBattler = true;
+          handoffTargetObj = unattackedAliveLocked[0];
+          handoffReason = 'Locked Attack';
+        } else if (activeIsLockedTrainee && activeHasAttackedInMatch && designatedTrainingBattler && !activeMatchesDesignated) {
+          shouldHandOffFromCurrentBattler = true;
+          handoffTargetObj = designatedTrainingBattler;
+          handoffReason = (carriesInTeam.some(cr => isSameTraineeCand(cr, designatedTrainingBattler)) || isSameTraineeCand(trainingCarry, designatedTrainingBattler))
+            ? 'Carry Takeover'
+            : 'Locked Attack';
+        } else if (activeIsPrimaryTrainee && activeHasAttackedInMatch && !activeIsLockedTrainee) {
+          if (isKoInterTurn) {
+            if (isHighLevelTrainee && isSecondaryAliveNow && !secondaryDoneNow) {
+              shouldHandOffFromCurrentBattler = true;
+              handoffTargetObj = secondaryTrainee;
+              handoffReason = 'Overflow Trainee';
+            } else if (isTrainingCarryAliveNow && trainingCarry && nextAliveOppObj) {
+              const primaryCap = evalOhkoCapacity(activeCandMatch || activeBattler, nextAliveOppObj);
+              const carryCap = evalOhkoCapacity(trainingCarry, nextAliveOppObj);
+              const carryMuchFaster = Boolean(
+                !primaryCap.canOhko && (
+                  carryCap.canOhko ||
+                  (carryCap.mult >= 2.0 && primaryCap.mult <= 1.0 && carryCap.scaledEffPwr >= primaryCap.scaledEffPwr * 1.4)
+                )
+              );
+              if (carryMuchFaster) {
+                shouldHandOffFromCurrentBattler = true;
+                handoffTargetObj = trainingCarry;
+                handoffReason = 'Carry Fast Sweep';
+              }
+            }
+          } else if (!canPlayerKoFirst && isTrainingCarryAliveNow && trainingCarry) {
+            const isWalledNow = Boolean(bestMove && bestMove.multiplier === 0);
+            const carryCanOhkoNow = evalOhkoCapacity(trainingCarry, activeOppEnriched).canOhko;
+            if (isWalledNow || (isSluggishMidTurn && carryCanOhkoNow)) {
+              if (isHighLevelTrainee && isSecondaryAliveNow && !secondaryDoneNow) {
+                shouldHandOffFromCurrentBattler = true;
+                handoffTargetObj = secondaryTrainee;
+                handoffReason = 'Overflow Trainee';
+              } else {
+                shouldHandOffFromCurrentBattler = true;
+                handoffTargetObj = trainingCarry;
+                handoffReason = 'Carry Fast Sweep';
+              }
+            }
+          }
+        } else if (activeIsSecondaryTrainee && activeHasAttackedInMatch && !activeIsLockedTrainee) {
+          if (isKoInterTurn) {
+            if (isTrainingCarryAliveNow && trainingCarry && nextAliveOppObj) {
+              const secCap = evalOhkoCapacity(activeCandMatch || activeBattler, nextAliveOppObj);
+              const carryCap = evalOhkoCapacity(trainingCarry, nextAliveOppObj);
+              if (!secCap.canOhko && carryCap.canOhko) {
+                shouldHandOffFromCurrentBattler = true;
+                handoffTargetObj = trainingCarry;
+                handoffReason = 'Carry Fast Sweep';
+              }
+            }
+          } else if (!canPlayerKoFirst && isTrainingCarryAliveNow && trainingCarry) {
+            const isWalledNow = Boolean(bestMove && bestMove.multiplier === 0);
+            const carryCanOhkoNow = evalOhkoCapacity(trainingCarry, activeOppEnriched).canOhko;
+            if (isWalledNow || (isSluggishMidTurn && carryCanOhkoNow)) {
+              shouldHandOffFromCurrentBattler = true;
+              handoffTargetObj = trainingCarry;
+              handoffReason = 'Carry Fast Sweep';
+            }
+          }
+        } else if (isCarryBattler && unattackedAliveLocked.length === 0) {
+          shouldHandOffFromCurrentBattler = false;
+          if (isKoInterTurn && activeBattlerHp > 0) {
+            const carryNextCap = evalOhkoCapacity(activeCandMatch || activeBattler, nextAliveOppObj);
+            const otherCarryCanHit = carriesInTeam.some(cr =>
+              !isSameTraineeCand(cr, activeCandMatch || activeBattler) &&
+              !cr.isFainted && (cr.hp === undefined || cr.hp > 0) &&
+              evalOhkoCapacity(cr, nextAliveOppObj).mult > 0
+            );
+            if (!(carryNextCap.mult === 0 && otherCarryCanHit)) {
+              willReuseActiveBattlerForNext = true;
+            }
+          }
+        }
+      }
+
+      if (isTrainingTeam && !isActiveBattlerFainted && activeBattlerHp > 0 && !shouldHandOffFromCurrentBattler && isKoInterTurn && !isCarryBattler && (activeIsPrimaryTrainee || activeIsSecondaryTrainee)) {
+        willReuseActiveBattlerForNext = true;
+      }
+
+      const handoffTargetName = (shouldHandOffFromCurrentBattler && handoffTargetObj)
+        ? formatPokemonFullName(handoffTargetObj.variant, handoffTargetObj.name)
         : null;
       const unattackedLockedTarget = unattackedAliveLocked.length > 0
         ? formatPokemonFullName(unattackedAliveLocked[0].variant, unattackedAliveLocked[0].name)
@@ -1105,6 +1245,7 @@ class DelugeAiAssistant {
         activeIsLockedAwaitingAttack: Boolean(activeIsLockedAwaitingAttack),
         shouldHandOffFromCurrentBattler: Boolean(shouldHandOffFromCurrentBattler),
         handoffTargetName: handoffTargetName,
+        handoffReason: handoffReason,
         unattackedLockedCount: unattackedAliveLocked.length,
         unattackedLockedTarget: unattackedLockedTarget,
         lockedTraineesCount: lockedTraineesInTeam.length,

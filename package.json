@@ -1,6 +1,6 @@
 {
   "name": "delugerpg-stealth-workspace",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "private": true,
   "description": "Workspace wrapper for DelugeRPG Stealth Client",
   "scripts": {

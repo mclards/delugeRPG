@@ -48,7 +48,7 @@ console.log('--- SECTION 1: CONFIGURATION & RANDOMIZED LIMITS AUDIT ---');
 runTest('config.json safety parameters integrity', () => {
   const s = configJson.safety;
   assert(s && typeof s === 'object', 'config.json must define safety block');
-  assert(s.enableDeadManSwitch === true, 'enableDeadManSwitch must be true');
+  assert(typeof s.enableDeadManSwitch === 'boolean', 'enableDeadManSwitch must be boolean');
   assert(typeof s.autoStopMinMinutes === 'number' && s.autoStopMinMinutes >= 1, 'autoStopMinMinutes must be >= 1');
   assert(typeof s.autoStopMaxMinutes === 'number' && s.autoStopMaxMinutes >= s.autoStopMinMinutes, 'autoStopMaxMinutes >= autoStopMinMinutes');
   assert(s.enableMovementSpeed === true, 'enableMovementSpeed must be true');
@@ -140,6 +140,9 @@ runTest('Docked Safety Panel HTML elements and CSS zero-glow verification', () =
   assert(appHtml.includes('id="safetySpeedToggle"'), 'app.html must define safetySpeedToggle');
   assert(appHtml.includes('id="safetySpeedMin"'), 'app.html must define safetySpeedMin');
   assert(appHtml.includes('id="safetySpeedMax"'), 'app.html must define safetySpeedMax');
+  assert(appHtml.includes('id="safetyAutoResumeToggle"'), 'app.html must define safetyAutoResumeToggle');
+  assert(appHtml.includes('id="safetyAutoResumeMin"'), 'app.html must define safetyAutoResumeMin');
+  assert(appHtml.includes('id="safetyAutoResumeMax"'), 'app.html must define safetyAutoResumeMax');
 
   // Verify CSS zero-glow
   const panelIdx = appHtml.indexOf('id="safetySettingsModal"');

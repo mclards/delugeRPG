@@ -90,6 +90,9 @@ let config = {
     enableDeadManSwitch: true,
     autoStopMinMinutes: 5,
     autoStopMaxMinutes: 30,
+    enableSessionAutoResume: false,
+    autoResumeMinMinutes: 10,
+    autoResumeMaxMinutes: 25,
     enableMovementSpeed: true,
     movementSpeedMinSec: 1.7,
     movementSpeedMaxSec: 2.8,
@@ -137,6 +140,9 @@ function loadLocalConfig() {
       enableDeadManSwitch: true,
       autoStopMinMinutes: 5,
       autoStopMaxMinutes: 30,
+      enableSessionAutoResume: false,
+      autoResumeMinMinutes: 10,
+      autoResumeMaxMinutes: 25,
       enableMovementSpeed: true,
       movementSpeedMinSec: 1.7,
       movementSpeedMaxSec: 2.8,
@@ -763,6 +769,14 @@ let isAutoCatchCountdownActiveUntil = 0;
 let isApplyingTeamOnDelugeUntil = 0;
 let pendingSessionAutoStopAt = 0;
 const PENDING_SESSION_AUTO_STOP_TTL_MS = 10 * 60 * 1000;
+let sessionAutoStopTime = null;
+let sessionAutoStopTargetMins = null;
+let sessionAutoStopTimer = null;
+let isSessionAutoResumeCooldown = false;
+let sessionAutoResumeEndTime = null;
+let sessionAutoResumeTargetMins = null;
+let sessionAutoResumeTimer = null;
+let sessionAutoResumeContext = null;
 let nativeTeamSaveFallback = null;
 let teamApplyWatchdogTimer = null;
 let boxScanWatchdogTimer = null;
@@ -1013,6 +1027,9 @@ const safetyStatTodayCatches = document.getElementById('safetyStatTodayCatches')
 const safetyAutoStopToggle = document.getElementById('safetyAutoStopToggle');
 const safetyAutoStopMin = document.getElementById('safetyAutoStopMin');
 const safetyAutoStopMax = document.getElementById('safetyAutoStopMax');
+const safetyAutoResumeToggle = document.getElementById('safetyAutoResumeToggle');
+const safetyAutoResumeMin = document.getElementById('safetyAutoResumeMin');
+const safetyAutoResumeMax = document.getElementById('safetyAutoResumeMax');
 const safetySpeedToggle = document.getElementById('safetySpeedToggle');
 const safetySpeedMin = document.getElementById('safetySpeedMin');
 const safetySpeedMax = document.getElementById('safetySpeedMax');
@@ -2466,8 +2483,26 @@ function clearPendingSessionAutoStop() {
 }
 
 function triggerSessionAutoStop(reason, statusMsg) {
+  if (typeof config !== 'undefined' && config && config.safety && config.safety.enableDeadManSwitch === false) {
+    clearPendingSessionAutoStop();
+    return;
+  }
+  if (typeof isAutoCatchCountdownActive !== 'undefined' &&
+      (isAutoCatchCountdownActive || (typeof wasHuntingBeforeAutoCatch !== 'undefined' && wasHuntingBeforeAutoCatch && typeof isEncounterOnScreen !== 'undefined' && isEncounterOnScreen))) {
+    sessionAutoStopTime = Date.now() + 5000;
+    if (sessionAutoStopTimer) clearTimeout(sessionAutoStopTimer);
+    sessionAutoStopTimer = setTimeout(() => {
+      sessionAutoStopTimer = null;
+      triggerSessionAutoStop(reason, statusMsg);
+    }, 5000);
+    return;
+  }
   const isInActiveBattle = isCurrentPageBattle() && activeAiBattleData && !activeAiBattleData.isVictoryScreen && !activeAiBattleData.isDefeatScreen && !activeAiBattleData.isPostBattleScreen;
-  if (isInActiveBattle) {
+  const isMidRotation = Boolean(
+    (typeof pendingTrainingRotation !== 'undefined' && pendingTrainingRotation) ||
+    (typeof pendingGmaxLoopRotation !== 'undefined' && pendingGmaxLoopRotation)
+  );
+  if (isInActiveBattle || isMidRotation) {
     backendLog('SafetyAutoStop', `Session auto-stop reached, but active battle is underway. Deferring pause until battle completes.`);
     isPendingSessionAutoStop = true;
     pendingSessionAutoStopAt = Date.now();
@@ -2477,6 +2512,24 @@ function triggerSessionAutoStop(reason, statusMsg) {
       teamActionStatus.textContent = 'Auto-Stop queued - finishing current battle...';
       teamActionStatus.style.color = '#f59e0b';
     }
+    return;
+  }
+  const hadBattleAuto = Boolean(typeof teamBattleAutoCheck !== 'undefined' && teamBattleAutoCheck && teamBattleAutoCheck.checked);
+  const hadBattleLoop = Boolean(typeof teamBattleLoopCheck !== 'undefined' && teamBattleLoopCheck && teamBattleLoopCheck.checked);
+  const wasBattleMode = Boolean(
+    !isRunning && (
+      hadBattleAuto ||
+      hadBattleLoop ||
+      (typeof isBattleAutoRunning !== 'undefined' && isBattleAutoRunning) ||
+      (typeof isBattleLoopRunning !== 'undefined' && isBattleLoopRunning)
+    )
+  );
+  if (typeof handleSessionAutoStopReached === 'function') {
+    handleSessionAutoStopReached(reason, statusMsg, {
+      mode: wasBattleMode ? 'BATTLE' : 'MAP',
+      hadBattleAuto,
+      hadBattleLoop
+    });
     return;
   }
   stopHuntingWithReason(reason, statusMsg, '#f59e0b');
@@ -2790,7 +2843,12 @@ function toggleHunting() {
     } catch (_) {}
 
     // Safety dead-man switch: randomized auto-stop duration
-    if (config.safety && config.safety.enableDeadManSwitch !== false) {
+    if (typeof clearSessionAutoResumeCooldown === 'function') {
+      clearSessionAutoResumeCooldown('Manual hunting start');
+    }
+    if (typeof armSessionAutoStopTimer === 'function') {
+      armSessionAutoStopTimer('map_hunting', true);
+    } else if (config.safety && config.safety.enableDeadManSwitch !== false) {
       const stopMins = getRandomInRange(config.safety.autoStopMinMinutes || 5, config.safety.autoStopMaxMinutes || 30);
       sessionAutoStopTime = Date.now() + stopMins * 60 * 1000;
       sessionAutoStopTargetMins = stopMins;
@@ -2862,11 +2920,15 @@ function toggleHunting() {
       clearTimeout(walkTimeout);
       walkTimeout = null;
     }
+    if (typeof clearSessionAutoResumeCooldown === 'function') {
+      clearSessionAutoResumeCooldown('Manual hunting pause');
+    }
     if (sessionAutoStopTimer) {
       clearTimeout(sessionAutoStopTimer);
       sessionAutoStopTimer = null;
     }
     sessionAutoStopTime = null;
+    sessionAutoStopTargetMins = null;
     if (mapRotationTimer) {
       clearTimeout(mapRotationTimer);
       mapRotationTimer = null;
@@ -3390,7 +3452,9 @@ function handleMapNavigation(url) {
     }
   } else {
     // Clear "Outside Map" warning if on map
-    if (!isRunning && statusText && statusText.textContent && statusText.textContent.includes('Outside Map')) {
+    if (!isRunning && isSessionAutoResumeCooldown) {
+      updateStatus(`Auto-Stop (${sessionAutoResumeTargetMins || ''}m cooldown)...`, '#e879f9');
+    } else if (!isRunning && statusText && statusText.textContent && statusText.textContent.includes('Outside Map')) {
       updateStatus(outOfStockPaused ? 'Paused (0 Master Balls - Restock)' : 'Paused', outOfStockPaused ? '#ef4444' : '#f59e0b');
     } else if (!isRunning && outOfStockPaused) {
       updateStatus('Paused (0 Master Balls - Restock)', '#ef4444');
@@ -7436,6 +7500,8 @@ if (confirmWipeBtn) {
       if (typeof clearPendingTrainingRotation === 'function') clearPendingTrainingRotation('Session wiped');
       if (typeof clearPendingGmaxLoopRotation === 'function') clearPendingGmaxLoopRotation('Session wiped');
       if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
+      if (typeof clearSessionAutoStopTimer === 'function') clearSessionAutoStopTimer();
+      if (typeof clearSessionAutoResumeCooldown === 'function') clearSessionAutoResumeCooldown('Session wiped');
       if (typeof clearNativeTeamSaveFallback === 'function') clearNativeTeamSaveFallback('Session wiped');
       if (typeof stopAutoEvolveCycle === 'function') stopAutoEvolveCycle('Session wiped');
       pendingGmaxEntryFlow = null;
@@ -8701,7 +8767,16 @@ function handleTeamApplyComplete(data) {
         if (isUnlockChallengeActive || isCaptchaAlarmActive) {
           return;
         }
-        if (!pendingGmaxLoopRotation || userManuallyPaused || isPendingSessionAutoStop || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || !teamBattleLoopCheck || !teamBattleLoopCheck.checked || isWildHuntingOrCatchContext()) {
+        if (isPendingSessionAutoStop) {
+          if (typeof clearPendingGmaxLoopRotation === 'function') {
+            clearPendingGmaxLoopRotation('Session auto-stop reached before G-Max Battle Now');
+          }
+          if (typeof consumePendingBattleSessionAutoStop === 'function') {
+            consumePendingBattleSessionAutoStop();
+          }
+          return;
+        }
+        if (!pendingGmaxLoopRotation || userManuallyPaused || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || !teamBattleLoopCheck || !teamBattleLoopCheck.checked || isWildHuntingOrCatchContext()) {
           if (typeof clearPendingGmaxLoopRotation === 'function') {
             clearPendingGmaxLoopRotation('G-Max loop aborted before Battle Now');
           }
@@ -8749,7 +8824,16 @@ function handleTeamApplyComplete(data) {
         if (isUnlockChallengeActive || isCaptchaAlarmActive) {
           return;
         }
-        if (!pendingTrainingRotation || userManuallyPaused || isPendingSessionAutoStop || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || !teamBattleLoopCheck || !teamBattleLoopCheck.checked || isWildHuntingOrCatchContext()) {
+        if (isPendingSessionAutoStop) {
+          if (typeof clearPendingTrainingRotation === 'function') {
+            clearPendingTrainingRotation('Session auto-stop reached before Battle Now');
+          }
+          if (typeof consumePendingBattleSessionAutoStop === 'function') {
+            consumePendingBattleSessionAutoStop();
+          }
+          return;
+        }
+        if (!pendingTrainingRotation || userManuallyPaused || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || !teamBattleLoopCheck || !teamBattleLoopCheck.checked || isWildHuntingOrCatchContext()) {
           if (typeof clearPendingTrainingRotation === 'function') {
             clearPendingTrainingRotation('Training rotation aborted before Battle Now');
           }
@@ -11493,6 +11577,7 @@ if (battleOpponentBtn) {
   battleOpponentBtn.addEventListener('click', () => {
     if (isUnlockChallengeActive || isCaptchaAlarmActive) return;
     if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
+    if (typeof clearSessionAutoResumeCooldown === 'function') clearSessionAutoResumeCooldown('Manual Battle Now click');
     const isGmaxEntry = Boolean(teamRosterMode !== 'TRAINING' && teamCategorySelect && teamCategorySelect.value === 'GMAX_CHALLENGE');
     if (!isGmaxEntry && typeof recordTrainingBattleEntryAttempt === 'function') {
       recordTrainingBattleEntryAttempt();
@@ -11526,6 +11611,9 @@ if (battleOpponentBtn) {
     if (teamBattleAutoCheck && teamBattleAutoCheck.checked) {
       userManuallyPaused = false;
       isBattleAutoRunning = true;
+      if (typeof armSessionAutoStopTimer === 'function') {
+        armSessionAutoStopTimer('battle_now', false);
+      }
       if (typeof markActiveAutomationMode === 'function' && teamBattleMode === 'NPC' && teamRosterMode === 'TRAINING' && !isGMaxChallengeModeActive()) {
         markActiveAutomationMode('TRAINING_BATTLE');
       }
@@ -11802,16 +11890,26 @@ function scheduleNextLoopBattle() {
   if (isPendingSessionAutoStop) {
     const stopReason = pendingSessionAutoStopReason || 'Session auto-stop triggered';
     const stopMsg = pendingSessionAutoStopMsg || 'Paused (Session Auto-Stop Limit)';
+    const hadBattleAuto = Boolean(teamBattleAutoCheck && teamBattleAutoCheck.checked);
+    const hadBattleLoop = Boolean(teamBattleLoopCheck && teamBattleLoopCheck.checked);
     clearPendingSessionAutoStop();
     isBattleLoopRunning = false;
     if (teamBattleLoopCheck) teamBattleLoopCheck.checked = false;
     if (typeof updateLoopCheckboxVisual === 'function') updateLoopCheckboxVisual();
-    if (teamActionStatus) {
-      teamActionStatus.textContent = stopMsg;
-      teamActionStatus.style.color = '#f59e0b';
+    if (typeof handleSessionAutoStopReached === 'function') {
+      handleSessionAutoStopReached(stopReason, stopMsg, {
+        mode: 'BATTLE',
+        hadBattleAuto,
+        hadBattleLoop
+      });
+    } else {
+      if (teamActionStatus) {
+        teamActionStatus.textContent = stopMsg;
+        teamActionStatus.style.color = '#f59e0b';
+      }
+      stopHuntingWithReason(stopReason, stopMsg, '#f59e0b');
+      playAlarmSound();
     }
-    stopHuntingWithReason(stopReason, stopMsg, '#f59e0b');
-    playAlarmSound();
     return;
   }
   userManuallyPaused = false;
@@ -11872,6 +11970,9 @@ function scheduleNextLoopBattle() {
   }
 
   isBattleLoopRunning = true;
+  if (!isPendingSessionAutoStop && (typeof isSessionAutoResumeCooldown === 'undefined' || !isSessionAutoResumeCooldown) && typeof armSessionAutoStopTimer === 'function') {
+    armSessionAutoStopTimer('battle_loop', false);
+  }
   if (typeof markActiveAutomationMode === 'function') {
     markActiveAutomationMode(isGMaxChallengeModeActive() ? 'GMAX_CHALLENGE' : 'TRAINING_BATTLE');
   }
@@ -12267,14 +12368,28 @@ function pruneExpiredTransientFlags(nowTs = Date.now()) {
     isApplyingTeamOnDelugeUntil = 0;
   }
   if (typeof isPendingSessionAutoStop !== 'undefined' && isPendingSessionAutoStop &&
-      typeof pendingSessionAutoStopAt !== 'undefined' && pendingSessionAutoStopAt > 0 &&
-      ((nowTs - pendingSessionAutoStopAt) >= PENDING_SESSION_AUTO_STOP_TTL_MS ||
-       (typeof isCurrentPageBattle === 'function' && !isCurrentPageBattle() && (nowTs - pendingSessionAutoStopAt) >= 15000))) {
-    if (typeof clearPendingSessionAutoStop === 'function') {
-      clearPendingSessionAutoStop();
-    } else {
-      isPendingSessionAutoStop = false;
-      pendingSessionAutoStopAt = 0;
+      typeof pendingSessionAutoStopAt !== 'undefined' && pendingSessionAutoStopAt > 0) {
+    const isRotationBusy = Boolean(
+      (typeof pendingTrainingRotation !== 'undefined' && pendingTrainingRotation) ||
+      (typeof pendingGmaxLoopRotation !== 'undefined' && pendingGmaxLoopRotation) ||
+      (typeof isApplyingTeamOnDeluge !== 'undefined' && isApplyingTeamOnDeluge)
+    );
+    if ((nowTs - pendingSessionAutoStopAt) >= PENDING_SESSION_AUTO_STOP_TTL_MS) {
+      if (typeof clearPendingSessionAutoStop === 'function') {
+        clearPendingSessionAutoStop();
+      } else {
+        isPendingSessionAutoStop = false;
+        pendingSessionAutoStopAt = 0;
+      }
+    } else if (!isRotationBusy && typeof isCurrentPageBattle === 'function' && !isCurrentPageBattle() && (nowTs - pendingSessionAutoStopAt) >= 15000) {
+      if (typeof consumePendingBattleSessionAutoStop === 'function') {
+        consumePendingBattleSessionAutoStop();
+      } else if (typeof clearPendingSessionAutoStop === 'function') {
+        clearPendingSessionAutoStop();
+      } else {
+        isPendingSessionAutoStop = false;
+        pendingSessionAutoStopAt = 0;
+      }
     }
   }
   if (typeof pinnedHuntingMapUrl !== 'undefined' && pinnedHuntingMapUrl &&
@@ -12482,7 +12597,14 @@ function triggerRotationApplyTeamStep() {
     if (isUnlockChallengeActive || isCaptchaAlarmActive) {
       return;
     }
-    if (userManuallyPaused || isPendingSessionAutoStop || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || isWildHuntingOrCatchContext() || teamBattleMode !== 'NPC' || teamRosterMode !== 'TRAINING' || isGMaxChallengeModeActive()) {
+    if (isPendingSessionAutoStop) {
+      clearPendingTrainingRotation('Session auto-stop reached before Change Team');
+      if (typeof consumePendingBattleSessionAutoStop === 'function') {
+        consumePendingBattleSessionAutoStop();
+      }
+      return;
+    }
+    if (userManuallyPaused || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || isWildHuntingOrCatchContext() || teamBattleMode !== 'NPC' || teamRosterMode !== 'TRAINING' || isGMaxChallengeModeActive()) {
       clearPendingTrainingRotation('Training rotation aborted before Change Team');
       return;
     }
@@ -12582,7 +12704,14 @@ function startContinuousTrainingRotation(initialStage = 'BUILDING_TEAM') {
     if (isUnlockChallengeActive || isCaptchaAlarmActive) {
       return;
     }
-    if (userManuallyPaused || isPendingSessionAutoStop || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || isWildHuntingOrCatchContext() || teamBattleMode !== 'NPC' || teamRosterMode !== 'TRAINING' || isGMaxChallengeModeActive()) {
+    if (isPendingSessionAutoStop) {
+      clearPendingTrainingRotation('Session auto-stop reached before Build Best Team');
+      if (typeof consumePendingBattleSessionAutoStop === 'function') {
+        consumePendingBattleSessionAutoStop();
+      }
+      return;
+    }
+    if (userManuallyPaused || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || isWildHuntingOrCatchContext() || teamBattleMode !== 'NPC' || teamRosterMode !== 'TRAINING' || isGMaxChallengeModeActive()) {
       clearPendingTrainingRotation('Training rotation aborted before Build Best Team');
       return;
     }
@@ -12763,7 +12892,14 @@ function triggerGmaxLoopApplyTeamStep() {
     if (!pendingGmaxLoopRotation) return;
     pendingGmaxLoopRotation.timerId = null;
     if (isUnlockChallengeActive || isCaptchaAlarmActive) return;
-    if (userManuallyPaused || isPendingSessionAutoStop || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || !teamBattleLoopCheck || !teamBattleLoopCheck.checked || isWildHuntingOrCatchContext() || teamBattleMode !== 'NPC') {
+    if (isPendingSessionAutoStop) {
+      clearPendingGmaxLoopRotation('Session auto-stop reached before Change Team');
+      if (typeof consumePendingBattleSessionAutoStop === 'function') {
+        consumePendingBattleSessionAutoStop();
+      }
+      return;
+    }
+    if (userManuallyPaused || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || !teamBattleLoopCheck || !teamBattleLoopCheck.checked || isWildHuntingOrCatchContext() || teamBattleMode !== 'NPC') {
       clearPendingGmaxLoopRotation('G-Max loop aborted before Change Team');
       return;
     }
@@ -12833,7 +12969,14 @@ function triggerGmaxLoopBuildTeamStep() {
     if (!pendingGmaxLoopRotation) return;
     pendingGmaxLoopRotation.timerId = null;
     if (isUnlockChallengeActive || isCaptchaAlarmActive) return;
-    if (userManuallyPaused || isPendingSessionAutoStop || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || !teamBattleLoopCheck || !teamBattleLoopCheck.checked || isWildHuntingOrCatchContext() || teamBattleMode !== 'NPC') {
+    if (isPendingSessionAutoStop) {
+      clearPendingGmaxLoopRotation('Session auto-stop reached before Build Best Team');
+      if (typeof consumePendingBattleSessionAutoStop === 'function') {
+        consumePendingBattleSessionAutoStop();
+      }
+      return;
+    }
+    if (userManuallyPaused || !teamBattleAutoCheck || !teamBattleAutoCheck.checked || !teamBattleLoopCheck || !teamBattleLoopCheck.checked || isWildHuntingOrCatchContext() || teamBattleMode !== 'NPC') {
       clearPendingGmaxLoopRotation('G-Max loop aborted before Build Best Team');
       return;
     }
@@ -13588,6 +13731,7 @@ if (teamBattleAutoCheck) {
   teamBattleAutoCheck.addEventListener('change', () => {
     if (teamBattleAutoCheck.checked) {
       if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
+      if (typeof clearSessionAutoResumeCooldown === 'function') clearSessionAutoResumeCooldown('Manual battle auto enabled');
       const liveAutoUrl = (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.getURL === 'function') ? delugeView.getURL() : '';
       const inGmaxContext = Boolean(isGMaxChallengeModeActive() && typeof isGmaxFlowUrl === 'function' && isGmaxFlowUrl(liveAutoUrl));
       if (isWildHuntingOrCatchContext() || (!isCurrentPageBattle() && !inGmaxContext)) {
@@ -13615,6 +13759,9 @@ if (teamBattleAutoCheck) {
         teamBattleAutoLabel.style.color = '#58a6ff';
       }
       updateLoopCheckboxVisual();
+      if (typeof armSessionAutoStopTimer === 'function') {
+        armSessionAutoStopTimer('battle_auto', false);
+      }
       if (teamActionStatus) {
         teamActionStatus.textContent = 'Auto mode active';
         teamActionStatus.style.color = '#388bfd';
@@ -13623,6 +13770,9 @@ if (teamBattleAutoCheck) {
         updateTeamBuilderBattleAction(activeAiBattleData);
       }
     } else {
+      if (typeof clearSessionAutoResumeCooldown === 'function') {
+        clearSessionAutoResumeCooldown('Auto mode unchecked', 'BATTLE');
+      }
       if (typeof clearPendingTrainingRotation === 'function') {
         clearPendingTrainingRotation('Auto mode unchecked');
       }
@@ -13630,6 +13780,11 @@ if (teamBattleAutoCheck) {
         clearPendingGmaxLoopRotation('Auto mode unchecked');
       }
       stopAllBattleAutomation('Auto mode unchecked');
+      if (typeof clearSessionAutoStopTimer === 'function' &&
+          (typeof isAnyAutoStopSessionActive === 'function' ? !isAnyAutoStopSessionActive() : !isRunning)) {
+        clearSessionAutoStopTimer();
+        if (typeof updateSafetyTelemetryUI === 'function') updateSafetyTelemetryUI();
+      }
       if (teamBattleAutoLabel) {
         teamBattleAutoLabel.style.borderColor = '#1a283e';
         teamBattleAutoLabel.style.color = '#8eaad0';
@@ -13678,6 +13833,12 @@ if (teamBattleLoopCheck) {
         return;
       }
       updateLoopCheckboxVisual();
+      if (typeof clearSessionAutoResumeCooldown === 'function') {
+        clearSessionAutoResumeCooldown('Manual battle loop enabled');
+      }
+      if (typeof armSessionAutoStopTimer === 'function') {
+        armSessionAutoStopTimer('battle_loop', false);
+      }
       if (teamActionStatus) {
         teamActionStatus.textContent = isGMaxChallengeModeActive()
           ? 'Loop mode armed (continuous G-Max challenge & evolve)'
@@ -14837,9 +14998,16 @@ function computeAiBattleActionConfig(battleData, collection) {
     battleData.lockedTrainingIds = getLockedTrainingIds();
   }
   if (battleData.isTrainingRosterMode === undefined && typeof teamBattleMode !== 'undefined' && typeof teamRosterMode !== 'undefined') {
-    battleData.isTrainingRosterMode = Boolean(teamBattleMode === 'NPC' && teamRosterMode === 'TRAINING');
+    battleData.isTrainingRosterMode = Boolean(
+      teamBattleMode === 'NPC' &&
+      teamRosterMode === 'TRAINING' &&
+      !(typeof isGMaxChallengeModeActive === 'function' && isGMaxChallengeModeActive())
+    );
   }
-  if (!battleData.lastEquippedCarryId && typeof config !== 'undefined' && config && config.settings && config.settings.lastEquippedCarryId) {
+  if (battleData.isTrainingRosterMode !== false &&
+      !(typeof isGMaxChallengeModeActive === 'function' && isGMaxChallengeModeActive()) &&
+      !battleData.lastEquippedCarryId &&
+      typeof config !== 'undefined' && config && config.settings && config.settings.lastEquippedCarryId) {
     battleData.lastEquippedCarryId = String(config.settings.lastEquippedCarryId);
   }
   const analysis = aiAssistant ? aiAssistant.analyzeBattle(battleData, collection) : null;
@@ -15241,6 +15409,8 @@ function updateTeamBuilderBattleAction(battleData) {
     if (isPendingSessionAutoStop) {
       const stopReason = pendingSessionAutoStopReason || 'Session auto-stop triggered';
       const stopMsg = pendingSessionAutoStopMsg || 'Paused (Session Auto-Stop Limit)';
+      const hadBattleAuto = Boolean(teamBattleAutoCheck && teamBattleAutoCheck.checked);
+      const hadBattleLoop = Boolean(teamBattleLoopCheck && teamBattleLoopCheck.checked);
       if (typeof clearPendingSessionAutoStop === 'function') {
         clearPendingSessionAutoStop();
       } else {
@@ -15249,12 +15419,20 @@ function updateTeamBuilderBattleAction(battleData) {
       isBattleLoopRunning = false;
       if (teamBattleLoopCheck) teamBattleLoopCheck.checked = false;
       if (typeof updateLoopCheckboxVisual === 'function') updateLoopCheckboxVisual();
-      if (teamActionStatus) {
-        teamActionStatus.textContent = stopMsg;
-        teamActionStatus.style.color = '#f59e0b';
+      if (typeof handleSessionAutoStopReached === 'function') {
+        handleSessionAutoStopReached(stopReason, stopMsg, {
+          mode: 'BATTLE',
+          hadBattleAuto,
+          hadBattleLoop
+        });
+      } else {
+        if (teamActionStatus) {
+          teamActionStatus.textContent = stopMsg;
+          teamActionStatus.style.color = '#f59e0b';
+        }
+        stopHuntingWithReason(stopReason, stopMsg, '#f59e0b');
+        playAlarmSound();
       }
-      stopHuntingWithReason(stopReason, stopMsg, '#f59e0b');
-      playAlarmSound();
       return;
     }
 
@@ -15290,6 +15468,7 @@ function updateTeamBuilderBattleAction(battleData) {
   teamBattleActionBtn.onclick = () => {
     userManuallyPaused = false;
     if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
+    if (typeof clearSessionAutoResumeCooldown === 'function') clearSessionAutoResumeCooldown('Manual battle action');
     if (typeof scheduledAutoStepKey !== 'undefined') scheduledAutoStepKey = '';
     if (typeof config.action === 'function') {
       const isNextBattleClick = Boolean(config.labelHtml && config.labelHtml.indexOf('Next Battle') !== -1);
@@ -15320,6 +15499,9 @@ function updateTeamBuilderBattleAction(battleData) {
   }
 
   if (isBattleAutoRunning && teamBattleAutoCheck && teamBattleAutoCheck.checked && !isMatchOver && !isWildHuntingOrCatchContext(battleData && battleData.battleUrl) && isCurrentPageBattle() && typeof config.action === 'function' && !config.disabled) {
+    if (!isPendingSessionAutoStop && (typeof isSessionAutoResumeCooldown === 'undefined' || !isSessionAutoResumeCooldown) && typeof armSessionAutoStopTimer === 'function') {
+      armSessionAutoStopTimer('battle_turn', false);
+    }
     const opp0 = (battleData && Array.isArray(battleData.roster) && battleData.roster[0]) ? battleData.roster[0] : null;
     const usr0 = (battleData && battleData.userActivePokemon) ? battleData.userActivePokemon : null;
     const autoStepKey = `${config.hudText || ''}|${battleData && battleData.isPreparationScreen ? 'prep' : 'act'}|${opp0 ? (opp0.name + ':' + opp0.hp) : ''}|${usr0 ? (usr0.name + ':' + usr0.hp) : ''}`;
@@ -16588,9 +16770,6 @@ function executeMapRotation(triggerReason = 'hunting_interval') {
 }
 
 let sessionStartTime = null;
-let sessionAutoStopTime = null;
-let sessionAutoStopTargetMins = null;
-let sessionAutoStopTimer = null;
 
 let stepsSinceLastBreak = 0;
 let nextBreakStepTarget = null;
@@ -16602,6 +16781,374 @@ function rollNextBreakTargets() {
   const s = config.safety || {};
   nextBreakStepTarget = getRandomInRange(s.breakMinSteps || 50, s.breakMaxSteps || 200);
   nextBreakDurationSec = getRandomInRange(s.breakMinDurationSec || 45, s.breakMaxDurationSec || 200);
+}
+
+function isAnyAutoStopSessionActive() {
+  const mapActive = Boolean(
+    isRunning ||
+    (typeof wasHuntingBeforeAutoCatch !== 'undefined' && wasHuntingBeforeAutoCatch) ||
+    (typeof wasHuntingBeforeMapRotation !== 'undefined' && wasHuntingBeforeMapRotation) ||
+    (typeof wasHuntingBeforeAnchorRestore !== 'undefined' && wasHuntingBeforeAnchorRestore)
+  );
+  const battleActive = Boolean(
+    !isWildHuntingOrCatchContext() && (
+      isBattleAutoRunning ||
+      isBattleLoopRunning ||
+      (teamBattleAutoCheck && teamBattleAutoCheck.checked && (
+        isCurrentPageBattle() ||
+        (teamBattleLoopCheck && teamBattleLoopCheck.checked) ||
+        (typeof pendingTrainingRotation !== 'undefined' && pendingTrainingRotation) ||
+        (typeof pendingGmaxLoopRotation !== 'undefined' && pendingGmaxLoopRotation)
+      ))
+    )
+  );
+  return Boolean(mapActive || battleActive);
+}
+
+function clearSessionAutoStopTimer() {
+  if (sessionAutoStopTimer) {
+    clearTimeout(sessionAutoStopTimer);
+    sessionAutoStopTimer = null;
+  }
+  sessionAutoStopTime = null;
+  sessionAutoStopTargetMins = null;
+}
+
+function clearSessionAutoResumeCooldown(reason = '', expectedMode = '') {
+  if (expectedMode && sessionAutoResumeContext && sessionAutoResumeContext.mode && sessionAutoResumeContext.mode !== expectedMode) {
+    return;
+  }
+  if (sessionAutoResumeTimer) {
+    clearTimeout(sessionAutoResumeTimer);
+    sessionAutoResumeTimer = null;
+  }
+  const wasCooldown = Boolean(isSessionAutoResumeCooldown || sessionAutoResumeEndTime || sessionAutoResumeContext);
+  isSessionAutoResumeCooldown = false;
+  sessionAutoResumeEndTime = null;
+  sessionAutoResumeTargetMins = null;
+  sessionAutoResumeContext = null;
+  if (wasCooldown) {
+    if (reason) {
+      backendLog('SafetyAutoStop', `Auto-resume cooldown cleared: ${reason}`);
+    }
+    if (typeof updateSafetyTelemetryUI === 'function') {
+      updateSafetyTelemetryUI();
+    }
+  }
+}
+
+function armSessionAutoStopTimer(source = 'session', forceReset = false) {
+  const s = (config && config.safety) ? config.safety : {};
+  if (s.enableDeadManSwitch === false) {
+    clearSessionAutoStopTimer();
+    if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
+    clearSessionAutoResumeCooldown('Auto-Stop disabled');
+    if (typeof updateSafetyTelemetryUI === 'function') updateSafetyTelemetryUI();
+    return false;
+  }
+  if (!forceReset && sessionAutoStopTimer && sessionAutoStopTime && sessionAutoStopTime > Date.now()) {
+    return true;
+  }
+  const autoMin = Math.max(1, parseInt(s.autoStopMinMinutes, 10) || 5);
+  const autoMax = Math.max(autoMin, parseInt(s.autoStopMaxMinutes, 10) || 30);
+  const stopMins = getRandomInRange(autoMin, autoMax);
+  sessionAutoStopTargetMins = stopMins;
+  sessionAutoStopTime = Date.now() + stopMins * 60 * 1000;
+  if (sessionAutoStopTimer) clearTimeout(sessionAutoStopTimer);
+  sessionAutoStopTimer = setTimeout(() => {
+    sessionAutoStopTimer = null;
+    triggerSessionAutoStop(`Session auto-stop triggered after ${sessionAutoStopTargetMins}m`, `Paused (Auto-Stop: ${sessionAutoStopTargetMins}m)`);
+  }, stopMins * 60 * 1000);
+  backendLog('SafetyAutoStop', `Session auto-stop timer scheduled for ${stopMins} minutes (${source})`);
+  if (typeof updateSafetyTelemetryUI === 'function') updateSafetyTelemetryUI();
+  return true;
+}
+
+function handleSessionAutoStopReached(reason, statusMsg, resumeCtx = null) {
+  const s = (config && config.safety) ? config.safety : {};
+  if (s.enableDeadManSwitch === false) {
+    if (typeof clearPendingSessionAutoStop === 'function') clearPendingSessionAutoStop();
+    clearSessionAutoStopTimer();
+    if (typeof updateSafetyTelemetryUI === 'function') updateSafetyTelemetryUI();
+    return;
+  }
+  const mode = (resumeCtx && resumeCtx.mode === 'BATTLE') ? 'BATTLE' : 'MAP';
+  const hadBattleAuto = Boolean(resumeCtx && resumeCtx.hadBattleAuto);
+  const hadBattleLoop = Boolean(resumeCtx && resumeCtx.hadBattleLoop);
+
+  if (typeof stopAllBattleAutomation === 'function') {
+    stopAllBattleAutomation('Session auto-stop reached');
+  }
+  if (teamBattleLoopCheck) {
+    teamBattleLoopCheck.checked = false;
+  }
+
+  if (s.enableSessionAutoResume !== true) {
+    if (mode === 'BATTLE' && teamBattleAutoCheck) {
+      teamBattleAutoCheck.checked = false;
+      if (teamBattleAutoLabel && teamBattleAutoLabel.style) {
+        teamBattleAutoLabel.style.borderColor = '#1a283e';
+        teamBattleAutoLabel.style.color = '#8eaad0';
+      }
+    }
+    if (typeof updateLoopCheckboxVisual === 'function') updateLoopCheckboxVisual();
+    if (mode === 'BATTLE' && teamActionStatus) {
+      teamActionStatus.textContent = statusMsg;
+      teamActionStatus.style.color = '#f59e0b';
+    }
+    stopHuntingWithReason(reason, statusMsg, '#f59e0b');
+    playAlarmSound();
+    return;
+  }
+
+  if (teamBattleAutoCheck) {
+    teamBattleAutoCheck.checked = false;
+    if (teamBattleAutoLabel && teamBattleAutoLabel.style) {
+      teamBattleAutoLabel.style.borderColor = '#1a283e';
+      teamBattleAutoLabel.style.color = '#8eaad0';
+    }
+  }
+  if (typeof updateLoopCheckboxVisual === 'function') updateLoopCheckboxVisual();
+
+  const resMin = Math.max(1, parseInt(s.autoResumeMinMinutes, 10) || 10);
+  const resMax = Math.max(resMin, parseInt(s.autoResumeMaxMinutes, 10) || 25);
+  const cooldownMins = getRandomInRange(resMin, resMax);
+  const cooldownMsg = `Auto-Stop (${cooldownMins}m cooldown)...`;
+
+  stopHuntingWithReason(reason, cooldownMsg, '#e879f9');
+
+  let resumeMapUrl = '';
+  if (mode === 'MAP') {
+    const pinUrl = (typeof pinnedHuntingMapUrl !== 'undefined' && pinnedHuntingMapUrl) ? pinnedHuntingMapUrl : '';
+    const liveUrl = (typeof delugeView !== 'undefined' && delugeView && typeof delugeView.getURL === 'function') ? delugeView.getURL() : '';
+    if (pinUrl) {
+      resumeMapUrl = pinUrl;
+    } else if (liveUrl && typeof isMapUrl === 'function' && isMapUrl(liveUrl)) {
+      resumeMapUrl = liveUrl;
+    }
+  }
+
+  isSessionAutoResumeCooldown = true;
+  sessionAutoResumeTargetMins = cooldownMins;
+  sessionAutoResumeEndTime = Date.now() + cooldownMins * 60 * 1000;
+  sessionAutoResumeContext = {
+    mode,
+    hadBattleAuto: mode === 'BATTLE' ? (hadBattleAuto || true) : false,
+    hadBattleLoop: mode === 'BATTLE' ? hadBattleLoop : false,
+    resumeMapUrl
+  };
+  if (mode === 'BATTLE' && teamActionStatus) {
+    teamActionStatus.textContent = `Auto-Stop cooldown (${cooldownMins}m - auto-resumes)...`;
+    teamActionStatus.style.color = '#e879f9';
+  }
+  if (sessionAutoResumeTimer) clearTimeout(sessionAutoResumeTimer);
+  sessionAutoResumeTimer = setTimeout(() => {
+    sessionAutoResumeTimer = null;
+    executeSessionAutoResume();
+  }, cooldownMins * 60 * 1000);
+  backendLog('SafetyAutoStop', `Session auto-stop cooldown started for ${cooldownMins} minutes (mode=${mode})`);
+  updateSafetyTelemetryUI();
+}
+
+function consumePendingBattleSessionAutoStop() {
+  if (!isPendingSessionAutoStop) return false;
+  const stopReason = pendingSessionAutoStopReason || 'Session auto-stop triggered';
+  const stopMsg = pendingSessionAutoStopMsg || 'Paused (Session Auto-Stop Limit)';
+  const hadBattleAuto = Boolean(teamBattleAutoCheck && teamBattleAutoCheck.checked);
+  const hadBattleLoop = Boolean(teamBattleLoopCheck && teamBattleLoopCheck.checked);
+  clearPendingSessionAutoStop();
+  isBattleLoopRunning = false;
+  if (teamBattleLoopCheck) teamBattleLoopCheck.checked = false;
+  if (typeof updateLoopCheckboxVisual === 'function') updateLoopCheckboxVisual();
+  handleSessionAutoStopReached(stopReason, stopMsg, {
+    mode: 'BATTLE',
+    hadBattleAuto,
+    hadBattleLoop
+  });
+  return true;
+}
+
+function executeSessionAutoResume() {
+  if (!isSessionAutoResumeCooldown) return;
+  const s = (config && config.safety) ? config.safety : {};
+  if (s.enableDeadManSwitch === false || s.enableSessionAutoResume !== true) {
+    clearSessionAutoResumeCooldown();
+    return;
+  }
+  if (isUnlockChallengeActive || isCaptchaAlarmActive) {
+    clearSessionAutoResumeCooldown('Captcha active');
+    backendLog('SafetyAutoStop', 'Auto-resume skipped: security challenge active');
+    return;
+  }
+  const otherWorkflowBusy = Boolean(
+    (typeof activeAutoEvolveCycle !== 'undefined' && activeAutoEvolveCycle) ||
+    (typeof boxScanWatchdogTimer !== 'undefined' && boxScanWatchdogTimer) ||
+    (typeof isPreHuntingSyncInProgress !== 'undefined' && isPreHuntingSyncInProgress) ||
+    (typeof isBuildSyncInProgress !== 'undefined' && isBuildSyncInProgress) ||
+    (typeof isTrainerRosterSyncRunning !== 'undefined' && isTrainerRosterSyncRunning) ||
+    (typeof isApplyingTeamOnDeluge !== 'undefined' && isApplyingTeamOnDeluge) ||
+    (typeof isAppUpdateInstalling !== 'undefined' && isAppUpdateInstalling)
+  );
+  if (otherWorkflowBusy) {
+    sessionAutoResumeEndTime = Date.now() + 10000;
+    if (sessionAutoResumeTimer) clearTimeout(sessionAutoResumeTimer);
+    sessionAutoResumeTimer = setTimeout(() => {
+      sessionAutoResumeTimer = null;
+      executeSessionAutoResume();
+    }, 10000);
+    backendLog('SafetyAutoStop', 'Auto-resume deferred 10s: active evolve, scan, team save, or update in progress');
+    updateSafetyTelemetryUI();
+    return;
+  }
+  const ctx = sessionAutoResumeContext || { mode: 'MAP' };
+  clearSessionAutoResumeCooldown();
+
+  if (ctx.mode === 'BATTLE') {
+    userManuallyPaused = false;
+    if (teamBattleAutoCheck) {
+      teamBattleAutoCheck.checked = true;
+    }
+    if (teamBattleAutoLabel && teamBattleAutoLabel.style) {
+      teamBattleAutoLabel.style.borderColor = '#388bfd';
+      teamBattleAutoLabel.style.color = '#58a6ff';
+    }
+    if (teamBattleLoopCheck) {
+      teamBattleLoopCheck.checked = Boolean(ctx.hadBattleLoop);
+    }
+    if (typeof updateLoopCheckboxVisual === 'function') updateLoopCheckboxVisual();
+    armSessionAutoStopTimer('auto_resume_battle', true);
+    updateStatus('Battle Auto Resumed', '#10b981');
+    if (teamActionStatus) {
+      teamActionStatus.textContent = 'Auto-resumed battle session';
+      teamActionStatus.style.color = '#10b981';
+    }
+    backendLog('SafetyAutoStop', 'Battle automation auto-resumed after session cooldown');
+
+    const isGmaxMode = (typeof isGMaxChallengeModeActive === 'function') && isGMaxChallengeModeActive();
+    const needsTrainingRotation = Boolean(
+      ctx.hadBattleLoop &&
+      !isGmaxMode &&
+      typeof areAllTeamPokemonLevel100 === 'function' &&
+      areAllTeamPokemonLevel100() &&
+      !(typeof hasLockedTrainingEventLoopActive === 'function' && hasLockedTrainingEventLoopActive())
+    );
+    if (needsTrainingRotation && typeof startContinuousTrainingRotation === 'function' && startContinuousTrainingRotation('BUILDING_TEAM')) {
+      return;
+    }
+    if (ctx.hadBattleLoop && isGmaxMode && activeAiBattleData && activeAiBattleData.isGmaxChallengeComplete &&
+        typeof startContinuousGmaxRotation === 'function' && startContinuousGmaxRotation('EVOLVING')) {
+      return;
+    }
+    if (isCurrentPageBattle()) {
+      const isPostScreen = Boolean(
+        activeAiBattleData &&
+        (activeAiBattleData.isVictoryScreen || activeAiBattleData.isDefeatScreen || activeAiBattleData.isPostBattleScreen)
+      );
+      if (isPostScreen && teamBattleLoopCheck && teamBattleLoopCheck.checked) {
+        scheduleNextLoopBattle();
+      } else {
+        isBattleAutoRunning = true;
+        if (activeAiBattleData) {
+          updateTeamBuilderBattleAction(activeAiBattleData);
+        }
+        try {
+          if (delugeView && typeof delugeView.send === 'function') {
+            delugeView.send('check-battle-opponents');
+          }
+        } catch (_) {}
+      }
+    } else if (typeof battleOpponentBtn !== 'undefined' && battleOpponentBtn && typeof battleOpponentBtn.click === 'function') {
+      battleOpponentBtn.disabled = false;
+      battleOpponentBtn.click();
+    }
+    return;
+  }
+
+  if (config && config.settings && config.settings.autoCatchMasterBall === true &&
+      dailyCatchData && dailyCatchData.masterBallStock === 0) {
+    if (typeof outOfStockPaused !== 'undefined') outOfStockPaused = true;
+    stopHuntingWithReason('0 Master Balls remaining', 'Paused (0 Master Balls - Restock)', '#ef4444');
+    return;
+  }
+
+  ensureTodaySafetyState();
+  if (s.enableDailyCeilings !== false) {
+    if (dailySafetyState.todaySteps >= dailySafetyState.dailyStepCeiling) {
+      stopHuntingWithReason(`Daily step ceiling reached (${dailySafetyState.todaySteps}/${dailySafetyState.dailyStepCeiling})`, 'Daily Step Limit Reached', '#ef4444');
+      return;
+    }
+    const curCatches = Math.max(dailySafetyState.todayCatches || 0, (dailyCatchData && dailyCatchData.caught) ? dailyCatchData.caught.length : 0);
+    if (curCatches >= dailySafetyState.dailyCatchCeiling) {
+      stopHuntingWithReason(`Daily catch ceiling reached (${curCatches}/${dailySafetyState.dailyCatchCeiling})`, 'Daily Catch Limit Reached', '#ef4444');
+      return;
+    }
+  }
+
+  const onMapNow = (typeof isCurrentPageMap === 'function') ? Boolean(isCurrentPageMap()) : true;
+  if (!onMapNow) {
+    const fallbackMap = ctx.resumeMapUrl ||
+      ((typeof pinnedHuntingMapUrl !== 'undefined' && pinnedHuntingMapUrl) ? pinnedHuntingMapUrl : 'https://www.delugerpg.com/map/overworld1');
+    const fullMapUrl = fallbackMap.startsWith('http') ? fallbackMap : ('https://www.delugerpg.com' + fallbackMap);
+    userManuallyPaused = false;
+    armSessionAutoStopTimer('auto_resume_map_nav', true);
+    if (typeof setPinnedHuntingMap === 'function') {
+      setPinnedHuntingMap(fullMapUrl, 'auto_resume');
+    }
+    if (typeof wasHuntingBeforeAnchorRestore !== 'undefined') wasHuntingBeforeAnchorRestore = true;
+    if (typeof wasHuntingBeforeAnchorRestoreUntil !== 'undefined') wasHuntingBeforeAnchorRestoreUntil = Date.now() + 30000;
+    if (typeof isRestoringPinnedMap !== 'undefined') isRestoringPinnedMap = true;
+    if (typeof isRestoringPinnedMapUntil !== 'undefined') isRestoringPinnedMapUntil = Date.now() + 30000;
+    updateStatus('Returning to Map (Auto-Resume)...', '#38bdf8');
+    backendLog('SafetyAutoStop', `Navigating back to ${fullMapUrl} for map hunting auto-resume`);
+    try {
+      if (delugeView && typeof delugeView.loadURL === 'function') {
+        delugeView.loadURL(fullMapUrl).catch(() => {
+          if (delugeView) delugeView.src = fullMapUrl;
+        });
+      } else if (delugeView) {
+        delugeView.src = fullMapUrl;
+      }
+    } catch (_) {}
+    return;
+  }
+
+  userManuallyPaused = false;
+  isRunning = true;
+  isStepPending = false;
+  stepPendingTicks = 0;
+  updateToggleButton();
+  syncHuntingState();
+  armSessionAutoStopTimer('auto_resume_map', true);
+  if (isMapRotationActive()) {
+    scheduleNextMapRotation();
+  }
+  updateStatus('Hunting (Auto-Resumed)', '#10b981');
+  backendLog('SafetyAutoStop', 'Map hunting auto-resumed after session cooldown');
+  ensureMemorySyncedBeforeHunting(() => {
+    if (isRunning) {
+      scheduleNextStep(getHardenedHumanDelay());
+    }
+  });
+}
+
+function syncSessionAutoStopInputsUI() {
+  const stopOn = safetyAutoStopToggle ? Boolean(safetyAutoStopToggle.checked) : true;
+  const resumeOn = Boolean(stopOn && safetyAutoResumeToggle && safetyAutoResumeToggle.checked);
+  [safetyAutoStopMin, safetyAutoStopMax].forEach((el) => {
+    if (!el) return;
+    el.disabled = !stopOn;
+    if (el.style) el.style.opacity = stopOn ? '1' : '0.45';
+  });
+  if (safetyAutoResumeToggle) {
+    safetyAutoResumeToggle.disabled = !stopOn;
+    const lbl = safetyAutoResumeToggle.parentElement;
+    if (lbl && lbl.style) lbl.style.opacity = stopOn ? '1' : '0.45';
+  }
+  [safetyAutoResumeMin, safetyAutoResumeMax].forEach((el) => {
+    if (!el) return;
+    el.disabled = !resumeOn;
+    if (el.style) el.style.opacity = resumeOn ? '1' : '0.45';
+  });
 }
 
 function stopHuntingWithReason(reason = 'Safety limit reached', statusMsg = 'Paused (Safety Limit)', statusColor = '#ef4444') {
@@ -16944,6 +17491,9 @@ function handleCaptchaEmergencyHalt(reason = 'Captcha challenge detected') {
   if (typeof clearPendingSessionAutoStop === 'function') {
     clearPendingSessionAutoStop();
   }
+  if (typeof clearSessionAutoResumeCooldown === 'function') {
+    clearSessionAutoResumeCooldown('Captcha active');
+  }
   if (typeof stopAutoEvolveCycle === 'function') stopAutoEvolveCycle('Captcha active');
   pendingGmaxEntryFlow = null;
   if (teamBattleAutoCheck) {
@@ -17036,6 +17586,10 @@ function loadSafetySettingsIntoUI() {
   if (safetyAutoStopToggle) safetyAutoStopToggle.checked = s.enableDeadManSwitch !== false;
   if (safetyAutoStopMin) safetyAutoStopMin.value = s.autoStopMinMinutes || 5;
   if (safetyAutoStopMax) safetyAutoStopMax.value = s.autoStopMaxMinutes || 30;
+  if (safetyAutoResumeToggle) safetyAutoResumeToggle.checked = s.enableSessionAutoResume === true;
+  if (safetyAutoResumeMin) safetyAutoResumeMin.value = s.autoResumeMinMinutes || 10;
+  if (safetyAutoResumeMax) safetyAutoResumeMax.value = s.autoResumeMaxMinutes || 25;
+  syncSessionAutoStopInputsUI();
 
   if (safetySpeedToggle) safetySpeedToggle.checked = s.enableMovementSpeed !== false;
   const displaySpdMin = (typeof s.movementSpeedMinSec === 'number' && s.movementSpeedMinSec > 0) ? Math.max(0.1, s.movementSpeedMinSec) : 1.7;
@@ -17078,6 +17632,8 @@ function saveSafetySettingsFromUI() {
 
   const autoMin = Math.max(1, parseInt(safetyAutoStopMin.value, 10) || 5);
   const autoMax = Math.max(autoMin, parseInt(safetyAutoStopMax.value, 10) || 30);
+  const resumeMin = Math.max(1, parseInt(safetyAutoResumeMin ? safetyAutoResumeMin.value : 10, 10) || 10);
+  const resumeMax = Math.max(resumeMin, parseInt(safetyAutoResumeMax ? safetyAutoResumeMax.value : 25, 10) || 25);
 
   const bStepMin = Math.max(5, parseInt(safetyBreakMinSteps.value, 10) || 50);
   const bStepMax = Math.max(bStepMin, parseInt(safetyBreakMaxSteps.value, 10) || 200);
@@ -17092,6 +17648,9 @@ function saveSafetySettingsFromUI() {
   config.safety.enableDeadManSwitch = safetyAutoStopToggle ? safetyAutoStopToggle.checked : true;
   config.safety.autoStopMinMinutes = autoMin;
   config.safety.autoStopMaxMinutes = autoMax;
+  config.safety.enableSessionAutoResume = safetyAutoResumeToggle ? Boolean(safetyAutoResumeToggle.checked) : false;
+  config.safety.autoResumeMinMinutes = resumeMin;
+  config.safety.autoResumeMaxMinutes = resumeMax;
 
   let spdMin = safetySpeedMin ? parseFloat(safetySpeedMin.value) : 1.7;
   let spdMax = safetySpeedMax ? parseFloat(safetySpeedMax.value) : 2.8;
@@ -17178,20 +17737,27 @@ function saveSafetySettingsFromUI() {
   }
 
   if (!config.safety.enableDeadManSwitch) {
-    if (sessionAutoStopTimer) {
-      clearTimeout(sessionAutoStopTimer);
-      sessionAutoStopTimer = null;
+    clearSessionAutoStopTimer();
+    clearPendingSessionAutoStop();
+    clearSessionAutoResumeCooldown('Session Auto-Stop disabled');
+  } else {
+    if (!config.safety.enableSessionAutoResume && isSessionAutoResumeCooldown) {
+      clearSessionAutoResumeCooldown('Auto-resume disabled');
+    } else if (isSessionAutoResumeCooldown && sessionAutoResumeEndTime &&
+               (sessionAutoResumeTargetMins < resumeMin || sessionAutoResumeTargetMins > resumeMax)) {
+      const rerolledCooldown = getRandomInRange(resumeMin, resumeMax);
+      sessionAutoResumeTargetMins = rerolledCooldown;
+      sessionAutoResumeEndTime = Date.now() + rerolledCooldown * 60 * 1000;
+      if (sessionAutoResumeTimer) clearTimeout(sessionAutoResumeTimer);
+      sessionAutoResumeTimer = setTimeout(() => {
+        sessionAutoResumeTimer = null;
+        executeSessionAutoResume();
+      }, rerolledCooldown * 60 * 1000);
+    } else if (isAnyAutoStopSessionActive() && (!sessionAutoStopTime || sessionAutoStopTargetMins < autoMin || sessionAutoStopTargetMins > autoMax)) {
+      armSessionAutoStopTimer('settings_saved', true);
     }
-    sessionAutoStopTime = null;
-  } else if (isRunning && (!sessionAutoStopTime || sessionAutoStopTargetMins < autoMin || sessionAutoStopTargetMins > autoMax)) {
-    const stopMins = getRandomInRange(autoMin, autoMax);
-    sessionAutoStopTime = Date.now() + stopMins * 60 * 1000;
-    sessionAutoStopTargetMins = stopMins;
-    if (sessionAutoStopTimer) clearTimeout(sessionAutoStopTimer);
-    sessionAutoStopTimer = setTimeout(() => {
-      triggerSessionAutoStop(`Session auto-stop triggered after ${sessionAutoStopTargetMins}m`, `Paused (Auto-Stop: ${sessionAutoStopTargetMins}m)`);
-    }, stopMins * 60 * 1000);
   }
+  syncSessionAutoStopInputsUI();
 
   if (!config.settings) config.settings = {};
   if (avoidDupesBadge) {
@@ -17249,14 +17815,19 @@ function rerollSafetyTargets() {
     scheduleNextMapRotation();
   }
 
-  if (isRunning && s.enableDeadManSwitch !== false) {
-    const stopMins = getRandomInRange(s.autoStopMinMinutes || 5, s.autoStopMaxMinutes || 30);
-    sessionAutoStopTime = Date.now() + stopMins * 60 * 1000;
-    sessionAutoStopTargetMins = stopMins;
-    if (sessionAutoStopTimer) clearTimeout(sessionAutoStopTimer);
-    sessionAutoStopTimer = setTimeout(() => {
-      triggerSessionAutoStop(`Session auto-stop triggered after ${sessionAutoStopTargetMins}m`, 'Paused (Session Auto-Stop Limit)');
-    }, stopMins * 60 * 1000);
+  if (s.enableDeadManSwitch !== false && isSessionAutoResumeCooldown && s.enableSessionAutoResume === true) {
+    const rerollMin = Math.max(1, parseInt(s.autoResumeMinMinutes, 10) || 10);
+    const rerollMax = Math.max(rerollMin, parseInt(s.autoResumeMaxMinutes, 10) || 25);
+    const nextCdMins = getRandomInRange(rerollMin, rerollMax);
+    sessionAutoResumeTargetMins = nextCdMins;
+    sessionAutoResumeEndTime = Date.now() + nextCdMins * 60 * 1000;
+    if (sessionAutoResumeTimer) clearTimeout(sessionAutoResumeTimer);
+    sessionAutoResumeTimer = setTimeout(() => {
+      sessionAutoResumeTimer = null;
+      executeSessionAutoResume();
+    }, nextCdMins * 60 * 1000);
+  } else if (s.enableDeadManSwitch !== false && isAnyAutoStopSessionActive()) {
+    armSessionAutoStopTimer('reroll', true);
   }
 
   updateSafetyTelemetryUI();
@@ -17279,17 +17850,29 @@ function updateSafetyTelemetryUI() {
   ensureTodaySafetyState();
   const s = config.safety || {};
 
-  // 1. Session auto-stop
+  // 1. Session auto-stop & auto-resume cooldown
   if (safetyStatAutoStop) {
-    if (!isRunning || !sessionAutoStopTime) {
-      safetyStatAutoStop.textContent = (s.enableDeadManSwitch !== false) ? `Ready (${s.autoStopMinMinutes || 5}-${s.autoStopMaxMinutes || 30}m)` : 'Disabled';
+    if (s.enableDeadManSwitch === false) {
+      safetyStatAutoStop.textContent = 'Disabled';
       safetyStatAutoStop.style.color = '#8eaad0';
-    } else {
+    } else if (isSessionAutoResumeCooldown && sessionAutoResumeEndTime) {
+      const remainingMs = Math.max(0, sessionAutoResumeEndTime - Date.now());
+      const remMins = Math.floor(remainingMs / 60000);
+      const remSecs = Math.floor((remainingMs % 60000) / 1000);
+      safetyStatAutoStop.textContent = `Resume ${remMins}m ${remSecs < 10 ? '0' : ''}${remSecs}s`;
+      safetyStatAutoStop.style.color = '#e879f9';
+    } else if (isPendingSessionAutoStop) {
+      safetyStatAutoStop.textContent = 'Stopping...';
+      safetyStatAutoStop.style.color = '#f59e0b';
+    } else if (isAnyAutoStopSessionActive() && sessionAutoStopTime) {
       const remainingMs = Math.max(0, sessionAutoStopTime - Date.now());
       const remMins = Math.floor(remainingMs / 60000);
       const remSecs = Math.floor((remainingMs % 60000) / 1000);
       safetyStatAutoStop.textContent = `${remMins}m ${remSecs < 10 ? '0' : ''}${remSecs}s`;
       safetyStatAutoStop.style.color = '#388bfd';
+    } else {
+      safetyStatAutoStop.textContent = `Ready (${s.autoStopMinMinutes || 5}-${s.autoStopMaxMinutes || 30}m)`;
+      safetyStatAutoStop.style.color = '#8eaad0';
     }
   }
 
@@ -17477,10 +18060,10 @@ document.querySelectorAll('.safety-zone-checkbox').forEach(cb => {
 });
 
 [
-  safetyAutoStopToggle, safetyBreakToggle, safetyDailyToggle, safetyAntiBotToggle,
+  safetyAutoStopToggle, safetyAutoResumeToggle, safetyBreakToggle, safetyDailyToggle, safetyAntiBotToggle,
   safetySpeedToggle, safetySpeedMin, safetySpeedMax,
   safetyMapRotationToggle, safetyMapRotationMin, safetyMapRotationMax,
-  safetyAutoStopMin, safetyAutoStopMax,
+  safetyAutoStopMin, safetyAutoStopMax, safetyAutoResumeMin, safetyAutoResumeMax,
   safetyBreakMinSteps, safetyBreakMaxSteps, safetyBreakMinDur, safetyBreakMaxDur,
   safetyDailyMinSteps, safetyDailyMaxSteps, safetyDailyMinCatches, safetyDailyMaxCatches
 ].forEach(el => {
@@ -17513,6 +18096,8 @@ window.addEventListener('beforeunload', () => {
     if (typeof clearPendingTrainingRotation === 'function') clearPendingTrainingRotation('App unloading');
     if (typeof stopAllBattleAutomation === 'function') stopAllBattleAutomation('App unloading');
     if (typeof cancelPendingAutoStart === 'function') cancelPendingAutoStart('App unloading');
+    if (typeof clearSessionAutoStopTimer === 'function') clearSessionAutoStopTimer();
+    if (typeof clearSessionAutoResumeCooldown === 'function') clearSessionAutoResumeCooldown('App unloading');
     if (delugeView && typeof delugeView.send === 'function') {
       delugeView.send('purge-stale-transient-flags', { reason: 'unload' });
     }

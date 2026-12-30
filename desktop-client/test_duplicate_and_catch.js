@@ -11797,7 +11797,362 @@ console.log('\n--- TEST 3AZ: True Carry Priority Over Maxed Trainees & Startup L
     '3AZ-7b: main.js must strip ANSI color codes and deduplicate PostCaptchaResume and IPC_* console logs'
   );
 
+  // 3AZ-8: Training lockedTrainingIds & lastEquippedCarryId NEVER bleed into Maxed Gym / Live PvP battles
+  const pvpBattleNoBleed = {
+    trainerName: 'Rival_PvP',
+    isPreparationScreen: true,
+    isTrainingRosterMode: false,
+    lockedTrainingIds: ['yG1Ht5'],
+    lastEquippedCarryId: 'R5TBMr',
+    roster: [{ name: 'Dragonite', types: ['Dragon', 'Flying'], level: 100, hp: 400, maxHp: 400, isFainted: false }],
+    userTeam: [
+      { id: 'R5TBMr', name: 'Dark Mega Sceptile', variant: 'Dark', types: ['Grass', 'Dragon'], level: 100, hp: 400, maxHp: 400, isFainted: false, index: 0 },
+      { id: 'yG1Ht5', name: 'Ghostly Ralts', variant: 'Ghostly', types: ['Psychic', 'Fairy'], level: 100, hp: 400, maxHp: 400, isFainted: false, isLockedTrainee: true, index: 1 }
+    ]
+  };
+  const pvpNoBleedRes = ai3AZ.analyzeBattle(pvpBattleNoBleed, screenshotColl);
+  assert.strictEqual(pvpNoBleedRes.isTrainingTeam, false, '3AZ-8a: Maxed/PvP battle (isTrainingRosterMode=false) must NEVER become isTrainingTeam from stale lockedTrainingIds');
+  assert.strictEqual(pvpNoBleedRes.lockedTraineesCount, 0, '3AZ-8b: Maxed/PvP battle must ignore lockedTrainingIds');
+
   console.log('[PASS] True Carry Priority Over Maxed Trainees & Startup Lineup Preservation verified.');
+}
+
+// 3BA: Session Auto-Stop Disable (24h Continuous), Run Range (mins) & Auto-Resume Cooldown (mins) for Map + Battle Loop
+console.log('\n--- TEST 3BA: Session Auto-Stop Disable (24h), Run Range & Auto-Resume Cooldown (mins) ---');
+{
+  const vmMod = require('vm');
+  const appSrc3BA = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const htmlSrc3BA = fs.readFileSync(path.join(__dirname, 'app.html'), 'utf8');
+
+  assert(htmlSrc3BA.includes('id="safetyAutoStopToggle"') && htmlSrc3BA.includes('id="safetyAutoResumeToggle"'), '3BA-0: app.html must define safetyAutoStopToggle and safetyAutoResumeToggle');
+  assert(htmlSrc3BA.includes('id="safetyAutoResumeMin"') && htmlSrc3BA.includes('id="safetyAutoResumeMax"'), '3BA-0: app.html must define safetyAutoResumeMin and safetyAutoResumeMax in mins');
+
+  const stopBlockStart = appSrc3BA.indexOf('let isPendingSessionAutoStop = false;');
+  const stopBlockEnd = appSrc3BA.indexOf('\nfunction autoPauseOutsideMap(', stopBlockStart);
+  const safetyEngineStart = appSrc3BA.indexOf('let stepsSinceLastBreak = 0;');
+  const safetyEngineEnd = appSrc3BA.indexOf('\nfunction triggerForcedRestBreak()', safetyEngineStart);
+  const uiBlockStart = appSrc3BA.indexOf('function loadSafetySettingsIntoUI()');
+  const uiBlockEnd = appSrc3BA.indexOf('\nfunction openSafetySettingsPanel()', uiBlockStart);
+  assert(stopBlockStart !== -1 && safetyEngineStart !== -1 && uiBlockStart !== -1, '3BA-0: Required Session Auto-Stop functions must exist');
+
+  let fakeNow = 1000000;
+  const timers = new Map();
+  let nextTid = 1;
+  const mkInput = (val, checked = false) => ({
+    value: String(val),
+    checked: Boolean(checked),
+    disabled: false,
+    style: { opacity: '1', color: '', borderColor: '' },
+    parentElement: { style: { opacity: '1' } }
+  });
+
+  let mapStepScheduled = 0;
+  let nextLoopScheduled = 0;
+  let alarmCount = 0;
+
+  const sb3BA = {
+    Math, Number, String, Boolean, Array, Object, Set, Map, RegExp, JSON,
+    parseInt, parseFloat, isNaN,
+    Date: { now: () => fakeNow },
+    setTimeout: (fn, ms) => { const id = nextTid++; timers.set(id, { fn, ms, due: fakeNow + ms }); return id; },
+    clearTimeout: (id) => { timers.delete(id); },
+    clearInterval: () => {},
+    document: { querySelectorAll: () => [] },
+    config: {
+      settings: { baseDelay: 1700, jitter: 500, minSafetyFloor: 1700, stepsPerDirection: 5 },
+      safety: {
+        enableDeadManSwitch: false,
+        autoStopMinMinutes: 60,
+        autoStopMaxMinutes: 90,
+        enableSessionAutoResume: false,
+        autoResumeMinMinutes: 15,
+        autoResumeMaxMinutes: 15,
+        enableForcedBreaks: false,
+        enableDailyCeilings: false,
+        enableMovementSpeed: true,
+        movementSpeedMinSec: 1.7,
+        movementSpeedMaxSec: 2.5,
+        mapRotationMinMinutes: 10,
+        mapRotationMaxMinutes: 30,
+        antiBotEmergencyHalt: true
+      }
+    },
+    isRunning: false,
+    isBattleAutoRunning: false,
+    isBattleLoopRunning: false,
+    userManuallyPaused: false,
+    isUnlockChallengeActive: false,
+    isCaptchaAlarmActive: false,
+    isStepPending: false,
+    stepPendingTicks: 0,
+    walkTimeout: null,
+    mapRotationTimer: null,
+    nextMapRotationTime: null,
+    mapRotationTargetMins: 15,
+    isMapRotationDue: false,
+    isMapRotatingNow: false,
+    isMapRotatingNowUntil: 0,
+    pendingSessionAutoStopAt: 0,
+    sessionAutoStopTime: null,
+    sessionAutoStopTargetMins: null,
+    sessionAutoStopTimer: null,
+    isSessionAutoResumeCooldown: false,
+    sessionAutoResumeEndTime: null,
+    sessionAutoResumeTargetMins: null,
+    sessionAutoResumeTimer: null,
+    sessionAutoResumeContext: null,
+    activeAiBattleData: null,
+    pendingTrainingRotation: null,
+    pendingGmaxLoopRotation: null,
+    dailySafetyState: { todaySteps: 100, dailyStepCeiling: 20000, todayCatches: 5, dailyCatchCeiling: 200 },
+    dailyCatchData: { caught: [] },
+    safetyAutoStopToggle: mkInput('', false),
+    safetyAutoStopMin: mkInput(60),
+    safetyAutoStopMax: mkInput(90),
+    safetyAutoResumeToggle: mkInput('', false),
+    safetyAutoResumeMin: mkInput(15),
+    safetyAutoResumeMax: mkInput(15),
+    safetySpeedToggle: mkInput('', true),
+    safetySpeedMin: mkInput(1.7),
+    safetySpeedMax: mkInput(2.5),
+    safetyMapRotationToggle: mkInput('', false),
+    safetyMapRotationMin: mkInput(10),
+    safetyMapRotationMax: mkInput(30),
+    safetyBreakToggle: mkInput('', false),
+    safetyBreakMinSteps: mkInput(100),
+    safetyBreakMaxSteps: mkInput(200),
+    safetyBreakMinDur: mkInput(30),
+    safetyBreakMaxDur: mkInput(60),
+    safetyDailyToggle: mkInput('', false),
+    safetyDailyMinSteps: mkInput(10000),
+    safetyDailyMaxSteps: mkInput(20000),
+    safetyDailyMinCatches: mkInput(100),
+    safetyDailyMaxCatches: mkInput(200),
+    safetyAntiBotToggle: mkInput('', true),
+    safetyStatAutoStop: mkInput(''),
+    safetyStatNextBreak: mkInput(''),
+    safetyStatTodaySteps: mkInput(''),
+    safetyStatTodayCatches: mkInput(''),
+    safetyStatNextMapRotation: mkInput(''),
+    safetyPanelStepsMirror: mkInput(''),
+    safetyPanelCatchesMirror: mkInput(''),
+    safetyPanelBreakMirror: mkInput(''),
+    safetyPanelStopMirror: mkInput(''),
+    safetyStatusChip: mkInput(''),
+    avoidDupesBadge: null,
+    autoCatchBadge: null,
+    autoStartMapBadge: null,
+    autoStartDelaySelect: null,
+    walkModeSelect: null,
+    stepsPerDirInput: null,
+    teamBattleAutoCheck: mkInput('', false),
+    teamBattleAutoLabel: mkInput(''),
+    teamBattleLoopCheck: mkInput('', false),
+    teamActionStatus: mkInput(''),
+    battleOpponentBtn: { disabled: true, click: () => { nextLoopScheduled++; } },
+    isCurrentPageMap: () => true,
+    pinnedHuntingMapUrl: 'https://www.delugerpg.com/map/overworld9',
+    wasHuntingBeforeAnchorRestore: false,
+    wasHuntingBeforeAnchorRestoreUntil: 0,
+    isRestoringPinnedMap: false,
+    isRestoringPinnedMapUntil: 0,
+    setPinnedHuntingMap: () => {},
+    delugeView: { send: () => {} },
+    getRandomInRange: (a, b) => a,
+    isWildHuntingOrCatchContext: () => false,
+    isCurrentPageBattle: () => false,
+    isMapRotationActive: () => false,
+    scheduleNextMapRotation: () => {},
+    updateRandomMapUI: () => {},
+    ensureTodaySafetyState: () => {},
+    saveDailySafetyState: () => {},
+    saveDailyCatchLog: () => {},
+    updateCatchLogBadge: () => {},
+    renderCatchLogUI: () => {},
+    saveLocalConfig: () => {},
+    cancelPendingAutoStart: () => {},
+    updateToggleButton: () => {},
+    updateStatus: () => {},
+    syncHuntingState: () => {},
+    backendLog: () => {},
+    playAlarmSound: () => { alarmCount++; },
+    stopAllBattleAutomation: () => { sb3BA.isBattleAutoRunning = false; sb3BA.isBattleLoopRunning = false; },
+    updateLoopCheckboxVisual: () => {},
+    scheduleNextLoopBattle: () => { nextLoopScheduled++; },
+    updateTeamBuilderBattleAction: () => {},
+    ensureMemorySyncedBeforeHunting: (cb) => cb(),
+    scheduleNextStep: () => { mapStepScheduled++; },
+    getHardenedHumanDelay: () => 1800
+  };
+
+  vmMod.runInNewContext(
+    appSrc3BA.slice(stopBlockStart, stopBlockEnd) + '\n' +
+    appSrc3BA.slice(safetyEngineStart, safetyEngineEnd) + '\n' +
+    appSrc3BA.slice(uiBlockStart, uiBlockEnd),
+    sb3BA
+  );
+
+  // 3BA-1: Master toggle OFF (24h continuous mode) -> never arms timer for Map or Battle Loop and shows Disabled
+  sb3BA.loadSafetySettingsIntoUI();
+  assert.strictEqual(sb3BA.safetyStatAutoStop.textContent, 'Disabled', '3BA-1a: Disabled Auto-Stop must display Disabled');
+  assert.strictEqual(sb3BA.safetyAutoStopMin.disabled, true, '3BA-1b: Run inputs must disable when master toggle is OFF');
+  sb3BA.isRunning = true;
+  assert.strictEqual(sb3BA.armSessionAutoStopTimer('map_hunting', true), false, '3BA-1c: Disabled Auto-Stop must NOT arm timer on Map Hunting (24h continuous allowed)');
+  assert.strictEqual(sb3BA.sessionAutoStopTimer, null, '3BA-1d: sessionAutoStopTimer must remain null when Disabled');
+  sb3BA.isRunning = false;
+  sb3BA.teamBattleAutoCheck.checked = true;
+  sb3BA.teamBattleLoopCheck.checked = true;
+  sb3BA.isBattleLoopRunning = true;
+  assert.strictEqual(sb3BA.armSessionAutoStopTimer('battle_loop', true), false, '3BA-1e: Disabled Auto-Stop must NOT arm timer on Battle Loop');
+
+  // 3BA-2: Master toggle ON + Auto-resume ON (in mins!) -> Battle Loop runs 60m, cools down 15m (900,000ms), then auto-resumes Battle Loop & rolls fresh 60m!
+  sb3BA.safetyAutoStopToggle.checked = true;
+  sb3BA.safetyAutoStopMin.value = '60';
+  sb3BA.safetyAutoStopMax.value = '60';
+  sb3BA.safetyAutoResumeToggle.checked = true;
+  sb3BA.safetyAutoResumeMin.value = '15';
+  sb3BA.safetyAutoResumeMax.value = '15';
+  sb3BA.isCurrentPageBattle = () => true;
+  sb3BA.activeAiBattleData = { isVictoryScreen: true };
+  sb3BA.saveSafetySettingsFromUI();
+  assert(sb3BA.sessionAutoStopTimer !== null, '3BA-2a: Enabling Auto-Stop while Battle Loop is active must arm Run timer immediately');
+  const armedRunTimer = timers.get(sb3BA.sessionAutoStopTimer);
+  assert.strictEqual(armedRunTimer.ms, 60 * 60 * 1000, '3BA-2b: Run timer must be scheduled in minutes (60m = 3,600,000ms)');
+  sb3BA.updateSafetyTelemetryUI();
+  assert.strictEqual(sb3BA.safetyStatAutoStop.textContent, '60m 00s', '3BA-2c: Live pill must show active Battle Loop countdown');
+
+  // Fire 60m Run expiration -> enters 15m cooldown (NOT seconds!)
+  fakeNow += 60 * 60 * 1000;
+  armedRunTimer.fn();
+  assert.strictEqual(sb3BA.isSessionAutoResumeCooldown, true, '3BA-2d: Auto-resume cooldown must activate');
+  assert.strictEqual(sb3BA.teamBattleAutoCheck.checked, false, '3BA-2e: Battle Auto checkbox pauses during cooldown');
+  assert.strictEqual(alarmCount, 0, '3BA-2f: Scheduled Auto-Resume break must not blare permanent-stop alarm');
+  const cooldownTimer = timers.get(sb3BA.sessionAutoResumeTimer);
+  assert.strictEqual(cooldownTimer.ms, 15 * 60 * 1000, '3BA-2g: Cooldown timer must be scheduled in MINUTES (15m = 900,000ms)');
+  fakeNow += 5 * 60 * 1000;
+  sb3BA.updateSafetyTelemetryUI();
+  assert.strictEqual(sb3BA.safetyStatAutoStop.textContent, 'Resume 10m 00s', '3BA-2h: Live pill must display Resume Xm YYs countdown');
+
+  // Fire 15m Cooldown expiration -> automatically re-arms Auto + Loop, triggers next battle, and rolls a fresh 60m Run window!
+  fakeNow += 10 * 60 * 1000;
+  cooldownTimer.fn();
+  assert.strictEqual(sb3BA.isSessionAutoResumeCooldown, false, '3BA-2i: Cooldown flag must clear upon auto-resume');
+  assert.strictEqual(sb3BA.teamBattleAutoCheck.checked, true, '3BA-2j: Battle Auto must re-enable on auto-resume');
+  assert.strictEqual(sb3BA.teamBattleLoopCheck.checked, true, '3BA-2k: Battle Loop must re-enable on auto-resume');
+  assert.strictEqual(nextLoopScheduled, 1, '3BA-2l: Auto-resume on post-battle screen must schedule next loop battle');
+  assert(sb3BA.sessionAutoStopTimer !== null, '3BA-2m: Auto-resume must roll a fresh Run countdown');
+
+  // 3BA-3: Map Hunting Run -> Cooldown (mins) -> Auto-Resume Map Hunting, AND instant disable mid-cooldown cancels everything
+  sb3BA.isCurrentPageBattle = () => false;
+  sb3BA.teamBattleAutoCheck.checked = false;
+  sb3BA.teamBattleLoopCheck.checked = false;
+  sb3BA.isBattleLoopRunning = false;
+  sb3BA.isRunning = true;
+  sb3BA.armSessionAutoStopTimer('map_hunting', true);
+  const mapRunTimer = timers.get(sb3BA.sessionAutoStopTimer);
+  fakeNow += 60 * 60 * 1000;
+  mapRunTimer.fn();
+  assert.strictEqual(sb3BA.isRunning, false, '3BA-3a: Map hunting pauses during auto-stop cooldown');
+  assert.strictEqual(sb3BA.isSessionAutoResumeCooldown, true, '3BA-3b: Map hunting enters auto-resume cooldown');
+  const mapCooldownTimer = timers.get(sb3BA.sessionAutoResumeTimer);
+  fakeNow += 15 * 60 * 1000;
+  mapCooldownTimer.fn();
+  assert.strictEqual(sb3BA.isRunning, true, '3BA-3c: Map hunting automatically resumes after cooldown');
+  assert.strictEqual(mapStepScheduled, 1, '3BA-3d: Map hunting schedules next step upon auto-resume');
+
+  // 3BA-4: Battle Auto-Resume when user is outside battle page (/pokemon) clicks battleOpponentBtn (Battle Now)
+  let battleNowClicks = 0;
+  sb3BA.battleOpponentBtn = { disabled: true, click: () => { battleNowClicks++; } };
+  sb3BA.isRunning = false;
+  sb3BA.isCurrentPageBattle = () => false;
+  sb3BA.teamBattleAutoCheck.checked = true;
+  sb3BA.teamBattleLoopCheck.checked = true;
+  sb3BA.pendingTrainingRotation = { stage: 'APPLYING_TEAM' };
+  sb3BA.triggerSessionAutoStop('Mid-rotation auto-stop', 'Paused (Auto-Stop)');
+  sb3BA.pendingTrainingRotation = null;
+  assert.strictEqual(sb3BA.consumePendingBattleSessionAutoStop(), true, '3BA-4a: consumePendingBattleSessionAutoStop must enter cooldown during rotation handoff');
+  assert.strictEqual(sb3BA.isSessionAutoResumeCooldown, true, '3BA-4b: Mid-rotation consume must enter Auto-Resume cooldown');
+  const rotCdTimer = timers.get(sb3BA.sessionAutoResumeTimer);
+  fakeNow += 15 * 60 * 1000;
+  rotCdTimer.fn();
+  assert.strictEqual(sb3BA.battleOpponentBtn.disabled, false, '3BA-4c: Off-battle auto-resume must re-enable battleOpponentBtn');
+  assert.strictEqual(battleNowClicks, 1, '3BA-4d: Off-battle auto-resume must click battleOpponentBtn (Battle Now)');
+
+  // 3BA-5: Map Auto-Resume when user browsed off-map (/pokemon) during cooldown navigates back to pinned map
+  let loadedMapUrl = '';
+  sb3BA.delugeView = { send: () => {}, getURL: () => 'https://www.delugerpg.com/pokemon', loadURL: (u) => { loadedMapUrl = u; return Promise.resolve(); } };
+  sb3BA.isCurrentPageMap = () => false;
+  sb3BA.handleSessionAutoStopReached('Map stop', 'Paused', { mode: 'MAP' });
+  const offMapCdTimer = timers.get(sb3BA.sessionAutoResumeTimer);
+  fakeNow += 15 * 60 * 1000;
+  offMapCdTimer.fn();
+  assert.strictEqual(loadedMapUrl, 'https://www.delugerpg.com/map/overworld9', '3BA-5a: Off-map auto-resume must navigate delugeView back to pinned hunting map');
+  assert.strictEqual(sb3BA.wasHuntingBeforeAnchorRestore, true, '3BA-5b: Off-map auto-resume must arm wasHuntingBeforeAnchorRestore');
+
+  // 3BA-6: Permanent stop mode (Auto-resume OFF) sounds alarm and stays stopped without cooldown timer
+  alarmCount = 0;
+  sb3BA.safetyAutoResumeToggle.checked = false;
+  sb3BA.saveSafetySettingsFromUI();
+  sb3BA.handleSessionAutoStopReached('Perm stop', 'Paused (60m)', { mode: 'BATTLE', hadBattleAuto: true, hadBattleLoop: true });
+  assert.strictEqual(sb3BA.isSessionAutoResumeCooldown, false, '3BA-6a: Auto-resume OFF must NOT enter cooldown');
+  assert.strictEqual(sb3BA.sessionAutoResumeTimer, null, '3BA-6b: Auto-resume OFF must NOT schedule resume timer');
+  assert.strictEqual(alarmCount, 1, '3BA-6c: Permanent stop must trigger alarm sound');
+
+  // Instant disable while running immediately clears timer and shows Disabled
+  sb3BA.isCurrentPageMap = () => true;
+  sb3BA.isRunning = true;
+  sb3BA.armSessionAutoStopTimer('map_hunting', true);
+  sb3BA.safetyAutoStopToggle.checked = false;
+  sb3BA.saveSafetySettingsFromUI();
+  assert.strictEqual(sb3BA.config.safety.enableDeadManSwitch, false, '3BA-3e: Unchecking master toggle saves enableDeadManSwitch=false');
+  assert.strictEqual(sb3BA.sessionAutoStopTimer, null, '3BA-3f: Disabling master toggle immediately clears active run timer');
+  assert.strictEqual(sb3BA.safetyStatAutoStop.textContent, 'Disabled', '3BA-3g: Toolbar pill immediately switches to Disabled');
+
+  // 3BA-7: Active Auto-Evolve / Box Scan / Trainer Sync defers Auto-Resume instead of hijacking webview
+  sb3BA.safetyAutoStopToggle.checked = true;
+  sb3BA.safetyAutoResumeToggle.checked = true;
+  sb3BA.saveSafetySettingsFromUI();
+  sb3BA.activeAutoEvolveCycle = { pokemonId: 'evo1' };
+  sb3BA.handleSessionAutoStopReached('Map stop', 'Paused', { mode: 'MAP' });
+  const busyCdTimer = timers.get(sb3BA.sessionAutoResumeTimer);
+  const stepsBeforeBusy = mapStepScheduled;
+  fakeNow += 15 * 60 * 1000;
+  busyCdTimer.fn();
+  assert.strictEqual(sb3BA.isSessionAutoResumeCooldown, true, '3BA-7a: Active Auto-Evolve must defer Auto-Resume cooldown by 10s');
+  assert.strictEqual(mapStepScheduled, stepsBeforeBusy, '3BA-7b: Deferred Auto-Resume must NOT interrupt active Auto-Evolve');
+  const deferredTimer = timers.get(sb3BA.sessionAutoResumeTimer);
+  assert.strictEqual(deferredTimer.ms, 10000, '3BA-7c: Deferred retry must wait 10s');
+  sb3BA.activeAutoEvolveCycle = null;
+  fakeNow += 10000;
+  deferredTimer.fn();
+  assert.strictEqual(sb3BA.isRunning, true, '3BA-7d: Once Auto-Evolve completes, deferred Auto-Resume starts cleanly');
+
+  // 3BA-8: Master Ball 0-stock guard prevents Map Auto-Resume when Auto-Catch Master Ball is ON with 0 MB
+  sb3BA.config.settings.autoCatchMasterBall = true;
+  sb3BA.dailyCatchData.masterBallStock = 0;
+  sb3BA.outOfStockPaused = false;
+  sb3BA.handleSessionAutoStopReached('Map stop', 'Paused', { mode: 'MAP' });
+  const mbZeroTimer = timers.get(sb3BA.sessionAutoResumeTimer);
+  fakeNow += 15 * 60 * 1000;
+  mbZeroTimer.fn();
+  assert.strictEqual(sb3BA.isRunning, false, '3BA-8a: Map Auto-Resume MUST NOT start walking with 0 Master Balls when Auto-Catch is ON');
+  assert.strictEqual(sb3BA.outOfStockPaused, true, '3BA-8b: Map Auto-Resume with 0 Master Balls must set outOfStockPaused=true');
+  sb3BA.config.settings.autoCatchMasterBall = false;
+
+  // 3BA-9: Mode-scoped cooldown isolation (unchecking Battle Auto does NOT cancel an active MAP cooldown)
+  sb3BA.handleSessionAutoStopReached('Map stop', 'Paused', { mode: 'MAP' });
+  assert.strictEqual(sb3BA.isSessionAutoResumeCooldown, true, '3BA-9a: MAP cooldown armed');
+  sb3BA.clearSessionAutoResumeCooldown('Auto mode unchecked', 'BATTLE');
+  assert.strictEqual(sb3BA.isSessionAutoResumeCooldown, true, '3BA-9b: Battle Auto uncheck must NOT cancel an active MAP cooldown');
+  sb3BA.clearSessionAutoResumeCooldown('Session wiped');
+  assert.strictEqual(sb3BA.isSessionAutoResumeCooldown, false, '3BA-9c: Unscoped Clean Slate wipe must clear any active cooldown');
+
+  // Re-verify instant master disable
+  sb3BA.safetyAutoStopToggle.checked = false;
+  sb3BA.saveSafetySettingsFromUI();
+  assert.strictEqual(sb3BA.safetyStatAutoStop.textContent, 'Disabled', '3BA-9d: Disabled state remains intact');
+
+  console.log('[PASS] Session Auto-Stop Disable (24h), Run Range & Auto-Resume Cooldown (mins) verified.');
 }
 
 // 4. Verify 100% 7-bit Clean ASCII across all files

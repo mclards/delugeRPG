@@ -342,7 +342,7 @@ runTest('Custom Checkbox Structure & CSS Zero-Glow Audit', () => {
     'megaVarShadow', 'megaVarGhostly', 'megaVarDark', 'megaVarMirage', 'megaVarNegative',
     'varNormal', 'varShiny', 'varChrome', 'varRetro', 'varMetallic',
     'varShadow', 'varGhostly', 'varDark', 'varMirage', 'varNegative',
-    'enableProxyCheckbox'
+    'enableProxyCheckbox', 'safetyAutoResumeToggle'
   ];
   checkboxIds.forEach(id => {
     const idx = appHtml.indexOf(`id="${id}"`);

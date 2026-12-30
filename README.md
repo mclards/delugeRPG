@@ -1,6 +1,6 @@
 # DelugeRPG Stealth Client v2.0
 
-[![Version](https://img.shields.io/badge/version-v2.0.4-blue.svg)](https://github.com/mclards/delugeRPG/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.5-blue.svg)](https://github.com/mclards/delugeRPG/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-brightgreen.svg)](https://github.com/mclards/delugeRPG)
 [![Engine](https://img.shields.io/badge/engine-Electron%2038%20%7C%20Chromium%20142-orange.svg)](https://github.com/mclards/delugeRPG)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)
@@ -12,7 +12,7 @@ Standalone hardened desktop client for **DelugeRPG**. Version 2.0 introduces a u
 ## What's New in v2.0.0
 
 - **Unified 5-Tab Dock Rail:** Switch instantaneously between Team Builder, Evolution & Moves, Auto-Catch Log, Safety & Limits, and Ads Inspector from the top rail of any docked 1/4 panel.
-- **Dedicated Safety & Anti-Ban Panel:** All 6 safety configuration cards (Session Auto-Stop, Movement Speed, Random Map Rotation, Forced Rest Breaks, Daily Safe Ceilings, Anti-Bot Emergency) now live inside a clean, scrollable 1/4 docked panel with a live 2x2 telemetry mirror and pinned footer.
+- **Dedicated Safety & Anti-Ban Panel:** All 6 safety configuration cards (Session Auto-Stop with instant 24h disable toggle, `1 - 1440 mins` Run range & optional `1 - 1440 mins` Auto-resume cooldown across both Map Hunting and Battle `Auto + Loop` in `v2.0.5`, Movement Speed, Random Map Rotation, Forced Rest Breaks, Daily Safe Ceilings, Anti-Bot Emergency) now live inside a clean, scrollable 1/4 docked panel with a live 2x2 telemetry mirror and pinned footer.
 - **Clickable Toolbar Telemetry Pills:** `AUTO-STOP`, `NEXT BREAK`, and `STEPS` pills toggle the Safety & Limits panel on click; `CATCHES / MB` toggles the Auto-Catch Log panel.
 - **1-Click Dock Collapse:** Toolbar dock toggle button collapses or restores the last active side panel cleanly between 75/25 split view and 100% full game view.
 - **Cleaner Panel Layouts:**
@@ -79,7 +79,7 @@ delugeRPG/
 |   |-- maps_catalog.js      # Official DelugeRPG map zones catalog
 |   |-- config.json          # Local persistent settings
 |   |-- start_client.js      # Self-healing launcher & 11-script integrity guard
-|   |-- package.json         # Version 2.0.4 & electron-builder config
+|   |-- package.json         # Version 2.0.5 & electron-builder config
 |   \-- test_*.js            # Automated verification suites
 |-- docs/                    # Audits, release notes & reference assets
 |-- tests/                   # Additional unit & integration tests

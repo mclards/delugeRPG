@@ -140,6 +140,7 @@ class DelugeAiAssistant {
       const resolvedId = (u && u.id) ? String(u.id) : (matched && matched.id ? String(matched.id) : ('cand_' + slotIdx));
       const isLockedByFlagOrId = Boolean(
         !isChallLockedEarly &&
+        battleData.isTrainingRosterMode !== false &&
         !u.isCarry &&
         (u.isLockedTrainee || (lockedIdSet.size > 0 && lockedIdSet.has(resolvedId)))
       );
@@ -187,7 +188,7 @@ class DelugeAiAssistant {
     const lockedTraineesInTeam = isChallLockedEarly
       ? []
       : teamCandidates.filter(c => !c.isCarry && c.isLockedTrainee);
-    const persistedCarryId = (!isChallLockedEarly && battleData && battleData.lastEquippedCarryId)
+    const persistedCarryId = (!isChallLockedEarly && battleData.isTrainingRosterMode !== false && battleData && battleData.lastEquippedCarryId)
       ? String(battleData.lastEquippedCarryId).trim()
       : '';
     let explicitCarries = teamCandidates.filter(c => c.isCarry && !c.isLockedTrainee);

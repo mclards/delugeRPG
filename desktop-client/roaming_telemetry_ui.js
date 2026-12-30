@@ -379,6 +379,7 @@ function triggerDelayedAutoStart(sourceReason = 'Map opened') {
   if (!shouldAutoStart) return;
   if (isRunning) return;
   if (userManuallyPaused) return;
+  if (typeof isSessionAutoResumeCooldown !== 'undefined' && isSessionAutoResumeCooldown) return;
   if (isEncounterOnScreen) return;
   if (isUnlockChallengeActive) {
     backendLog('AutoStart', 'Skipping auto-start: captcha challenge active.');
@@ -428,7 +429,7 @@ function triggerDelayedAutoStart(sourceReason = 'Map opened') {
   autoStartCountdownTimer = setInterval(() => {
     autoStartRemainingSeconds--;
     if (autoStartRemainingSeconds > 0) {
-      if (!isCurrentPageMap() || isUnlockChallengeActive || isEncounterOnScreen || isRunning || userManuallyPaused) {
+      if (!isCurrentPageMap() || isUnlockChallengeActive || isEncounterOnScreen || isRunning || userManuallyPaused || (typeof isSessionAutoResumeCooldown !== 'undefined' && isSessionAutoResumeCooldown)) {
         cancelPendingAutoStart('Conditions changed during countdown');
         updateToggleButton();
         return;
@@ -454,6 +455,7 @@ function triggerDelayedAutoStart(sourceReason = 'Map opened') {
       return;
     }
     if (isRunning) return;
+    if (typeof isSessionAutoResumeCooldown !== 'undefined' && isSessionAutoResumeCooldown) return;
     if (userManuallyPaused) {
       backendLog('AutoStart', 'Aborted auto-start: user manually paused.');
       return;
@@ -481,7 +483,9 @@ function triggerDelayedAutoStart(sourceReason = 'Map opened') {
     stepPendingTicks = 0;
     wanderStepsLeft = (config.settings && config.settings.stepsPerDirection) || 5;
 
-    if (config.safety && config.safety.enableDeadManSwitch !== false) {
+    if (typeof armSessionAutoStopTimer === 'function') {
+      armSessionAutoStopTimer('map_auto_start', false);
+    } else if (config.safety && config.safety.enableDeadManSwitch !== false) {
       if (!sessionAutoStopTimer || !sessionAutoStopTime) {
         const stopMins = getRandomInRange(config.safety.autoStopMinMinutes || 5, config.safety.autoStopMaxMinutes || 30);
         sessionAutoStopTime = Date.now() + stopMins * 60 * 1000;
@@ -926,10 +930,21 @@ function handleLiveBattleOpponents(data) {
         });
       }
     }
-    const lockedBoxObjs = (typeof getLockedTrainingPokemonObjects === 'function')
+    const isTrainingTelemetryCtx = Boolean(
+      (typeof teamBattleMode === 'undefined' || teamBattleMode === 'NPC') &&
+      (typeof teamRosterMode === 'undefined' || teamRosterMode === 'TRAINING') &&
+      !(typeof isGMaxChallengeModeActive === 'function' && isGMaxChallengeModeActive()) &&
+      !data.isChallengeLocked &&
+      !data.isChallengePreview &&
+      !data.isGmaxChallenge
+    );
+    if (data.isTrainingRosterMode === undefined) {
+      data.isTrainingRosterMode = isTrainingTelemetryCtx;
+    }
+    const lockedBoxObjs = (isTrainingTelemetryCtx && typeof getLockedTrainingPokemonObjects === 'function')
       ? getLockedTrainingPokemonObjects()
       : [];
-    const persistedCarryId = (typeof config !== 'undefined' && config && config.settings && config.settings.lastEquippedCarryId)
+    const persistedCarryId = (isTrainingTelemetryCtx && typeof config !== 'undefined' && config && config.settings && config.settings.lastEquippedCarryId)
       ? String(config.settings.lastEquippedCarryId).trim()
       : '';
     if (persistedCarryId && !data.lastEquippedCarryId) {
@@ -947,7 +962,7 @@ function handleLiveBattleOpponents(data) {
           const patch = {};
           if (!nextU.id && recMatch.id) patch.id = recMatch.id;
           if (recMatch.isCarry) patch.isCarry = true;
-          if (recMatch.isLockedTrainee && !recMatch.isCarry) patch.isLockedTrainee = true;
+          if (isTrainingTelemetryCtx && recMatch.isLockedTrainee && !recMatch.isCarry) patch.isLockedTrainee = true;
           if (Object.keys(patch).length > 0) nextU = Object.assign({}, nextU, patch);
         }
       }
@@ -959,7 +974,7 @@ function handleLiveBattleOpponents(data) {
           nextU = Object.assign({}, nextU, { id: String(matchedBox.id) });
         }
       }
-      if (!nextU.isCarry && !nextU.isLockedTrainee) {
+      if (isTrainingTelemetryCtx && !nextU.isCarry && !nextU.isLockedTrainee) {
         const isLockedById = Boolean(
           nextU.id &&
           typeof isPokemonLockedForTraining === 'function' &&
@@ -976,15 +991,18 @@ function handleLiveBattleOpponents(data) {
           });
         }
       }
-      if (!hasRecCarry && !nextU.isCarry && !nextU.isLockedTrainee && persistedCarryId && nextU.id && String(nextU.id) === persistedCarryId && (nextU.level === undefined || nextU.level >= 100)) {
+      if (isTrainingTelemetryCtx && !hasRecCarry && !nextU.isCarry && !nextU.isLockedTrainee && persistedCarryId && nextU.id && String(nextU.id) === persistedCarryId && (nextU.level === undefined || nextU.level >= 100)) {
         nextU = Object.assign({}, nextU, { isCarry: true });
+      }
+      if (!isTrainingTelemetryCtx && nextU.isLockedTrainee) {
+        nextU = Object.assign({}, nextU, { isLockedTrainee: false });
       }
       if (nextU.isCarry && nextU.isLockedTrainee) {
         nextU = Object.assign({}, nextU, { isLockedTrainee: false });
       }
       return nextU;
     });
-    if (!data.userTeam.some(u => u && u.isCarry)) {
+    if (isTrainingTelemetryCtx && !data.userTeam.some(u => u && u.isCarry)) {
       const hasTrainingContext = Boolean(
         data.userTeam.some(u => u && !u.isLockedTrainee && (u.level || 100) < 100) ||
         (typeof teamRosterMode !== 'undefined' && teamRosterMode === 'TRAINING')

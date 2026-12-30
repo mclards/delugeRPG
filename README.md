@@ -1,6 +1,6 @@
 # DelugeRPG Stealth Client v2.0
 
-[![Version](https://img.shields.io/badge/version-v2.0.3-blue.svg)](https://github.com/mclards/delugeRPG/releases)
+[![Version](https://img.shields.io/badge/version-v2.0.4-blue.svg)](https://github.com/mclards/delugeRPG/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-brightgreen.svg)](https://github.com/mclards/delugeRPG)
 [![Engine](https://img.shields.io/badge/engine-Electron%2038%20%7C%20Chromium%20142-orange.svg)](https://github.com/mclards/delugeRPG)
 [![License](https://img.shields.io/badge/license-MIT-lightgrey.svg)](LICENSE)
@@ -24,7 +24,7 @@ Standalone hardened desktop client for **DelugeRPG**. Version 2.0 introduces a u
 - **Duplicates List GUI & Evolution Duplicate Firewall:** Dedicated `Dupes` tab in Evolution & Moves with canonical grouping (`KEEP` / `EXTRA`), `Locate` webview navigation, hidden `#DModal` / `poketoevolve` duplicate firewall, regional parity, Google Vignette bounce recovery, and 2,500-Pokemon box cap.
 - **Unified Scan Box Hardening:** Full-box scan completeness guard with multi-page retries, CAPTCHA abort protection, 45s stall watchdog, non-blocking single-page `smartCheck`, immediate Play/Pause box-scan abort (`v2.0.2`), and unconditional full-app counter sync across Team Builder and all 5 Evolution tabs.
 - **Per-Tier Elemental Types Filtering:** Independent 18-type filter grids for Legendaries & Special, Mega / G-Max / Starters, Pseudo-Legendaries, and Wild / Custom Species tiers.
-- **Training Mode Trainee Lock & Event Partner Loop:** Right-side Lock toggle button on trainee cards, Training-only box Elemental Type picker (`#trainingLockBar`) with persistent locked chips (`#trainingLockedChipsRow`) supporting maxed Lv 100 partners, same-carry-species trainee retention, guaranteed locked-partner mandatory attack involvement (even when moves are ineffective / 0x) followed by trainee EXP and True Carry sweep, stale-target Play/Pause resume skip, decisive fast-sweep Training battle handoff (`v2.0.3`), automatic Current Team loading on startup (`lastEquippedTeamIds` with `inTeam` fallback, v2.0.1), plus clean deduplicated logging.
+- **Training Mode Trainee Lock & Event Partner Loop:** Right-side Lock toggle button on trainee cards, Training-only box Elemental Type picker (`#trainingLockBar`) with persistent locked chips (`#trainingLockedChipsRow`) supporting maxed Lv 100 partners, same-carry-species trainee retention, guaranteed locked-partner mandatory attack involvement (even when moves are ineffective / 0x) followed by trainee EXP and strict Slot 1 True Carry priority (`v2.0.4`, preventing maxed bench trainees from hijacking Carry sweeps or diluting EXP/coins), stale-target Play/Pause resume skip, decisive Stage 1 + Stage 2 fast-sweep Training battle handoffs (`v2.0.3` / `v2.0.4`), automatic Current Team loading on startup (`lastEquippedTeamIds` with `inTeam` fallback, `v2.0.1`), plus clean ANSI-stripped deduplicated logging.
 
 ---
 
@@ -79,7 +79,7 @@ delugeRPG/
 |   |-- maps_catalog.js      # Official DelugeRPG map zones catalog
 |   |-- config.json          # Local persistent settings
 |   |-- start_client.js      # Self-healing launcher & 11-script integrity guard
-|   |-- package.json         # Version 2.0.3 & electron-builder config
+|   |-- package.json         # Version 2.0.4 & electron-builder config
 |   \-- test_*.js            # Automated verification suites
 |-- docs/                    # Audits, release notes & reference assets
 |-- tests/                   # Additional unit & integration tests

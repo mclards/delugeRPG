@@ -8939,7 +8939,8 @@ function resetTeamPrompt() {
 }
 
 function setTeamBattleMode(mode) {
-  if (typeof clearPendingTrainingRotation === 'function') {
+  const modeChanged = (teamBattleMode !== mode);
+  if (modeChanged && typeof clearPendingTrainingRotation === 'function') {
     clearPendingTrainingRotation('Battle mode changed');
   }
   teamBattleMode = mode;
@@ -8963,7 +8964,14 @@ function setTeamBattleMode(mode) {
       buildTeamBtn.innerHTML = '<span>&#9876;</span><span>Build Best Team</span>';
     }
   }
-  resetTeamPrompt();
+  if (modeChanged) {
+    resetTeamPrompt();
+  }
+  if (mode === 'NPC' && (!Array.isArray(lastRecommendedTeam) || lastRecommendedTeam.length === 0) &&
+      (typeof isGMaxChallengeModeActive !== 'function' || !isGMaxChallengeModeActive()) &&
+      typeof restoreStartupCurrentTeam === 'function') {
+    restoreStartupCurrentTeam({ force: true });
+  }
 }
 
 function updatePvpBuildButtonLabel() {
@@ -9087,6 +9095,10 @@ function triggerPlayerScout() {
 }
 
 function setTeamRosterMode(mode) {
+  if (teamRosterMode === mode) {
+    updateRosterModeUI();
+    return;
+  }
   if (typeof clearPendingTrainingRotation === 'function') {
     clearPendingTrainingRotation('Roster mode changed');
   }
@@ -14827,6 +14839,9 @@ function computeAiBattleActionConfig(battleData, collection) {
   if (battleData.isTrainingRosterMode === undefined && typeof teamBattleMode !== 'undefined' && typeof teamRosterMode !== 'undefined') {
     battleData.isTrainingRosterMode = Boolean(teamBattleMode === 'NPC' && teamRosterMode === 'TRAINING');
   }
+  if (!battleData.lastEquippedCarryId && typeof config !== 'undefined' && config && config.settings && config.settings.lastEquippedCarryId) {
+    battleData.lastEquippedCarryId = String(config.settings.lastEquippedCarryId);
+  }
   const analysis = aiAssistant ? aiAssistant.analyzeBattle(battleData, collection) : null;
   if (!analysis || analysis.status === 'IDLE') return null;
 
@@ -14883,7 +14898,11 @@ function computeAiBattleActionConfig(battleData, collection) {
   });
   const capableUnparticipatedTrainees = unparticipatedTrainees.filter(u => (u.level || 0) >= 85);
   const activeBattlerLvl = analysis.activeBattler ? (analysis.activeBattler.level || 100) : 100;
-  const isCarryCurrentlyActive = Boolean(analysis.isCarryBattler || (activeBattlerLvl >= 100 && !analysis.activeIsLockedTrainee));
+  const isCarryCurrentlyActive = Boolean(
+    typeof analysis.isCarryBattler === 'boolean'
+      ? analysis.isCarryBattler
+      : (activeBattlerLvl >= 100 && !analysis.activeIsLockedTrainee)
+  );
   const relayTargetTrainees = (!isCarryCurrentlyActive && analysis.isHighLevelTrainee)
     ? unparticipatedTrainees
     : [];

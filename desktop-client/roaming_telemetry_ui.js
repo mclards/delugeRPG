@@ -929,6 +929,13 @@ function handleLiveBattleOpponents(data) {
     const lockedBoxObjs = (typeof getLockedTrainingPokemonObjects === 'function')
       ? getLockedTrainingPokemonObjects()
       : [];
+    const persistedCarryId = (typeof config !== 'undefined' && config && config.settings && config.settings.lastEquippedCarryId)
+      ? String(config.settings.lastEquippedCarryId).trim()
+      : '';
+    if (persistedCarryId && !data.lastEquippedCarryId) {
+      data.lastEquippedCarryId = persistedCarryId;
+    }
+    const hasRecCarry = Array.isArray(lastRecommendedTeam) && lastRecommendedTeam.some(r => r && r.isCarry);
     data.userTeam = data.userTeam.map(u => {
       if (!u) return u;
       let nextU = u;
@@ -942,6 +949,14 @@ function handleLiveBattleOpponents(data) {
           if (recMatch.isCarry) patch.isCarry = true;
           if (recMatch.isLockedTrainee && !recMatch.isCarry) patch.isLockedTrainee = true;
           if (Object.keys(patch).length > 0) nextU = Object.assign({}, nextU, patch);
+        }
+      }
+      if (!nextU.id && Array.isArray(currentCollection) && currentCollection.length > 0) {
+        const matchedBox = (u.levelKnown !== false
+          ? currentCollection.find(c => c && matchesTeamEntryName(u, c) && c.level === u.level)
+          : null) || currentCollection.find(c => c && matchesTeamEntryName(u, c));
+        if (matchedBox && matchedBox.id) {
+          nextU = Object.assign({}, nextU, { id: String(matchedBox.id) });
         }
       }
       if (!nextU.isCarry && !nextU.isLockedTrainee) {
@@ -961,11 +976,26 @@ function handleLiveBattleOpponents(data) {
           });
         }
       }
+      if (!hasRecCarry && !nextU.isCarry && !nextU.isLockedTrainee && persistedCarryId && nextU.id && String(nextU.id) === persistedCarryId && (nextU.level === undefined || nextU.level >= 100)) {
+        nextU = Object.assign({}, nextU, { isCarry: true });
+      }
       if (nextU.isCarry && nextU.isLockedTrainee) {
         nextU = Object.assign({}, nextU, { isLockedTrainee: false });
       }
       return nextU;
     });
+    if (!data.userTeam.some(u => u && u.isCarry)) {
+      const hasTrainingContext = Boolean(
+        data.userTeam.some(u => u && !u.isLockedTrainee && (u.level || 100) < 100) ||
+        (typeof teamRosterMode !== 'undefined' && teamRosterMode === 'TRAINING')
+      );
+      if (hasTrainingContext) {
+        const firstCarryIdx = data.userTeam.findIndex(u => u && !u.isLockedTrainee && (u.level || 0) >= 100);
+        if (firstCarryIdx !== -1) {
+          data.userTeam[firstCarryIdx] = Object.assign({}, data.userTeam[firstCarryIdx], { isCarry: true });
+        }
+      }
+    }
     lastKnownUserTeam = data.userTeam;
     if (!isPostBattle && (data.isPreparationScreen || data.isInActiveBattle) && battleLoopTimer) {
       clearTimeout(battleLoopTimer);

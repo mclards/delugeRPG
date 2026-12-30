@@ -11522,7 +11522,7 @@ console.log('\n--- TEST 3AY: Play/Pause Stale-Target Skip & Decisive Training Ba
   assert(leadBlock.includes("if (typeof data.delay === 'number' && data.delay > 0)") && leadBlock.includes('runSubmit();'), '3AY-5: select-lead-and-start must call runSubmit() directly without double-stacked timeout');
   assert(preloadSrc3AY.includes("if (!isManualCheck && typeof activeBattleActionLockUntil === 'number' && Date.now() < activeBattleActionLockUntil)"), '3AY-5: detectBattleOpponents must skip mid-action locked frames');
   assert(preloadSrc3AY.includes('postSig !== lastCalibratedPostSig'), '3AY-5: preload must deduplicate battle-exp-calibrated per postSig');
-  assert(preloadSrc3AY.includes('if (!isManualCheck && !isFainted && !hasAttackBtn && !hasContinueBtn && !hasSkipSelectionBtn && !hasBenchRadios && availableMoves.length === 0)'), '3AY-5: preload must suppress half-rendered blank active battle frames');
+  assert(preloadSrc3AY.includes('if (!isManualCheck && !hasForfeitConfirmModal && !hasAttackBtn && !hasContinueBtn && !hasSkipSelectionBtn && !hasBenchRadios && availableMoves.length === 0)'), '3AY-5: preload must suppress half-rendered blank active battle frames');
   assert(roamingSrc3AY.includes("!devGymPath.toLowerCase().includes('.asar')"), '3AY-5: ROSTER_HARVESTER must skip writing inside read-only .asar');
   assert(!appSrc3AY.includes('shouldMidBattleSwitch') && !appSrc3AY.includes('shouldRelayBetweenKOs'), '3AY-5: duplicate Carry-pullout shouldMidBattleSwitch and dead shouldRelayBetweenKOs must be removed');
   assert(appSrc3AY.includes('const microRestMs = 1600 + Math.floor(Math.random() * 900);'), '3AY-5: loop microRestMs must be tightened to 1.6s-2.5s');
@@ -11550,6 +11550,254 @@ console.log('\n--- TEST 3AY: Play/Pause Stale-Target Skip & Decisive Training Ba
   assert.strictEqual(gymWrites, 1, '3AY-5: handleBattleExpCalibrated must deduplicate gym_leaders.json writes');
 
   console.log('[PASS] Play/Pause Stale-Target Skip, Training Battle Fast-Sweep Handoff & Decisive Guards verified.');
+}
+
+// 3AZ: True Carry Priority Over Maxed Trainees & Startup Lineup Preservation
+console.log('\n--- TEST 3AZ: True Carry Priority Over Maxed Trainees & Startup Lineup Preservation ---');
+{
+  const vmMod = require('vm');
+  const appSrc3AZ = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const roamingSrc3AZ = fs.readFileSync(path.join(__dirname, 'roaming_telemetry_ui.js'), 'utf8');
+  const ai3AZ = require('./ai_agent_bridge.js');
+
+  // Exact live user screenshot collection & Wallace roster (including Ice/Water Sealeo)
+  const screenshotColl = [
+    { id: 'R5TBMr', name: 'Dark Mega Sceptile', variant: 'Dark', level: 100, types: ['Grass', 'Dragon'], moves: [{ name: 'Leaf Storm', type: 'Grass' }, { name: 'Slam', type: 'Normal' }, { name: 'Leaf Blade', type: 'Grass' }, { name: 'Night Slash', type: 'Dark' }] },
+    { id: 'yG1Ht5', name: 'Ghostly Ralts', variant: 'Ghostly', level: 100, types: ['Psychic', 'Fairy'], moves: [{ name: 'Dazzling Gleam', type: 'Fairy' }, { name: 'Psychic', type: 'Psychic' }, { name: 'Hypnosis', type: 'Psychic' }, { name: 'Magical Leaf', type: 'Grass' }] },
+    { id: 'TjZQ95', name: 'Shiny Bulbasaur', variant: 'Shiny', level: 13, types: ['Grass', 'Poison'], moves: [{ name: 'Vine Whip', type: 'Grass' }, { name: 'Razor Leaf', type: 'Grass' }] },
+    { id: 'bgSXqM', name: 'Mirage Weedle', variant: 'Mirage', level: 14, types: ['Bug', 'Poison'], moves: [{ name: 'Poison Sting', type: 'Poison' }, { name: 'Absorb', type: 'Grass' }] },
+    { id: 'TnKBSB', name: 'Metallic Sprigatito', variant: 'Metallic', level: 8, types: ['Grass'], moves: [{ name: 'Leafage', type: 'Grass' }] },
+    { id: 'h5GdSf', name: 'Dark Rowlet', variant: 'Dark', level: 6, types: ['Grass', 'Flying'], moves: [{ name: 'Leafage', type: 'Grass' }] }
+  ];
+  const wallaceIceWaterRoster = [
+    { name: 'Luvdisc', types: ['Water'], level: 100, hp: 400, maxHp: 400, isFainted: false },
+    { name: 'Whiscash', types: ['Water', 'Ground'], level: 100, hp: 400, maxHp: 400, isFainted: false },
+    { name: 'Sealeo', types: ['Ice', 'Water'], level: 100, hp: 400, maxHp: 400, isFainted: false },
+    { name: 'Seaking', types: ['Water'], level: 100, hp: 400, maxHp: 400, isFainted: false },
+    { name: 'Milotic', types: ['Water'], level: 100, hp: 400, maxHp: 400, isFainted: false }
+  ];
+
+  // 3AZ-1: Even WITHOUT isCarry flags ("No Active Lineup"), Slot 1 Dark Mega Sceptile MUST be Carry (NEVER Slot 2 Ghostly Ralts!)
+  const prepStartNoFlags = {
+    trainerName: 'Wallace',
+    isPreparationScreen: true,
+    isTrainingRosterMode: true,
+    roster: wallaceIceWaterRoster,
+    userTeam: [
+      { name: 'Dark Mega Sceptile', variant: 'Dark', level: 100, hp: 400, maxHp: 400, isFainted: false, index: 0 },
+      { name: 'Ghostly Ralts', variant: 'Ghostly', level: 100, hp: 400, maxHp: 400, isFainted: false, index: 1 },
+      { name: 'Shiny Bulbasaur', variant: 'Shiny', level: 13, hp: 52, maxHp: 52, isFainted: false, index: 2 },
+      { name: 'Mirage Weedle', variant: 'Mirage', level: 14, hp: 56, maxHp: 56, isFainted: false, index: 3 },
+      { name: 'Metallic Sprigatito', variant: 'Metallic', level: 8, hp: 32, maxHp: 32, isFainted: false, index: 4 },
+      { name: 'Dark Rowlet', variant: 'Dark', level: 6, hp: 24, maxHp: 24, isFainted: false, index: 5 }
+    ]
+  };
+  const aStart = ai3AZ.analyzeBattle(prepStartNoFlags, screenshotColl);
+  assert.strictEqual(aStart.bestActiveLead.name, 'Shiny Bulbasaur', '3AZ-1a: Primary <100 trainee Shiny Bulbasaur must lead at battle start');
+
+  // After Shiny Bulbasaur faints, Dark Mega Sceptile (Slot 1 True Carry) MUST deploy -- NEVER Ghostly Ralts!
+  const bulbaFaintedPrep = Object.assign({}, prepStartNoFlags, {
+    userTeam: prepStartNoFlags.userTeam.map((u, idx) => idx === 2 ? Object.assign({}, u, { hp: 0, isFainted: true }) : u)
+  });
+  const aBulbaDead = ai3AZ.analyzeBattle(bulbaFaintedPrep, screenshotColl);
+  assert.strictEqual(aBulbaDead.bestActiveLead.name, 'Dark Mega Sceptile', '3AZ-1b: Slot 1 True Carry Dark Mega Sceptile MUST deploy after Bulbasaur faints, NEVER maxed trainee Ghostly Ralts');
+
+  // Same check in Active Battle post-faint bench deploy
+  const bulbaFaintedActive = {
+    trainerName: 'Wallace',
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    hasContinueBtn: true,
+    hasBenchRadios: true,
+    userActivePokemon: { name: 'Shiny Bulbasaur', variant: 'Shiny', level: 13, hp: 0, maxHp: 52, isFainted: true },
+    roster: wallaceIceWaterRoster,
+    userTeam: bulbaFaintedPrep.userTeam
+  };
+  const aBulbaDeadActive = ai3AZ.analyzeBattle(bulbaFaintedActive, screenshotColl);
+  assert.strictEqual(aBulbaDeadActive.nextAliveCounter, 'Dark Mega Sceptile', '3AZ-1c: Active post-faint deploy MUST select Dark Mega Sceptile, NEVER Ghostly Ralts');
+
+  // Only if Dark Mega Sceptile ALSO faints does Ghostly Ralts step in as post-Carry emergency finisher
+  const carryAlsoDead = Object.assign({}, bulbaFaintedActive, {
+    userActivePokemon: { name: 'Dark Mega Sceptile', variant: 'Dark', level: 100, hp: 0, maxHp: 400, isFainted: true },
+    userTeam: bulbaFaintedPrep.userTeam.map((u, idx) => idx === 0 ? Object.assign({}, u, { hp: 0, isFainted: true }) : u)
+  });
+  const aCarryDead = ai3AZ.analyzeBattle(carryAlsoDead, screenshotColl);
+  assert.strictEqual(aCarryDead.nextAliveCounter, 'Ghostly Ralts', '3AZ-1d: Ghostly Ralts Lv 100 deploys only after True Carry faints');
+
+  // Also verify persisted lastEquippedCarryId overrides slot order if Carry is in another slot
+  const shiftedCarryPrep = {
+    trainerName: 'Wallace',
+    isPreparationScreen: true,
+    isTrainingRosterMode: true,
+    lastEquippedCarryId: 'R5TBMr',
+    roster: wallaceIceWaterRoster,
+    userTeam: [
+      { id: 'yG1Ht5', name: 'Ghostly Ralts', variant: 'Ghostly', level: 100, hp: 400, maxHp: 400, isFainted: false, index: 0 },
+      { id: 'R5TBMr', name: 'Dark Mega Sceptile', variant: 'Dark', level: 100, hp: 400, maxHp: 400, isFainted: false, index: 1 },
+      { id: 'TjZQ95', name: 'Shiny Bulbasaur', variant: 'Shiny', level: 13, hp: 0, maxHp: 52, isFainted: true, index: 2 }
+    ]
+  };
+  assert.strictEqual(ai3AZ.analyzeBattle(shiftedCarryPrep, screenshotColl).bestActiveLead.name, 'Dark Mega Sceptile', '3AZ-1e: lastEquippedCarryId must identify Dark Mega Sceptile even if in Slot 2');
+
+  // 3AZ-2: Dual explicit Carries -- Slot 1 Primary Carry stays exclusive unless fainted or 0x immune-walled
+  const dualCarryColl = [
+    { id: 'dc1', name: 'Snorlax', variant: 'Normal', level: 100, types: ['Normal'], moves: [{ name: 'Body Slam', type: 'Normal' }] },
+    { id: 'dc2', name: 'Dark Mega Sceptile', variant: 'Dark', level: 100, types: ['Grass', 'Dragon'], moves: [{ name: 'Leaf Blade', type: 'Grass' }, { name: 'Night Slash', type: 'Dark' }] },
+    { id: 'dt1', name: 'Shiny Bulbasaur', variant: 'Shiny', level: 13, types: ['Grass', 'Poison'], moves: [{ name: 'Vine Whip', type: 'Grass' }] }
+  ];
+  const dualNormalOpp = {
+    trainerName: 'Wallace',
+    isPreparationScreen: true,
+    isTrainingRosterMode: true,
+    roster: wallaceIceWaterRoster,
+    userTeam: [
+      { id: 'dc1', name: 'Snorlax', variant: 'Normal', level: 100, hp: 400, maxHp: 400, isFainted: false, isCarry: true, index: 0 },
+      { id: 'dc2', name: 'Dark Mega Sceptile', variant: 'Dark', level: 100, hp: 400, maxHp: 400, isFainted: false, isCarry: true, index: 1 },
+      { id: 'dt1', name: 'Shiny Bulbasaur', variant: 'Shiny', level: 13, hp: 0, maxHp: 52, isFainted: true, index: 2 }
+    ]
+  };
+  assert.strictEqual(ai3AZ.analyzeBattle(dualNormalOpp, dualCarryColl).bestActiveLead.name, 'Snorlax', '3AZ-2a: Slot 1 Primary Carry must be prioritized when alive and not 0x walled');
+
+  const dualGhostOpp = Object.assign({}, dualNormalOpp, {
+    roster: [{ name: 'Gengar', types: ['Ghost', 'Poison'], level: 100, hp: 400, maxHp: 400, isFainted: false }]
+  });
+  assert.strictEqual(ai3AZ.analyzeBattle(dualGhostOpp, dualCarryColl).bestActiveLead.name, 'Dark Mega Sceptile', '3AZ-2b: Backup Carry must take over when Slot 1 Carry is 0x immune-walled');
+
+  // 3AZ-3: roaming_telemetry_ui.js tags True Carry via lastEquippedCarryId & Slot 1 fallback when lastRecommendedTeam is null
+  assert(roamingSrc3AZ.includes('data.lastEquippedCarryId = persistedCarryId;'), '3AZ-3: roaming_telemetry_ui.js must forward lastEquippedCarryId');
+  assert(roamingSrc3AZ.includes('const firstCarryIdx = data.userTeam.findIndex(u => u && !u.isLockedTrainee && (u.level || 0) >= 100);'), '3AZ-3: roaming_telemetry_ui.js must fall back to Slot 1 non-locked Lv 100 Carry');
+
+  // 3AZ-4: setTeamBattleMode('NPC') when already in 'NPC' mode (as in openTeamBuilderPanel) MUST NOT wipe restored lineup!
+  const rstStart = appSrc3AZ.indexOf('function resetTeamPrompt() {');
+  const setModeEnd = appSrc3AZ.indexOf('\nfunction updatePvpBuildButtonLabel()', rstStart);
+  assert(rstStart !== -1 && setModeEnd > rstStart, '3AZ-4: setTeamBattleMode block must be extractable');
+  let resetCalls = 0;
+  const panelSb = {
+    Array, Object, String, Boolean,
+    teamBattleMode: 'NPC',
+    lastRecommendedTeam: [{ id: 'R5TBMr', name: 'Dark Mega Sceptile', level: 100, isCarry: true }],
+    candidateListsCache: {},
+    config: { settings: { teamBattleMode: 'NPC' } },
+    document: { getElementById: () => ({ checked: false }) },
+    teamNpcSection: { style: {} },
+    teamPvpSection: { style: {} },
+    buildTeamBtn: { innerHTML: '' },
+    teamResultContainer: { style: { display: 'block' } },
+    teamResultList: { innerHTML: '<div>Dark Mega Sceptile</div>' },
+    teamEmptyPrompt: { style: { display: 'none' }, innerHTML: '' },
+    clearPendingTrainingRotation: () => {},
+    saveLocalConfig: () => {},
+    syncTeamActionButtonsState: () => {},
+    updatePvpBuildButtonLabel: () => {},
+    isGMaxChallengeModeActive: () => false,
+    restoreStartupCurrentTeam: () => false
+  };
+  vmMod.runInNewContext(appSrc3AZ.slice(rstStart, setModeEnd), panelSb);
+  panelSb.setTeamBattleMode('NPC');
+  assert(Array.isArray(panelSb.lastRecommendedTeam) && panelSb.lastRecommendedTeam.length === 1 && panelSb.lastRecommendedTeam[0].id === 'R5TBMr', '3AZ-4a: setTeamBattleMode(sameMode) in openTeamBuilderPanel must NOT wipe restored lastRecommendedTeam');
+  panelSb.setTeamBattleMode('PVP');
+  assert.strictEqual(panelSb.lastRecommendedTeam, null, '3AZ-4b: switching mode NPC -> PVP must still reset lineup prompt');
+
+  // 3AZ-5: Stage 2 bench-radio Deploy & Continue handoff sync (High-Level overflow + Carry Fast Sweep)
+  const sidneyLiveColl = [
+    { id: 'yyYDpS', name: 'Dark Buzzwole', variant: 'Dark', level: 100, types: ['Bug', 'Fighting'], moves: [{ name: 'Megahorn', type: 'Bug' }, { name: 'Focus Punch', type: 'Fighting' }] },
+    { id: 'R7XFCY', name: 'Dark Machop', variant: 'Dark', level: 100, types: ['Fighting'], moves: [{ name: 'Brick Break', type: 'Fighting' }] },
+    { id: 'mNf8qw', name: 'Shiny Buneary', variant: 'Shiny', level: 86, types: ['Normal'], moves: [{ name: 'Jump Kick', type: 'Fighting' }] },
+    { id: 'b4Baby', name: 'Mirage Ralts', variant: 'Mirage', level: 14, types: ['Psychic', 'Fairy'], moves: [{ name: 'Dazzling Gleam', type: 'Fairy' }] }
+  ];
+  const sidneyStage2BenchOverflow = {
+    trainerName: 'Sidney',
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    isPreparationScreen: false,
+    hasBenchRadios: true,
+    hasContinueBtn: true,
+    hasAttackBtn: false,
+    lastEquippedCarryId: 'yyYDpS',
+    matchAttackedNames: ['shiny buneary'],
+    userActivePokemon: { id: 'mNf8qw', name: 'Shiny Buneary', variant: 'Shiny', types: ['Normal'], level: 86, hp: 260, maxHp: 344, isFainted: false },
+    roster: [
+      { name: 'Mightyena', types: ['Dark'], level: 100, hp: 0, maxHp: 400, isFainted: true },
+      { name: 'Shiftry', types: ['Grass', 'Dark'], level: 100, hp: 400, maxHp: 400, isFainted: false }
+    ],
+    userTeam: [
+      { id: 'yyYDpS', name: 'Dark Buzzwole', variant: 'Dark', types: ['Bug', 'Fighting'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCarry: true, index: 0 },
+      { id: 'R7XFCY', name: 'Dark Machop', variant: 'Dark', types: ['Fighting'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCarry: false, index: 1 },
+      { id: 'mNf8qw', name: 'Shiny Buneary', variant: 'Shiny', types: ['Normal'], level: 86, hp: 260, maxHp: 344, isFainted: false, isCarry: false, index: 2 },
+      { id: 'b4Baby', name: 'Mirage Ralts', variant: 'Mirage', types: ['Psychic', 'Fairy'], level: 14, hp: 56, maxHp: 56, isFainted: false, isCarry: false, index: 3 }
+    ]
+  };
+  const stage2OvRes = ai3AZ.analyzeBattle(sidneyStage2BenchOverflow, sidneyLiveColl);
+  assert.strictEqual(stage2OvRes.nextAliveCounter, 'Mirage Ralts', '3AZ-5a: Stage 2 bench-radio screen after Lv 86 Buneary KO must deploy Secondary Trainee Mirage Ralts instead of re-deploying Buneary');
+
+  const sidneyStage2AfterSecondary = Object.assign({}, sidneyStage2BenchOverflow, {
+    matchAttackedNames: ['shiny buneary', 'mirage ralts'],
+    userActivePokemon: { id: 'b4Baby', name: 'Mirage Ralts', variant: 'Mirage', types: ['Psychic', 'Fairy'], level: 14, hp: 20, maxHp: 56, isFainted: false }
+  });
+  const stage2CarryRes = ai3AZ.analyzeBattle(sidneyStage2AfterSecondary, sidneyLiveColl);
+  assert.strictEqual(stage2CarryRes.nextAliveCounter, 'Dark Buzzwole', '3AZ-5b: After Secondary Trainee also attacked, Stage 2 bench-radio screen must deploy True Carry Dark Buzzwole (never Slot 2 maxed Dark Machop)');
+
+  // 3AZ-5c: Stage 2 bench-radio after < Lv 85 Primary Trainee triggers Carry Fast Sweep
+  const stage2FastSweep = {
+    trainerName: 'Wallace',
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    isPreparationScreen: false,
+    hasBenchRadios: true,
+    hasContinueBtn: true,
+    hasAttackBtn: false,
+    lastEquippedCarryId: 'R5TBMr',
+    matchAttackedNames: ['shiny bulbasaur'],
+    userActivePokemon: { id: 'TjZQ95', name: 'Shiny Bulbasaur', variant: 'Shiny', types: ['Grass', 'Poison'], level: 13, hp: 52, maxHp: 52, isFainted: false },
+    roster: [
+      { name: 'Luvdisc', types: ['Water'], level: 100, hp: 0, maxHp: 400, isFainted: true },
+      { name: 'Milotic', types: ['Water'], level: 100, hp: 400, maxHp: 400, isFainted: false }
+    ],
+    userTeam: prepStartNoFlags.userTeam
+  };
+  const stage2FsRes = ai3AZ.analyzeBattle(stage2FastSweep, screenshotColl);
+  assert.strictEqual(stage2FsRes.nextAliveCounter, 'Dark Mega Sceptile', '3AZ-5c: Stage 2 bench-radio after Carry Fast Sweep Continue must deploy Dark Mega Sceptile instead of re-deploying alive Shiny Bulbasaur');
+
+  // 3AZ-6: Misplaced non-Carry maxed trainee active mid-battle immediately hands off back to True Carry
+  const misplacedMaxedMid = {
+    trainerName: 'Wallace',
+    isInActiveBattle: true,
+    isTrainingRosterMode: true,
+    hasAttackBtn: true,
+    hasSwitchBtn: true,
+    hasBenchRadios: true,
+    lastEquippedCarryId: 'R5TBMr',
+    matchAttackedNames: ['shiny bulbasaur'],
+    availableMoves: [{ name: 'Magical Leaf', type: 'Grass' }],
+    userActivePokemon: { id: 'm2', name: 'Ghostly Ralts', variant: 'Ghostly', types: ['Psychic', 'Fairy'], level: 100, hp: 400, maxHp: 400, isFainted: false, checked: true },
+    roster: [
+      { name: 'Luvdisc', types: ['Water'], level: 100, hp: 0, maxHp: 400, isFainted: true },
+      { name: 'Sealeo', types: ['Ice', 'Water'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCurrentActive: true }
+    ],
+    userTeam: [
+      { id: 'R5TBMr', name: 'Dark Mega Sceptile', variant: 'Dark', types: ['Grass', 'Dragon'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCarry: true, index: 0 },
+      { id: 'm2', name: 'Ghostly Ralts', variant: 'Ghostly', types: ['Psychic', 'Fairy'], level: 100, hp: 400, maxHp: 400, isFainted: false, isCarry: false, checked: true, index: 1 },
+      { id: 't3', name: 'Shiny Bulbasaur', variant: 'Shiny', types: ['Grass', 'Poison'], level: 43, hp: 0, maxHp: 172, isFainted: true, isCarry: false, index: 2 }
+    ]
+  };
+  const misplacedRes = ai3AZ.analyzeBattle(misplacedMaxedMid, screenshotColl);
+  assert.strictEqual(misplacedRes.isCarryBattler, false, '3AZ-6a: Ghostly Ralts Lv 100 must NOT be flagged isCarryBattler');
+  assert.strictEqual(misplacedRes.shouldHandOffFromCurrentBattler, true, '3AZ-6b: misplaced Ghostly Ralts Lv 100 must hand off while True Carry is alive');
+  assert.strictEqual(misplacedRes.handoffTargetName, 'Dark Mega Sceptile', '3AZ-6c: misplaced Ghostly Ralts Lv 100 must hand off directly to Dark Mega Sceptile');
+
+  // 3AZ-7: game-preload post-KO mid-AJAX buttonless frame guard & main.js ANSI console dedup
+  const preloadSrc3AZ = fs.readFileSync(path.join(__dirname, 'game-preload.js'), 'utf8');
+  assert(
+    preloadSrc3AZ.includes('if (!isManualCheck && !hasForfeitConfirmModal && !hasAttackBtn && !hasContinueBtn && !hasSkipSelectionBtn && !hasBenchRadios && availableMoves.length === 0)'),
+    '3AZ-7a: game-preload must block buttonless post-KO mid-AJAX transition frames'
+  );
+  const mainSrc3AZ = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  assert(
+    mainSrc3AZ.includes('replace(/\\x1B\\[[0-9;]*m/g') && mainSrc3AZ.includes('PostCaptchaResume') && mainSrc3AZ.includes('IPC_[A-Z0-9_]*'),
+    '3AZ-7b: main.js must strip ANSI color codes and deduplicate PostCaptchaResume and IPC_* console logs'
+  );
+
+  console.log('[PASS] True Carry Priority Over Maxed Trainees & Startup Lineup Preservation verified.');
 }
 
 // 4. Verify 100% 7-bit Clean ASCII across all files

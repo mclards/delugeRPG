@@ -1415,7 +1415,11 @@ function pruneExpiredGuestSessionFlags() {
 }
 
 ipcRenderer.on('abort-autocatch', () => {
-    console.log('[PokePreload] Received abort-autocatch command from host');
+    const nowAbortTs = Date.now();
+    if (!globalThis.__lastAbortAutocatchLogAt || (nowAbortTs - globalThis.__lastAbortAutocatchLogAt) > 1200) {
+        globalThis.__lastAbortAutocatchLogAt = nowAbortTs;
+        console.log('[PokePreload] Received abort-autocatch command from host');
+    }
     clearAutoCatchSession('Host requested abort');
 });
 
@@ -8872,7 +8876,7 @@ function detectBattleOpponents(isManualCheck) {
                 }
             }
 
-            if (!isManualCheck && !isFainted && !hasAttackBtn && !hasContinueBtn && !hasSkipSelectionBtn && !hasBenchRadios && availableMoves.length === 0) {
+            if (!isManualCheck && !hasForfeitConfirmModal && !hasAttackBtn && !hasContinueBtn && !hasSkipSelectionBtn && !hasBenchRadios && availableMoves.length === 0) {
                 return;
             }
 

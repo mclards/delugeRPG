@@ -187,11 +187,31 @@ class DelugeAiAssistant {
     const lockedTraineesInTeam = isChallLockedEarly
       ? []
       : teamCandidates.filter(c => !c.isCarry && c.isLockedTrainee);
-    const explicitCarries = teamCandidates.filter(c => c.isCarry);
-    const traineesInTeam = teamCandidates.filter(c => !c.isCarry && !c.isLockedTrainee && (c.level || 100) < 100);
+    const persistedCarryId = (!isChallLockedEarly && battleData && battleData.lastEquippedCarryId)
+      ? String(battleData.lastEquippedCarryId).trim()
+      : '';
+    let explicitCarries = teamCandidates.filter(c => c.isCarry && !c.isLockedTrainee);
+    if (explicitCarries.length === 0 && persistedCarryId) {
+      const persistedMatches = teamCandidates.filter(c => !c.isLockedTrainee && (c.level || 0) >= 100 && String(c.id) === persistedCarryId);
+      if (persistedMatches.length > 0) {
+        persistedMatches.forEach(c => { c.isCarry = true; });
+        explicitCarries = persistedMatches;
+      }
+    }
+    const nonLockedLvl100s = teamCandidates
+      .filter(c => !c.isLockedTrainee && (c.level || 0) >= 100)
+      .slice()
+      .sort((a, b) => (a.slotIndex || 0) - (b.slotIndex || 0));
     const carriesInTeam = explicitCarries.length > 0
-      ? explicitCarries
-      : teamCandidates.filter(c => !c.isLockedTrainee && (c.level || 0) >= 100);
+      ? explicitCarries.slice().sort((a, b) => (a.slotIndex || 0) - (b.slotIndex || 0))
+      : (nonLockedLvl100s.length > 0 ? [nonLockedLvl100s[0]] : []);
+    const primaryCarryIdSet = new Set(carriesInTeam.map(c => String(c.id || '') + ':' + c.slotIndex));
+    const traineesInTeam = teamCandidates.filter(c =>
+      !c.isCarry &&
+      !c.isLockedTrainee &&
+      !primaryCarryIdSet.has(String(c.id || '') + ':' + c.slotIndex) &&
+      (c.level || 100) < 100
+    );
     const isTrainingTeam = Boolean(
       !isChallLockedEarly &&
       teamCandidates.length >= 2 &&
@@ -305,17 +325,19 @@ class DelugeAiAssistant {
         trainingCarry = carriesInTeam[0];
       } else if (carriesInTeam.length > 1) {
         const aliveCarries = carriesInTeam.filter(c => !c.isFainted && (c.hp === undefined || c.hp > 0));
-        const poolToRank = aliveCarries.length > 0 ? aliveCarries : carriesInTeam;
-        const aliveOppPool = Array.isArray(oppRoster)
-          ? oppRoster.filter(o => !o.isFainted && (o.hp === undefined || o.hp > 0))
-          : [];
-        const rankedTeamCarries = teamEngine.rankCarries(poolToRank, {
-          name: trainerName,
-          types: oppTypes,
-          avgLevel: activeOpp.level || 50,
-          roster: aliveOppPool.length > 0 ? aliveOppPool : oppRoster
-        });
-        trainingCarry = (rankedTeamCarries && rankedTeamCarries.length > 0) ? rankedTeamCarries[0].poke : poolToRank[0];
+        const orderedPool = aliveCarries.length > 0 ? aliveCarries : carriesInTeam;
+        const checkOpp = (Array.isArray(oppRoster) && (activeOpp.isFainted || (activeOpp.hp !== undefined && activeOpp.hp <= 0)))
+          ? (oppRoster.find(o => !o.isFainted && (o.hp === undefined || o.hp > 0)) || activeOpp)
+          : activeOpp;
+        const isZeroWalledVs = (cand, opp) => {
+          if (!cand || !Array.isArray(cand.moves) || cand.moves.length === 0) return false;
+          const oTypes = (opp && Array.isArray(opp.types) && opp.types.length > 0) ? opp.types : oppTypes;
+          const oVar = (opp && opp.variant) || detectVariantFromName(opp && opp.name);
+          const oEnriched = Object.assign({}, opp || {}, { variant: oVar, types: oTypes });
+          const sRes = teamEngine.scoreVsSingleOpponent(cand, oTypes, (opp && opp.level) || 100, opp && opp.moves, oEnriched);
+          return Boolean(sRes && sRes.bestMove && sRes.bestMove.multiplier === 0);
+        };
+        trainingCarry = orderedPool.find(c => !isZeroWalledVs(c, checkOpp)) || orderedPool[0];
       } else if (teamCandidates.length > 1) {
         const otherAlive = teamCandidates.filter(c => c !== primaryTrainee && !c.isFainted && (c.hp === undefined || c.hp > 0));
         const otherPool = otherAlive.length > 0 ? otherAlive : teamCandidates.filter(c => c !== primaryTrainee);
@@ -334,8 +356,49 @@ class DelugeAiAssistant {
       const otherAliveTrainees = traineesInTeam.slice(1).filter(t => !t.isFainted && (t.hp === undefined || t.hp > 0));
       const capableBenchTrainees = otherAliveTrainees.filter(t => (t.level || 0) >= 85);
 
+      const evalPreOhko = (cand, oppObj) => {
+        if (!cand || !oppObj) return { canOhko: false, mult: 0, scaledEffPwr: 0 };
+        const oTypes = (Array.isArray(oppObj.types) && oppObj.types.length > 0) ? oppObj.types : oppTypes;
+        const oVar = oppObj.variant || detectVariantFromName(oppObj.name);
+        const oEnriched = Object.assign({}, oppObj, { variant: oVar, types: oTypes });
+        const oLvl = oppObj.level || 100;
+        const cLvl = cand.level || 1;
+        const cVar = cand.variant || detectVariantFromName(cand.name);
+        const oVarMult = teamEngine.getVariantMultipliers(oVar, cVar);
+        const sRes = teamEngine.scoreVsSingleOpponent(cand, oTypes, oLvl, oppObj.moves, oEnriched);
+        const bm = sRes ? sRes.bestMove : null;
+        const mult = (bm && typeof bm.multiplier === 'number') ? bm.multiplier : 1.0;
+        const lvlR = oLvl > 0 ? (cLvl / oLvl) : 1.0;
+        const scaledEffPwr = (bm && typeof bm.effectivePower === 'number')
+          ? ((bm.effectivePower * lvlR) / (oVarMult.hp || 1.0))
+          : 0;
+        const oMaxHp = (oppObj.maxHp && oppObj.maxHp > 0) ? oppObj.maxHp : Math.round(oLvl * 4 * (oVarMult.hp || 1.0));
+        const oCurrHp = (oppObj.hp !== undefined && oppObj.hp > 0) ? oppObj.hp : oMaxHp;
+        const estDmg = Math.round((scaledEffPwr / 180) * oMaxHp);
+        const canOhko = Boolean(bm && !bm.isOhko && !bm.isFixedDamage && !bm.isCounterMove && mult > 0 && estDmg >= oCurrHp);
+        return { canOhko, mult, scaledEffPwr };
+      };
+      const targetEvalOpp = (Array.isArray(oppRoster) && (activeOpp.isFainted || (activeOpp.hp !== undefined && activeOpp.hp <= 0)))
+        ? (oppRoster.find(o => !o.isFainted && (o.hp === undefined || o.hp > 0)) || activeOpp)
+        : activeOpp;
+      const primaryHasAttacked = Boolean(primaryTrainee && hasCandAttackedInMatch(primaryTrainee));
+      const primaryEvalCap = (isPrimaryAlive && primaryHasAttacked) ? evalPreOhko(primaryTrainee, targetEvalOpp) : null;
+      const carryEvalCap = (isCarryAlive && trainingCarry && primaryHasAttacked) ? evalPreOhko(trainingCarry, targetEvalOpp) : null;
+      const shouldCarryTakeOverFromPrimary = Boolean(
+        primaryHasAttacked &&
+        isCarryAlive &&
+        trainingCarry &&
+        primaryEvalCap &&
+        carryEvalCap &&
+        !primaryEvalCap.canOhko && (
+          carryEvalCap.canOhko ||
+          (carryEvalCap.mult >= 2.0 && primaryEvalCap.mult <= 1.0 && carryEvalCap.scaledEffPwr >= primaryEvalCap.scaledEffPwr * 1.4)
+        )
+      );
+      const secondaryCanOhkoNext = Boolean(isSecondaryAlive && secondaryHasAttacked && evalPreOhko(secondaryTrainee, targetEvalOpp).canOhko);
+
       // EXP Waste Avoidance & Carry Sweep Protocol:
-      // 1. Primary Trainee fights first while alive (unless Secondary Trainee already tagged in and fainted/attacked).
+      // 1. Primary Trainee fights first while alive (unless Secondary Trainee already tagged in, or Primary already attacked and needs overflow/fast-sweep handoff).
       // 2. When Primary Trainee is >= Lv 85 (near Lv 100 cap) and faints/hands off before Secondary Trainee has participated,
       //    deploy Secondary Trainee (traineesInTeam[1], regardless of level) for 1 turn so it enters the EXP pool!
       // 3. Once Primary Trainee (and Secondary Trainee when Primary >= Lv 85) have participated/fainted,
@@ -343,6 +406,10 @@ class DelugeAiAssistant {
       // 4. Once Carry falls, rank alive non-Carry fighters strictly by highest chance to win.
       if (unattackedAliveLocked.length > 0) {
         designatedTrainingBattler = unattackedAliveLocked[0];
+      } else if (primaryHasAttacked && isHighLevelTrainee && isSecondaryAlive && (!secondaryDone || secondaryCanOhkoNext)) {
+        designatedTrainingBattler = secondaryTrainee;
+      } else if (primaryHasAttacked && ((secondaryTrainee && secondaryDone) || shouldCarryTakeOverFromPrimary) && isCarryAlive) {
+        designatedTrainingBattler = trainingCarry;
       } else if (isPrimaryAlive && !secondaryHasFainted && !secondaryHasAttacked) {
         designatedTrainingBattler = primaryTrainee;
       } else if (isHighLevelTrainee && isSecondaryAlive && !secondaryDone) {
@@ -1156,6 +1223,10 @@ class DelugeAiAssistant {
               willReuseActiveBattlerForNext = true;
             }
           }
+        } else if (!isCarryBattler && !activeIsPrimaryTrainee && !activeIsSecondaryTrainee && !activeIsLockedTrainee && isTrainingCarryAliveNow && trainingCarry) {
+          shouldHandOffFromCurrentBattler = true;
+          handoffTargetObj = designatedTrainingBattler || trainingCarry;
+          handoffReason = 'Carry Takeover';
         }
       }
 
@@ -1612,8 +1683,9 @@ class DelugeAiAssistant {
           return resp;
         }
       }
-      if (carry && carry.pokemon) {
-        return `Deploy ${formatPokemonFullName(carry.pokemon.variant, carry.pokemon.name)}. It provides optimal defensive safety and STAB firepower.`;
+      if (carry && (carry.pokemon || carry.name)) {
+        const cPoke = carry.pokemon || carry;
+        return `Deploy ${formatPokemonFullName(cPoke.variant, cPoke.name)}. It provides optimal defensive safety and STAB firepower.`;
       }
       return 'Deploy your highest-level counter that deals 2.0x or 4.0x super-effective STAB damage while resisting the opponent attacks.';
     }
@@ -1623,9 +1695,14 @@ class DelugeAiAssistant {
       if (battle && (battle.isChallengePreview || battle.isChallengeLocked || battle.isGmaxChallenge || (battle.battleUrl && battle.battleUrl.indexOf('challenge') !== -1))) {
         return 'In the G-Max Challenge, your 6-Pokemon team is locked. I selected your optimal counter lead from your locked challenge roster to maximize type advantage against the opponent without changing your lineup.';
       }
-      if (carry) {
-        const carryFullName = formatPokemonFullName(carry.pokemon.variant, carry.pokemon.name);
-        return `I selected ${carryFullName} because it has a defensive exposure rating of ${carry.exposure.worst}x (guaranteed zero fatal 4x quad weaknesses across the opponent's entire team). Its primary attack ${carry.bestAttack.name} deals consistent STAB super-effective damage while bypassing locking and accuracy traps.`;
+      if (carry && (carry.pokemon || carry.name)) {
+        const cPoke = carry.pokemon || carry;
+        const carryFullName = formatPokemonFullName(cPoke.variant, cPoke.name);
+        const worstExp = (carry.exposure && carry.exposure.worst !== undefined) ? carry.exposure.worst : 1;
+        const atkName = (carry.bestAttack && carry.bestAttack.name)
+          ? carry.bestAttack.name
+          : (typeof carry.bestMove === 'string' ? (carry.bestMove.split(' (')[0].split(' [')[0].trim() || 'Attack') : ((carry.bestMove && carry.bestMove.name) || 'Attack'));
+        return `I selected ${carryFullName} because it has a defensive exposure rating of ${worstExp}x (guaranteed zero fatal 4x quad weaknesses across the opponent's entire team). Its primary attack ${atkName} deals consistent STAB super-effective damage while bypassing locking and accuracy traps.`;
       }
       return 'Carries are evaluated defense-first: we disqualify fragile quad-weak targets, penalize 30% OHKO moves (Fissure/Sheer Cold) and locking moves (Outrage), and guarantee 1-shot KO capability on the lead opponent.';
     }
